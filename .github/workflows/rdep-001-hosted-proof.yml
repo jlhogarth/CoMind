@@ -1,0 +1,60 @@
+name: RDEP-001 protected hosted Test proof
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/src/research-department/public-acquisition.mjs'
+      - 'server/scripts/rdep-hosted-proof.mjs'
+      - '.github/workflows/rdep-001-hosted-proof.yml'
+      - 'db/migrations/20261129_001_rdep_001_provider_registry_doi_identity.sql'
+      - 'db/migrations/20261129_002_rdep_001_pm_delivery_identity.sql'
+      - 'db/migrations/20261129_003_rdep_001_scoped_test_operator.sql'
+      - 'db/migrations/20261129_004_rdep_001_scoped_rls.sql'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rdep-001-test-pr-593
+  cancel-in-progress: false
+
+jobs:
+  bounded-proof:
+    if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked server dependencies
+        working-directory: server
+        run: npm ci
+      - name: Install and verify Supabase CA
+        shell: bash
+        run: |
+          set -euo pipefail
+          ca_path="$RUNNER_TEMP/supabase-prod-ca-2021.crt"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
+            --output "$ca_path"
+          expected='807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA'
+          actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test "$actual" = "$expected"
+          echo "NODE_EXTRA_CA_CERTS=$ca_path" >> "$GITHUB_ENV"
+      - name: Require expected interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-hosted-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume from canonical Test state
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-hosted-proof.mjs resume

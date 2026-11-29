@@ -51,6 +51,4 @@ jobs:
       - name: Verify bounded transaction admission
         run: bash ./scripts/test_ncap_001_transaction_admission.sh
       - name: Verify atomic runtime fencing
-        run: |
-          cd server
-          node --test test/governed-provider-execution.test.mjs test/current-runtime-test-atomic-admission.test.mjs test/openai-funding-preflight.test.mjs
+        run: node --test server/test/governed-provider-execution.test.mjs server/test/current-runtime-test-atomic-admission.test.mjs server/test/openai-funding-preflight.test.mjs

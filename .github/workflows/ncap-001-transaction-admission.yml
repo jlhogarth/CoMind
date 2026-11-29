@@ -6,6 +6,10 @@ on:
       - 'db/migrations/20261129_001_ncap_test_transaction_admission.sql'
       - 'db/migrations/verify_20261129_001_ncap_test_transaction_admission.sql'
       - 'scripts/test_ncap_001_transaction_admission.sh'
+      - 'server/src/providers/governed-provider-execution.ts'
+      - 'server/src/providers/current-runtime-test-atomic-admission.ts'
+      - 'server/test/governed-provider-execution.test.mjs'
+      - 'server/test/current-runtime-test-atomic-admission.test.mjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,3 +50,7 @@ jobs:
         run: npm ci --prefix server
       - name: Verify bounded transaction admission
         run: bash ./scripts/test_ncap_001_transaction_admission.sh
+      - name: Verify atomic runtime fencing
+        run: |
+          cd server
+          node --test test/governed-provider-execution.test.mjs test/current-runtime-test-atomic-admission.test.mjs test/openai-funding-preflight.test.mjs

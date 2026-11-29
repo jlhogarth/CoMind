@@ -358,3 +358,45 @@ test('root draft verifier and repair receive distinct governed reservation ident
 
   assert.equal(new Set(keys).size, roles.length);
 });
+
+for (const scenario of ['duplicate attempt', 'competing execution roles']) {
+  test(`concurrent ${scenario} cannot dispatch twice against one synthetic reservation budget`, async () => {
+    const requests = [];
+    const dispatches = [];
+    let remainingMicrodollars = 10_000_000;
+    const costMicrodollars = 6_000_000;
+    const budgetAuthority = authority(async (request) => {
+      assert.equal(request.maximum_exposure_usd, costMicrodollars / 1_000_000);
+      const prior = requests.find((key) => key === request.idempotency_key);
+      if (prior) {
+        return { approved: true, idempotent: true, reservation_id: 'synthetic-reservation', reservation_status: 'reserved', decision_reason: null };
+      }
+      requests.push(request.idempotency_key);
+      if (remainingMicrodollars < costMicrodollars) {
+        return { approved: false, idempotent: false, reservation_id: null, reservation_status: null, decision_reason: 'hard_limit_exceeded' };
+      }
+      remainingMicrodollars -= costMicrodollars;
+      return { approved: true, idempotent: false, reservation_id: 'synthetic-reservation', reservation_status: 'reserved', decision_reason: null };
+    });
+    const first = envelope();
+    const second = scenario === 'duplicate attempt' ? first : envelope({ executionRole: 'verifier' });
+    const results = await Promise.allSettled([first, second].map((attempt) =>
+      executeGovernedProviderExecution({
+        envelope: attempt,
+        inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 12),
+        exposureQuoter: { quoteExposure: () => quote({ maximum_exposure_usd: costMicrodollars / 1_000_000 }) },
+        budgetAuthority,
+        operationName: 'responses.create',
+        async execute(authorizedEnvelope) {
+          dispatches.push(authorizedEnvelope.fingerprint);
+          return { id: 'synthetic-response' };
+        },
+      })
+    ));
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    const rejected = results.find((result) => result.status === 'rejected');
+    assert.match(rejected.reason.message, scenario === 'duplicate attempt' ? /already exists/ : /hard_limit_exceeded/);
+    assert.equal(dispatches.length, 1);
+    assert.equal(remainingMicrodollars, 4_000_000);
+  });
+}

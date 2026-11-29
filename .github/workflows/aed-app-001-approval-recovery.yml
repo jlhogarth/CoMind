@@ -1,0 +1,34 @@
+name: AED-APP-001 Approval Interruption Recovery
+
+on:
+  pull_request:
+    paths:
+      - 'AGENTS.md'
+      - 'docs/governance/COMIND-DEVELOPMENT-ENVIRONMENT-CONTRACT.md'
+      - 'docs/governance/continuous-excellence-contract.md'
+      - 'docs/architecture/AED-AUTONOMOUS-EXECUTION-DEFIBRILLATOR.md'
+      - 'server/src/continuous-excellence/approval-interruption.ts'
+      - 'server/test/approval-interruption.test.mjs'
+      - '.github/workflows/aed-app-001-approval-recovery.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deterministic-recovery-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm run build
+        working-directory: server
+      - run: node --test test/approval-interruption.test.mjs
+        working-directory: server

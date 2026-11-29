@@ -1,7 +1,7 @@
 # CoMind Development Environment Contract
 
-**Version:** 1.5
-**Effective:** November 22, 2026
+**Version:** 1.6
+**Effective:** November 29, 2026
 **Status:** Standing Founder-Assistant Development Operating Agreement  
 **Canonical source:** `jlhogarth/CoMind/docs/governance/COMIND-DEVELOPMENT-ENVIRONMENT-CONTRACT.md`  
 **Google Drive mirror:** https://docs.google.com/document/d/1L8PkOMdPg2sopn9kx7RLmZlJRxrNLUtI2g57GgH5mKg/edit  
@@ -144,6 +144,16 @@ Joseph's standing L4A Bounded Autonomous Development Authority is part of this c
 Before relying on L4A for consequential work, a lane must resolve current durable authority rather than infer authority from conversational tone or an old copied prompt. Connection availability does not itself grant authority.
 
 L4A never bypasses its mandatory human stop boundaries. Production activation or consequential Production modification, irreversible destructive Production operations, canonical-evidence deletion or corruption, material weakening of security or governance, unauthorized credential changes, new paid commitments, material departure from approved architecture, consequential legal or corporate commitments, separately governed external publication, and platform-enforced human confirmation remain human gates.
+
+## Durable Approval Interruption Recovery (AED-APP-001)
+
+Joseph explicitly requested this operating amendment on November 29, 2026. Every CoMind conversation and process invoking this contract must plan consequential actions so that a short-lived approval prompt is not the sole record of authority, progress, or recovery state.
+
+Before dispatch, record the lane and operation identity, exact target and environment, durable authority reference, expected effect, idempotency or reconciliation key, provider readback method, bounded retry budget, and next independent action. A prompt that expires is an interruption, not a revocation of L4A or proof that the action did not happen. Query the target's authoritative durable state before any retry. A confirmed completed effect is accepted without replay. A confirmed unapplied effect may be retried only when scope and authority still hold and replay is duplicate-safe. Uncertain or unavailable effect requires reconciliation, not blind replay.
+
+Classify an actual platform-enforced confirmation separately from CoMind's governance authorization. Do not bypass a platform gate, change global permissions to suppress it, or ask Joseph to stay online to catch a short-lived button. Keep the affected action in a bounded blocked state with its exact prompt, target, expiry, owner, and wake condition when observable. Continue other dependency-valid authorized tasks, preserve a Continuity Capsule and RunBook checkpoint, and present the smallest human action if the platform truly requires it. An expired prompt alone is never a reason to idle an entire lane or demand a fresh L4A grant.
+
+This amendment governs execution behavior; it cannot alter ChatGPT or provider confirmation UX, automatically accept a platform-required prompt, or wake a dormant conversation without a verified actuator. Each runtime binding must be proven independently. The pure planning gate at `server/src/continuous-excellence/approval-interruption.ts` expresses these choices but does not dispatch, schedule, or bind every existing provider integration.
 
 ## Governed Integration Gateway
 
@@ -298,6 +308,8 @@ Version 1.4 incorporates Joseph's explicit November 2, 2026 authorization for GO
 
 Version 1.5 incorporates Joseph's explicit November 22, 2026 authorization for GOV-DEV-016, the Credit-First Benefit Utilization rule. It requires actual grant and scope readback, suitable benefit-first routing before additional cash use, and a verified boundary against purchased-credit spillover. It does not expand authority, buy credits, or imply Production activation.
 
+Version 1.6 incorporates Joseph's explicit November 29, 2026 request for durable approval interruption recovery. It preserves existing L4A authority across expired prompts, requires provider readback and duplicate-safe bounded retries, and keeps independent authorized work moving without weakening platform or human stop boundaries. Implementation status and remaining bindings are tracked in issue #596.
+
 ---
 
-End of CoMind Development Environment Contract v1.5.
+End of CoMind Development Environment Contract v1.6.

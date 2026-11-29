@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS comind.cm_ncap_test_claim (
 );
 CREATE INDEX IF NOT EXISTS cm_ncap_test_claim_proposal_state_idx
   ON comind.cm_ncap_test_claim(proposal_id,state);
+ALTER TABLE comind.cm_ncap_test_control ENABLE ROW LEVEL SECURITY;
+ALTER TABLE comind.cm_ncap_test_claim ENABLE ROW LEVEL SECURITY;
 
 -- No Test admission row can exceed the exact human-approved proposal.
 CREATE OR REPLACE FUNCTION comind.cm_ncap_admit_test_request(

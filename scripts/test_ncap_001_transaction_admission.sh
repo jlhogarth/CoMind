@@ -120,6 +120,15 @@ BEGIN
       1,100,100,0,'synthetic-org','wrong-project');
   EXCEPTION WHEN OTHERS THEN v_denied := true; END;
   IF NOT v_denied THEN RAISE EXCEPTION 'Wrong project admitted'; END IF;
+  UPDATE comind.cm_ncap_test_control SET funding_kind='grant' WHERE proposal_id=v_proposal;
+  v_denied := false;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('f',64),'responses.create','root','synthetic-model',
+      1,100,100,0,'synthetic-org','synthetic-project');
+  EXCEPTION WHEN OTHERS THEN v_denied := true; END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'Unverified grant route admitted'; END IF;
+  UPDATE comind.cm_ncap_test_control SET funding_kind='cash' WHERE proposal_id=v_proposal;
   IF EXISTS(SELECT 1 FROM comind.cm_ncap_test_claim WHERE proposal_id=v_proposal) THEN
     RAISE EXCEPTION 'Denied Test request persisted a claim';
   END IF;

@@ -63,12 +63,12 @@ envelope_id="$(psql "${DATABASE_URL}" -X -Atq -c "
     max_iterations, max_duration_seconds, status
   ) VALUES (
     '${agent_id}'::uuid,
-    'Issue 57 concurrent reservation race',
+    'NCAP-001 concurrent reservations against a $10 Test budget',
     'test',
     2,
     0,
-    0.800000000000,
-    1.000000000000,
+    8.000000000000,
+    10.000000000000,
     4,
     300,
     'authorized'
@@ -89,7 +89,7 @@ FROM public.comind_reserve_paid_provider_cost(
   '${agent_id}'::uuid,
   'concurrent-paid-call',
   '${key}',
-  0.600000000000,
+  6.000000000000,
   NOW() + INTERVAL '5 minutes'
 );
 SQL
@@ -135,9 +135,9 @@ race_state="$(psql "${DATABASE_URL}" -X -Atc "
 
 IFS='|' read -r reserved_cost actual_cost hard_limit reservation_count event_count <<<"${race_state}"
 
-if [[ "${reserved_cost}" != "0.600000000000" \
+if [[ "${reserved_cost}" != "6.000000000000" \
    || "${actual_cost}" != "0.000000000000" \
-   || "${hard_limit}" != "1.000000000000" \
+   || "${hard_limit}" != "10.000000000000" \
    || "${reservation_count}" != "1" \
    || "${event_count}" != "1" ]]; then
   echo "Concurrent reservation accounting is inconsistent: ${race_state}" >&2

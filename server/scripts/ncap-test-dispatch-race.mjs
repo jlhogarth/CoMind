@@ -22,6 +22,9 @@ try {
     FROM comind.cm_ncap_test_claim c JOIN public.ncap_ci_fixture f USING(proposal_id)
     WHERE f.name='race' AND c.state='admitted'`);
   assert.ok(claim, 'exact admitted fixture required');
+  const { rows: [missingEpoch] } = await blocker.query(
+    'SELECT comind.cm_ncap_claim_test_dispatch($1,NULL) AS admitted', [claim.execution_id]);
+  assert.equal(missingEpoch.admitted, false, 'missing epoch must deny without changing the claim');
   await blocker.query('BEGIN');
   locked = true;
   await blocker.query('SELECT proposal_id FROM comind.cm_ncap_test_control WHERE proposal_id=$1 FOR UPDATE', [claim.proposal_id]);

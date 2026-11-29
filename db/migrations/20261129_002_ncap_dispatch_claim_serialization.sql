@@ -15,7 +15,7 @@ BEGIN
   -- Lock order remains scope then claim, matching admission and stop.
   SELECT * INTO v_claim FROM comind.cm_ncap_test_claim
     WHERE execution_id = p_execution_id FOR UPDATE;
-  IF v_control.state <> 'active' OR v_control.epoch <> p_expected_epoch
+  IF v_control.state <> 'active' OR v_control.epoch IS DISTINCT FROM p_expected_epoch
     OR v_claim.epoch <> v_control.epoch
     OR clock_timestamp() < v_control.starts_at
     OR clock_timestamp() >= v_control.expires_at

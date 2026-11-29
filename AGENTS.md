@@ -54,6 +54,10 @@ On a recovery interrupt:
 
 The user must not be required to manually reconstruct information that is recoverable from authoritative systems.
 
+## Expired approval and consent prompts
+
+An expired UI prompt is an execution interruption, not evidence that standing L4A authority was withdrawn or that an external action failed. For every consequential provider action, preserve a stable operation ID, scope, authority reference, expected effect, idempotency or reconciliation key, and readback method before dispatch. On interruption, read the provider's durable state before retrying. Never replay an uncertain write blindly. If confirmed unapplied and the action remains authorized, use a bounded duplicate-safe retry through a governed surface. If the platform itself requires a new human confirmation, leave only that affected action blocked, record the exact prompt and expiry when observable, and continue independent authorized work. Never convert broad permission settings into a workaround for a mandatory platform gate. Report the smallest remaining human action only after the governed route has been exhausted.
+
 Before consequential work, perform a proportionate Missingness Scan for material dependencies, assumptions, adjacent effects, rollback, recovery, security, data integrity, usability, observability, testing, cost, authority, documentation, reversibility, reusable capabilities, costly-to-reverse decisions, and inexpensive opportunities worth preserving. Surface only findings that can materially change the decision or outcome.
 
 Do not treat cessation of activity as completion. Substantial work requires explicit completion criteria, an appropriate verification method, and inspectable evidence.

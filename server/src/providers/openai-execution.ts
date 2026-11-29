@@ -1,6 +1,7 @@
 import { AssistantResponseRequest, ConversationMessage } from '../assistant.js';
 import {
   GovernedPaidExecutionLedger,
+  GovernedProviderAtomicAdmission,
   GovernedProviderBudgetAuthority,
   GovernedProviderFundingPreflight,
   GovernedProviderExecutionResult,
@@ -195,10 +196,11 @@ export function executeGovernedOpenAIProviderExecutionEnvelope<TResponse>(
   responses: OpenAIResponseCreateClient<TResponse>,
   envelope: OpenAIProviderExecutionEnvelope,
   inputTokenCounter: ProviderInputTokenCounter<OpenAIResponseCreateRequest>,
-  budgetAuthority: GovernedProviderBudgetAuthority,
+  budgetAuthority: GovernedProviderBudgetAuthority | undefined,
   paidExecutionLedger: GovernedPaidExecutionLedger | undefined,
   rulebook: OpenAIRulebookExecutionPreflight,
-  fundingPreflight?: GovernedProviderFundingPreflight
+  fundingPreflight?: GovernedProviderFundingPreflight,
+  atomicAdmission?: GovernedProviderAtomicAdmission
 ): Promise<GovernedProviderExecutionResult<TResponse, OpenAIProviderExposureQuote>> {
   return executeGovernedProviderExecution({
     envelope,
@@ -212,6 +214,7 @@ export function executeGovernedOpenAIProviderExecutionEnvelope<TResponse>(
       quoteExposure: quoteOpenAIExecutionEnvelopeExposure,
     },
     budgetAuthority,
+    atomicAdmission,
     fundingPreflight: fundingPreflight ?? unboundOpenAIFundingPreflight,
     paidExecutionLedger,
     requestedToolCalls: 0,
@@ -225,10 +228,11 @@ export function executeGovernedOpenAIProviderStreamingEnvelope<TStream>(
   responses: OpenAIResponseStreamingClient<TStream>,
   envelope: OpenAIProviderExecutionEnvelope,
   inputTokenCounter: ProviderInputTokenCounter<OpenAIResponseCreateRequest>,
-  budgetAuthority: GovernedProviderBudgetAuthority,
+  budgetAuthority: GovernedProviderBudgetAuthority | undefined,
   paidExecutionLedger: GovernedPaidExecutionLedger | undefined,
   rulebook: OpenAIRulebookExecutionPreflight,
-  fundingPreflight?: GovernedProviderFundingPreflight
+  fundingPreflight?: GovernedProviderFundingPreflight,
+  atomicAdmission?: GovernedProviderAtomicAdmission
 ): Promise<GovernedProviderExecutionResult<TStream, OpenAIProviderExposureQuote>> {
   return executeGovernedProviderExecution({
     envelope,
@@ -242,6 +246,7 @@ export function executeGovernedOpenAIProviderStreamingEnvelope<TStream>(
       quoteExposure: quoteOpenAIExecutionEnvelopeExposure,
     },
     budgetAuthority,
+    atomicAdmission,
     fundingPreflight: fundingPreflight ?? unboundOpenAIFundingPreflight,
     paidExecutionLedger,
     requestedToolCalls: 0,

@@ -7,8 +7,12 @@ on:
       - 'db/migrations/verify_20261129_001_ncap_test_transaction_admission.sql'
       - 'scripts/test_ncap_001_transaction_admission.sh'
       - 'server/src/providers/governed-provider-execution.ts'
+      - 'server/src/providers/openai-execution.ts'
+      - 'server/src/providers/governed-openai-assistant.ts'
       - 'server/src/providers/current-runtime-test-atomic-admission.ts'
       - 'server/test/governed-provider-execution.test.mjs'
+      - 'server/test/openai-funding-preflight.test.mjs'
+      - 'server/test/governed-openai-assistant.test.mjs'
       - 'server/test/current-runtime-test-atomic-admission.test.mjs'
   workflow_dispatch:
 permissions:
@@ -51,4 +55,4 @@ jobs:
       - name: Verify bounded transaction admission
         run: bash ./scripts/test_ncap_001_transaction_admission.sh
       - name: Verify atomic runtime fencing
-        run: node --test server/test/governed-provider-execution.test.mjs server/test/current-runtime-test-atomic-admission.test.mjs server/test/openai-funding-preflight.test.mjs
+        run: node --test server/test/governed-provider-execution.test.mjs server/test/current-runtime-test-atomic-admission.test.mjs server/test/openai-funding-preflight.test.mjs server/test/governed-openai-assistant.test.mjs

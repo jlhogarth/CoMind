@@ -8,6 +8,7 @@ import { observeC11TrustBoundary } from '../c11-trust-boundary.js';
 import { QueryFunction } from '../db.js';
 import {
   GovernedPaidExecutionLedger,
+  GovernedProviderAtomicAdmission,
   GovernedProviderBudgetAuthority,
   GovernedProviderFundingPreflight,
 } from './governed-provider-execution.js';
@@ -36,7 +37,8 @@ export interface GovernedOpenAIAssistantProviderDependencies {
   readonly queryFn: QueryFunction;
   readonly responses: OpenAIResponseCreateClient<OpenAIResponseLike>;
   readonly inputTokenCounter: ProviderInputTokenCounter<OpenAIResponseCreateRequest>;
-  readonly budgetAuthority: GovernedProviderBudgetAuthority;
+  readonly budgetAuthority?: GovernedProviderBudgetAuthority;
+  readonly atomicAdmission?: GovernedProviderAtomicAdmission;
   readonly fundingPreflight?: GovernedProviderFundingPreflight;
   readonly paidExecutionLedger?: GovernedPaidExecutionLedger;
   readonly governanceProjectKey?: string;
@@ -95,7 +97,8 @@ export class GovernedOpenAIAssistantProvider implements AssistantProvider {
         evaluator: createDatabaseRulebookExecutionPreflight(this.dependencies.queryFn),
         governance,
       },
-      this.dependencies.fundingPreflight
+      this.dependencies.fundingPreflight,
+      this.dependencies.atomicAdmission
     );
 
     const content = result.response.output_text?.trim();

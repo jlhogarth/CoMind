@@ -222,6 +222,27 @@ test('approved benign canary reaches deliberate Test budget denial but never pro
   assert.equal(serialized.includes('Summarize this project status'), false);
 });
 
+test('governed assistant passes atomic Test admission through its response wrapper', async () => {
+  const events = [];
+  const provider = new GovernedOpenAIAssistantProvider({
+    queryFn: queryFor(true),
+    fundingPreflight: { async checkFunding() { events.push('funding'); } },
+    inputTokenCounter: { name: 'synthetic-counter', async countInputTokens() { return 20; } },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'synthetic-atomic', reservation_id: '902', epoch: 2 }; },
+      async claimDispatch() { events.push('fence'); return true; },
+      async markUncertain() { assert.fail('successful synthetic response'); },
+    },
+    responses: { async create() {
+      events.push('provider');
+      return { id: 'synthetic-response', model: 'gpt-6-luna', output_text: 'Synthetic atomic response', status: 'completed' };
+    } },
+  }, options());
+  const result = await provider.generateResponse(request('Summarize this project status.'));
+  assert.deepEqual(events, ['funding', 'admit', 'funding', 'fence', 'provider']);
+  assert.equal(result.metadata.governed_execution.paid_execution.execution_id, 'synthetic-atomic');
+});
+
 test('fully approved fake broker execution reaches fake provider and returns governed receipt metadata', async () => {
   let providerCalls = 0;
   const provider = new GovernedOpenAIAssistantProvider({

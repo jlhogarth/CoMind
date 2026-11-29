@@ -1,8 +1,8 @@
 # CIG-002 founder operator access readiness
 
-Issue: [#564](https://github.com/jlhogarth/CoMind/issues/564)  
-Environment: Development and Test  
-Authority: L4A, subject to the canonical Development Environment Contract and RuleBook  
+Issue: [#564](https://github.com/jlhogarth/CoMind/issues/564)
+Environment: Development and Test
+Authority: L4A, subject to the canonical Development Environment Contract and RuleBook
 Production changes: none
 
 ## Purpose and ownership
@@ -42,3 +42,39 @@ Use a distinct identity and action allowlist for each deployed agent or applicat
 - Review account and agent identities separately. Joseph's connected account is a development operator path; each runtime identity needs its own grant, Test proof, rotation/recovery, and audit trail. Production activation is a separate authority gate.
 
 No new paid service, credential, IAM binding, secret or Production deployment was created in CIG-002.
+
+## November 29, 2026 authentication work
+
+CIG-002 [#564](https://github.com/jlhogarth/CoMind/issues/564) and [draft PR #565](https://github.com/jlhogarth/CoMind/pull/565) own authentication-route readiness, evidence, and recovery. The Operator Console catalog covers 13 provider and application groups. Product, workload, and provider changes belong to the existing owner lanes.
+
+| Work order | Existing owner | Exit evidence |
+| --- | --- | --- |
+| 1. Stable mobile CoMind Test sign-in | [GER-005B #584](https://github.com/jlhogarth/CoMind/issues/584), [DEP-C01 #297](https://github.com/jlhogarth/CoMind/issues/297), [WEB-001 #542](https://github.com/jlhogarth/CoMind/issues/542) | Establish a protected Test origin and exact callback. For Google, use Supabase-managed OAuth with PKCE and verify existing subject binding before consent. An iPhone session must survive reload, with logout and wrong-account denial read back. Preserve the existing password fallback if approved for the Test surface. |
+| 2. GitHub workload access | [CIG-002 #564](https://github.com/jlhogarth/CoMind/issues/564) and [GCI-001 #544](https://github.com/jlhogarth/CoMind/issues/544) | Confirm a dedicated server-side GitHub App credential with only the CoMind repository, then exercise the exact action permitted in the runtime. Prove fresh token issuance and a safe outcome when access is revoked. |
+| 3. Workspace and Google Cloud | [WSA-001 #166](https://github.com/jlhogarth/CoMind/issues/166), [DRB-004 #555](https://github.com/jlhogarth/CoMind/issues/555), [DFG-002 #562](https://github.com/jlhogarth/CoMind/issues/562), [GCI-001 #544](https://github.com/jlhogarth/CoMind/issues/544) | Use per-app user consent for personal resources. Reuse Workload Identity Federation for jobs and check IAM and file ACL from the real worker. Exercise each enabled Google app on isolated resources. |
+| 4. Connect ChatGPT to CoMind | [NCAP-001 #590](https://github.com/jlhogarth/CoMind/issues/590) with CIG-002 | Select an existing authorization server only after confirming OAuth resource binding and client registration compatibility. Prove user linking with one read-only tool, mismatch denial, refresh, revocation and reconnect in the actual ChatGPT client. Consumer account sign-in stays under OpenAI. |
+| 5. OpenAI API and other unattended services | [NCAP-001 #590](https://github.com/jlhogarth/CoMind/issues/590), [RSE-001 #586](https://github.com/jlhogarth/CoMind/issues/586), [AED recovery #598](https://github.com/jlhogarth/CoMind/issues/598) and each route owner | Prefer narrowly scoped Test workload identities. Prove auth and token renewal separately from funded model dispatch. Every claim of live automation must satisfy the AED recovery registry for that route. |
+
+### Provider constraints checked
+
+- Supabase documents exact redirect allowlisting and the PKCE code exchange for Google. Request identity-only permissions in the sign-in flow. Obtain a separate Google authorization only for a Workspace operation that needs it. [Supabase Google sign-in](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
+- Google issues seven-day refresh tokens for external apps in Testing when requesting more than basic identity scopes. Plan the eligible consent-screen configuration and verification before using a delegated user refresh token for ongoing operations. Google Drive service accounts cannot own files. Use a file grant for existing resources or an eligible shared drive or appropriate user delegation for new ownership. [Google token lifecycle](https://developers.google.com/identity/protocols/oauth2) · [Workload federation](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) · [Drive ownership limits](https://developers.google.com/workspace/drive/api/guides/folder)
+- ChatGPT can link a user to a protected MCP resource using authorization code and PKCE. Validate the exact resource claim, supported client registration and token auth at the provider before a live link. OpenAI documents separate GitHub Actions workload federation for API service accounts. Eligibility, project mapping and funding for CoMind remain to be verified in NCAP. [ChatGPT plugin authentication](https://developers.openai.com/plugins/build/auth) · [OpenAI API federation](https://developers.openai.com/api/docs/guides/workload-identity-federation/github-actions)
+
+### GitHub workload preflight
+
+From `apps/operator-console` with Node 24 and locked dependencies installed, run:
+
+```sh
+node --import tsx scripts/check-github-installation.ts
+```
+
+The intended Test runtime supplies `COMIND_GITHUB_INSTALLATION_TOKEN` from its credential provider. The check issues one read-only request to GitHub's installation repository endpoint, rejects redirects, accepts only the exact CoMind repository by immutable ID and name, and rejects multi-repository credentials. It emits a single result and exits nonzero on every outcome except verified repository access. It does not dispatch workflows, inspect write permissions, renew a token, or record provider response data. Verify the required action permission separately. [GitHub installation API](https://docs.github.com/en/rest/apps/installations?apiVersion=2022-11-28#list-repositories-accessible-to-the-app-installation)
+
+The existing connected GitHub installation listing contained CoMind with repository selection reported as all repositories. That connector remains an operator path under its existing controls. It is not the credential to install in an unattended runtime. The new preflight's no-credential execution returned `AUTH_REQUIRED`; positive and negative provider responses were covered by fixtures. Operator Console CI runs the check with the same-repository job identity and its existing read-only grant. A successful CI step proves that job route only. The external Site runtime still needs its own credential and acceptance.
+
+### Protected Console access evidence
+
+The Vercel deployment list reported the GER-005B preview as READY at source commit `d34d2e2327b7123d7273e15ec18d90b2db095675`. The Vercel alias record pointed to the same older deployment. Independent unsigned HTTP read of the deployment and branch alias returned 302. The alias redirected to Vercel sign-in. The Git branch readback was `3dbd98b2fb9bfd956f0c5ee2c4016225de94427a`. GER-005B must confirm the precise callback, current protected deployment and a genuine signed subject session before accepting it. No preview share link, provider credential, access rule or account grant was created here.
+
+GOV-001 T1 applies to the reversible Console projection, the read-only helper and its fixture tests. Provider and durable authority reads used the existing connected operator identity. No provider identity or cost changed. The helper performs a single read with a five-second timeout and inherits RuleBook and lane authority for any later action. Revert the CIG-002 branch diff to remove the local changes. Record each provider acceptance separately in the Development RunBook and the AED recovery registry.

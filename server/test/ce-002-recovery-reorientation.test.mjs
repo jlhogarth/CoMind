@@ -123,6 +123,34 @@ test('verified authoritative observations permit automatic continuation inside e
   assert.equal(result.reasons.length, 0);
 });
 
+test('expired prompt with completed provider effect does not block recovered continuation', async () => {
+  const { query } = resolverQuery();
+  const result = await resolveRecovery(query, request({
+    approvalInterruption: {
+      operationId: 'rdep-migration', authority: 'authorized', platformConfirmation: 'unknown',
+      providerReadback: 'completed', retryIsIdempotent: true, retryBudgetRemaining: true,
+      independentWorkAvailable: true,
+    },
+  }), noOpAdapters);
+  assert.equal(result.state, 'ready');
+  assert.equal(result.approvalInterruptionPlan.decision, 'completed');
+  assert.equal(result.approvalInterruptionPlan.affectedActionAllowed, false);
+});
+
+test('genuine platform confirmation blocks the affected action but permits independent work', async () => {
+  const { query } = resolverQuery();
+  const result = await resolveRecovery(query, request({
+    approvalInterruption: {
+      operationId: 'provider-action', authority: 'authorized', platformConfirmation: 'required',
+      providerReadback: 'not_applied', retryIsIdempotent: true, retryBudgetRemaining: true,
+      independentWorkAvailable: true,
+    },
+  }), noOpAdapters);
+  assert.equal(result.state, 'blocked');
+  assert.equal(result.resumeAllowed, false);
+  assert.equal(result.approvalInterruptionPlan.independentWorkAllowed, true);
+});
+
 test('one unavailable authoritative dependency produces partial recovery', async () => {
   const { query } = resolverQuery();
   const result = await resolveRecovery(query, request({

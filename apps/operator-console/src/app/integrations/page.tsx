@@ -1,4 +1,5 @@
 import { Network, ShieldCheck } from "lucide-react";
+import { authenticationRoutes } from "@/lib/integration-gateway/authentication-routes";
 import { capabilityObservations, capabilityPreflight, isSafeCapabilityInventory } from "@/lib/integration-gateway/capabilities";
 
 import {
@@ -104,6 +105,22 @@ export default function IntegrationGatewayPage() {
           })}
         </section>
 
+        <section aria-labelledby="authentication-routes-title">
+          <h2 id="authentication-routes-title">Sign-in and recovery routes</h2>
+          <p>Use the identity assigned to the task. The acceptance check describes the evidence required before relying on the route.</p>
+          {authenticationRoutes.map((route) => (
+            <article className="activity-card" key={route.service}>
+              <div className="activity-summary-column">
+                <h3>{route.service}</h3>
+                <p><b>Identity</b> {route.identity}</p>
+                <p><b>Sign-in</b> {route.connection}</p>
+                <p><b>Acceptance check</b> {route.acceptance}</p>
+                <p><b>Recovery</b> {route.recovery}</p>
+              </div>
+            </article>
+          ))}
+        </section>
+
         <section className="activity-card" aria-labelledby="gateway-process-title">
           <div className="activity-card-main">
             <div className="activity-state-column"><Network size={22} aria-hidden="true" /><span className="activity-key">PROCESS</span></div>
@@ -120,6 +137,17 @@ export default function IntegrationGatewayPage() {
             <div className="activity-summary-column">
               <div className="activity-title-row"><h3 id="gateway-stops-title">L4A mandatory stops remain unchanged</h3></div>
               <ul>{l4aMandatoryStops.map((stop) => <li key={stop}>{stop}</li>)}</ul>
+            </div>
+          </div>
+        </section>
+
+
+        <section className="activity-card" aria-labelledby="gateway-integrity-title">
+          <div className="activity-card-main">
+            <div className="activity-summary-column">
+              <h3 id="gateway-integrity-title">Implementation Integrity</h3>
+              <p>Inspect current-main CI evidence, source freshness, canonical control maturity, and explicit Production authority limitations.</p>
+              <a href="/integrity">Open read-only Integrity projection</a>
             </div>
           </div>
         </section>

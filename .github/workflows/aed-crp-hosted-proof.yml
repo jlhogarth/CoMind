@@ -7,6 +7,8 @@ on:
       - 'server/lib/aed-liveness.*'
       - 'server/scripts/aed-crp-hosted-proof.mjs'
       - 'server/test/aed-crp.test.mjs'
+      - 'server/test/aed-crp-readiness.test.mjs'
+      - 'server/test/aed-crp-hosted-config.test.mjs'
       - 'db/migrations/20261122_001_aed_crp_outbox.sql'
       - 'db/migrations/verify_20261122_001_aed_crp_outbox.sql'
       - '.github/workflows/aed-crp-hosted-proof.yml'
@@ -48,7 +50,7 @@ jobs:
           npm run build
       - name: Verify governed return admission
         working-directory: server
-        run: node --test test/aed-crp.test.mjs
+        run: node --test test/aed-crp.test.mjs test/aed-crp-readiness.test.mjs test/aed-crp-hosted-config.test.mjs
       - name: Run isolated host, dual origin and restart proof
         working-directory: server
         run: node scripts/aed-crp-hosted-proof.mjs

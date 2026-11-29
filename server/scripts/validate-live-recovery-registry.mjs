@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const acceptedStates = new Set(['live_test_one_shot', 'live_manual_trigger', 'live_service', 'live_dependency']);
-const allStates = new Set([...acceptedStates, 'staged_not_deployed', 'unknown_access_blocked']);
+const allStates = new Set([...acceptedStates, 'staged_not_deployed', 'ready_preview_unverified', 'unknown_access_blocked']);
 const proofStates = new Set(['verified_scenario', 'unproven']);
 function required(value, name) {
   assert.equal(typeof value, 'string', `${name} must be a string`);

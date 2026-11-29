@@ -99,6 +99,21 @@
       "nextAction": "CBE owner proves a governed authenticated host, exact origin isolation, interruption and consumer ChatGPT receipt"
     },
     {
+      "routeId": "vercel-activity-hud-ger-test-preview",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/584",
+      "routeState": "ready_preview_unverified",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Vercel lists READY preview deployment dpl_2UbrYJj5ikb5dmskB1fsReEzECzD from November 24; current endpoint health and signed Test consent recovery were not exercised. Issue #584 is a T3 security-control lane and requires its own subject/owner acceptance",
+      "nextAction": "GER-005B owner verifies protected Test preview, signed subject consent and controlled interruption with authoritative eligibility readback"
+    },
+    {
       "routeId": "cloudflare-worker-routes",
       "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/542",
       "routeState": "unknown_access_blocked",

@@ -8,7 +8,7 @@ const registry = JSON.parse(readFileSync(file, 'utf8'));
 const clone = () => structuredClone(registry);
 
 test('current live registry validates without claiming universal automation', () => {
-  assert.deepEqual(validateRegistry(registry), { routes: 7, provenScenarios: 2, automated: 0 });
+  assert.deepEqual(validateRegistry(registry), { routes: 8, provenScenarios: 2, automated: 0 });
 });
 
 test('a staged route cannot be marked as a proven live recovery', () => {

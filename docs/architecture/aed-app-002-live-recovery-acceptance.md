@@ -19,9 +19,10 @@ The machine-readable [registry](../evidence/aed-app-002-live-recovery-registry.j
 | Railway AED return Test service | Online, one running replica, deployment SUCCESS at 05:11 UTC; Railway environment readback | No controlled in-flight return interruption or exact ChatGPT consumer receipt in this lane. | Unproven, owner #491/#489. |
 | Railway Test Postgres | Online with persistent volume | No controlled database/worker restart and replay in this lane. | Unproven, owner #569. |
 | Railway RunBook scheduler and CBE acceptance | Staged changes and no deployments in acceptance environment | Cannot run a live recovery proof on staged-only services. | Unproven, owners #555/#489. |
+| Vercel Activity HUD / GER Test preview | READY deployment `dpl_2UbrYJj5ikb5dmskB1fsReEzECzD` from November 24 | Current protected endpoint and signed-consent interruption were not exercised. | Unproven; T3 security-control owner #584. |
 | Cloudflare Worker routes | Connector returned `UNAUTHORIZED` and required reauthentication; Founder reports reconnect failed | No current authenticated inventory or controlled failure injection. | Unknown live state and unproven recovery; owner #542. |
 
-The inventory is limited to the provider routes inspected here. It is not a census of every historical CoMind module or every connected account. A newly discovered live route must be added with its owner and proof status before making a broad automation claim. Historical evidence must not be promoted to current status without live readback.
+The Render workspace currently lists no services. Vercel's `co-mind` project has recent ERROR deployments and no READY deployment returned by a filtered read; it was not counted as a live route. The inventory is limited to the provider routes inspected here. It is not a census of every historical CoMind module or every connected account. A newly discovered live route must be added with its owner and proof status before making a broad automation claim. Historical evidence must not be promoted to current status without live readback.
 
 ## Safe next proofs
 

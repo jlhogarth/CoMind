@@ -1,0 +1,155 @@
+import { z } from 'zod';
+import type { QueryFunction } from '../db.js';
+import { createFoundryBrowserLeaseVerifier } from './lease.js';
+import {
+  executeGovernedChatgptConversationReturn,
+  type Mp006ConversationReturnResult,
+} from './chatgpt-handoff-runtime.js';
+import type { ChatgptHandoffDriver } from './chatgpt-handoff.js';
+import {
+  buildSelfHostedHandoffJob,
+  parseActiveConversationBinding,
+  parseAuthorizedDispatchEvent,
+} from './self-hosted-dispatch.js';
+
+export const dispatchInput = z.strictObject({
+  workKey: z.string().trim().min(1).max(128),
+  eventId: z.string().uuid(),
+  workerId: z.string().trim().min(1).max(128),
+});
+
+type Transaction = <T>(run: (query: QueryFunction) => Promise<T>) => Promise<T>;
+type TimelineRow = { project_key: string; dispatch: unknown };
+type LeaseRow = { task_id: string; lease_token: string; fencing_epoch: string };
+const policy = { maxTimeoutMs: 60_000, maxMessageChars: 8_000 };
+const scope = 'cbe_chatgpt_return';
+
+export async function runCbeDispatch(
+  rawInput: z.input<typeof dispatchInput>,
+  dependencies: {
+    query: QueryFunction;
+    transaction: Transaction;
+    driverFactory: (beforeSubmit: () => Promise<void>) => ChatgptHandoffDriver;
+  }
+): Promise<{ status: string; reason?: string; receiptId?: string }> {
+  const { eventId, workKey, workerId } = dispatchInput.parse(rawInput);
+  const { query, transaction, driverFactory } = dependencies;
+  const event = (await query<TimelineRow>(
+    `SELECT project_key, jsonb_build_object('event_id', event_id, 'work_key', work_key,
+      'summary', action_summary, 'result_summary', result_summary,
+      'next_action', next_action, 'details', details) AS dispatch
+    FROM comind_pm.v_runbook_timeline
+    WHERE event_id=$1::uuid AND work_key=$2 AND event_type='recovery'`, [eventId, workKey]
+  )).rows[0];
+  if (!event?.project_key) return { status: 'BLOCKED', reason: 'dispatch_event_missing' };
+  const dispatch = parseAuthorizedDispatchEvent(event.dispatch, workKey, eventId);
+  if (!z.string().uuid().safeParse(dispatch.authorityRef).success || dispatch.timeoutMs > policy.maxTimeoutMs) {
+    return { status: 'BLOCKED', reason: 'invalid_dispatch_limits_or_authority' };
+  }
+
+  const prior = (await query<{ event_id: string }>(
+    `SELECT event_id FROM comind_pm.v_runbook_timeline
+     WHERE work_key=$1 AND project_key=$2 AND event_type='verification' AND source_ref=$3
+       AND details->>'triggerEventId'=$4 LIMIT 1`,
+    [workKey, event.project_key, `cbe-dispatch:${eventId}`, eventId]
+  )).rows[0];
+  if (prior) return { status: 'ALREADY_RECORDED', receiptId: prior.event_id };
+
+  const rawBinding = (await query<{ binding: Record<string, unknown> }>(
+    'SELECT comind_pm.resolve_lane_conversation_binding($1) AS binding', [workKey]
+  )).rows[0]?.binding;
+  const bindingId = z.string().uuid().safeParse(rawBinding?.bindingEventId);
+  if (!bindingId.success || rawBinding?.status !== 'active' || rawBinding.executionSurface !== 'chatgpt') {
+    return { status: 'BLOCKED', reason: 'active_chatgpt_binding_missing' };
+  }
+  const binding = parseActiveConversationBinding(rawBinding);
+
+  const verifyAuthority = async (minimumSeconds: number) => {
+    const current = (await query<{ allowed: boolean }>(
+      `WITH latest AS (
+        SELECT authorization_id, event_id, authorization_type, decision, expires_at, conditions
+        FROM comind_pm.v_runbook_authority WHERE project_key=$1 AND work_key=$2
+        AND scope=$3 AND effective_at<=clock_timestamp()
+        AND (event_id=$4::uuid OR authorization_type='revocation'
+          OR decision IN ('denied','revoked'))
+        ORDER BY effective_at DESC, created_at DESC, authorization_id DESC LIMIT 1
+      )
+      SELECT EXISTS (
+        SELECT 1 FROM latest WHERE authorization_id=$5::uuid AND event_id=$4::uuid
+        AND authorization_type='clearance' AND decision='approved'
+        AND expires_at>clock_timestamp()+make_interval(secs=>$6::integer)
+        AND conditions->>'bindingEventId'=$7
+        AND comind_pm.resolve_lane_conversation_binding($2)->>'bindingEventId'=$7
+      ) AS allowed`, [event.project_key, workKey, scope, eventId, dispatch.authorityRef,
+      minimumSeconds, bindingId.data]
+    )).rows[0];
+    return current?.allowed === true;
+  };
+
+  const leaseSeconds = Math.ceil(dispatch.timeoutMs / 1000) + 120;
+  if (!await verifyAuthority(leaseSeconds)) return { status: 'BLOCKED', reason: 'clearance_not_current' };
+
+  // Only the existing, event-addressed one-attempt task is eligible. A crashed
+  // worker can leave an ambiguous send, so another process must reconcile it.
+  const lease = await transaction(async tx => {
+    const eligible = (await tx<{ task_id: string }>(
+      `SELECT l.task_id FROM comind.cm_foundry_work_lease l
+       JOIN comind.cm_task t ON t.task_id=l.task_id
+       WHERE l.task_id=$1::uuid AND t.status='blocked' AND t.title=$2
+         AND l.max_attempts=1 AND l.attempt_count=0 AND l.state='ready'
+       FOR UPDATE OF l`, [eventId, `CBE return: ${eventId}`]
+    )).rows[0];
+    if (!eligible) return undefined;
+    return (await tx<LeaseRow>(
+      'SELECT task_id, lease_token, fencing_epoch FROM comind.cm_cbe_claim_return_work($1::uuid,$2,$3)',
+      [eventId, workerId, leaseSeconds]
+    )).rows[0];
+  });
+  if (!lease) return { status: 'BLOCKED', reason: 'exact_task_unavailable_or_requires_reconciliation' };
+  if (lease.task_id !== eventId) throw new Error('CBE_LEASE_TASK_MISMATCH');
+
+  const job = buildSelfHostedHandoffJob({
+    jobId: eventId, workerInstanceId: workerId, dispatch, binding,
+    lease: { taskId: lease.task_id, leaseToken: lease.lease_token, fencingEpoch: Number(lease.fencing_epoch) },
+  });
+  let result: Mp006ConversationReturnResult;
+  const verifyLease = createFoundryBrowserLeaseVerifier(query);
+  if (await verifyAuthority(leaseSeconds - 5)) {
+    result = await executeGovernedChatgptConversationReturn(job, policy, {
+      leaseVerifier: verifyLease,
+      driverFactory: () => driverFactory(async () => {
+        const currentLease = await verifyLease(job.lease, new Date().toISOString());
+        if (!currentLease.valid || !await verifyAuthority(30)) throw new Error('CBE_PRE_SUBMIT_ADMISSION_FAILED');
+      }),
+    });
+  } else {
+    result = {
+      returnStatus: 'RETURN_UNAVAILABLE', conversationReturned: false, conversationReturnImpossible: true,
+      returnReason: 'clearance_not_current', returnWhy: 'CLEAR or the origin binding changed before execution.',
+      ownershipReleased: true, controllerMayContinueImplementation: false, retryEligible: false, evidence: {},
+    };
+  }
+
+  // Finalize and record together. A rollback leaves the one-attempt task
+  // unavailable for automatic replay and requires destination reconciliation.
+  const receiptId = await transaction(async tx => {
+    const finished = (await tx<{ finished: boolean }>(
+      'SELECT comind.cm_foundry_finish_work($1::uuid,$2,$3::uuid,$4::bigint,$5) AS finished',
+      [eventId, workerId, job.lease.leaseToken, job.lease.fencingEpoch, result.conversationReturned]
+    )).rows[0]?.finished;
+    if (!finished) throw new Error('CBE_DISPATCH_FINALIZATION_UNVERIFIED');
+    const receipt = (await tx<{ receipt_id: string }>(
+      `SELECT comind_pm.record_runbook_event(
+         p_project_key=>$1, p_event_type=>'verification', p_actor=>$2,
+         p_summary=>'CBE exact conversation return attempt finalized', p_work_key=>$3,
+         p_outcome=>$4, p_source_system=>'supabase', p_source_ref=>$5,
+         p_result_summary=>$6, p_details=>$7::jsonb
+       ) AS receipt_id`, [event.project_key, workerId, workKey, result.conversationReturned ? 'pass' : 'blocked',
+        `cbe-dispatch:${eventId}`, result.returnWhy,
+        JSON.stringify({ ...result, retryEligible: false, triggerEventId: eventId, bindingEventId: bindingId.data })]
+    )).rows[0]?.receipt_id;
+    if (!receipt) throw new Error('CBE_DISPATCH_RECEIPT_UNVERIFIED');
+    return receipt;
+  });
+  return { status: result.returnStatus, reason: result.returnReason, receiptId };
+}

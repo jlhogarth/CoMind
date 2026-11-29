@@ -76,6 +76,7 @@ const reasonWhy: Readonly<Record<string, string>> = Object.freeze({
   lease_epoch_invalid: 'The canonical Foundry work lease fencing epoch is invalid.',
   lease_epoch_mismatch: 'The supplied fencing epoch is stale relative to the canonical Foundry work lease.',
   lease_expired: 'The canonical Foundry work lease expired before the conversation return could execute.',
+  dispatch_admission_changed: 'CLEAR, the origin binding, or the fenced lease could no longer be verified before submission.',
   browser_start_failed: 'The self-hosted Playwright browser could not be constructed.',
   browser_timeout: 'The self-hosted browser timed out during the bounded return attempt.',
   browser_interrupted: 'The self-hosted browser was interrupted during the return attempt.',

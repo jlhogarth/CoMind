@@ -53,6 +53,7 @@ export interface ChatgptHandoffDriver {
 export type PlaywrightChatgptDriverOptions = {
   persistentContextDir: string;
   headless?: boolean;
+  beforeSubmit?: () => Promise<void>;
 };
 
 export type ChatgptHandoffExecutionResult = {
@@ -310,6 +311,14 @@ export function createPlaywrightChatgptHandoffDriver(options: PlaywrightChatgptD
           throw new ChatgptHandoffError('conversation_identity_mismatch', false);
         }
         await composer.fill(input.message);
+        if (normalizeChatgptConversationUrl(page.url()) !== expectedUrl) {
+          throw new ChatgptHandoffError('conversation_identity_mismatch', false);
+        }
+        try {
+          await options.beforeSubmit?.();
+        } catch {
+          throw new ChatgptHandoffError('dispatch_admission_changed', false);
+        }
         if (normalizeChatgptConversationUrl(page.url()) !== expectedUrl) {
           throw new ChatgptHandoffError('conversation_identity_mismatch', false);
         }

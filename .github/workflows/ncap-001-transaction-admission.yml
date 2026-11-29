@@ -41,5 +41,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
+      - name: Install server dependencies
+        run: npm ci --prefix server
       - name: Verify bounded transaction admission
         run: bash ./scripts/test_ncap_001_transaction_admission.sh

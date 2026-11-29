@@ -63,7 +63,7 @@ envelope_id="$(psql "${DATABASE_URL}" -X -Atq -c "
     max_iterations, max_duration_seconds, status
   ) VALUES (
     '${agent_id}'::uuid,
-    'NCAP-001 concurrent reservations against a $10 Test budget',
+    'NCAP-001 concurrent reservations against a ten-dollar Test budget',
     'test',
     2,
     0,

@@ -15,6 +15,36 @@ PUBLIC = Reader("reader-a", frozenset([SOURCE]), frozenset(["public"]), "grant-v
 
 
 class LivingProof(unittest.TestCase):
+    def test_returned_representation_cannot_poison_cache_or_snapshot(self):
+        doc = LivingDocument(MANIFEST, ROOT)
+        first = doc.render(PUBLIC, "public")
+        expected = copy.deepcopy(first)
+        first["content"] = "Synthetic caller tampering"
+        first["sha256"] = digest(first["content"].encode())
+        first["source_revisions"][0]["sha256"] = "synthetic-tampering"
+        again = doc.render(PUBLIC, "public")
+        self.assertEqual(again["content"], expected["content"])
+        self.assertEqual(again["source_revisions"], expected["source_revisions"])
+        again["source_revisions"][0]["revision"] = "synthetic-cache-hit-tampering"
+        self.assertEqual(doc.render(PUBLIC, "public")["source_revisions"], expected["source_revisions"])
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "snapshot.md"
+            with self.assertRaisesRegex(ValueError, "unverified_representation"):
+                doc.snapshot(PUBLIC, first, destination)
+            self.assertFalse(destination.exists())
+
+    def test_manifest_is_owned_and_changed_content_invalidates_cache(self):
+        manifest = copy.deepcopy(MANIFEST)
+        doc = LivingDocument(manifest, ROOT)
+        first = doc.render(PUBLIC, "public")
+        manifest["family"] = "Synthetic external manifest mutation"
+        self.assertEqual(doc.render(PUBLIC, "public")["content"], first["content"])
+        doc.manifest["family"] = "Synthetic reviewed new title"
+        changed = doc.render(PUBLIC, "public")
+        self.assertFalse(changed["cache_hit"])
+        self.assertNotEqual(changed["cache_key"], first["cache_key"])
+        self.assertIn("Synthetic reviewed new title", changed["content"])
+
     def test_three_audiences_cache_snapshot_and_source_revision(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

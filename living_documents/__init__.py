@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,7 +31,7 @@ class LivingDocument:
     """A local L1 proof. Caller supplies a trusted reader from the existing auth layer."""
 
     def __init__(self, manifest: dict, root: Path):
-        self.manifest = manifest
+        self.manifest = deepcopy(manifest)
         self.root = root.resolve()
         self.cache: dict[str, dict] = {}
         self.events: list[dict] = []
@@ -87,12 +88,13 @@ class LivingDocument:
             "audience": audience, "subject": reader.subject,
             "allowed_classes": sorted(reader.allowed_classes),
             "allowed_sources": sorted(reader.allowed_sources), "scope_revision": reader.scope_revision,
+            "manifest_sha256": digest(canonical(m)),
             "policy_version": m["policy_version"], "style_version": m["style_version"],
             "template_version": m["template_version"], "language": language,
             "depth": depth, "preference": preference, "format": format}))
         if key in self.cache:
             self.events.append({"event": "cache_hit", "key": key, "avoided_generation_usd": 0})
-            return {**self.cache[key], "cache_hit": True}
+            return {**deepcopy(self.cache[key]), "cache_hit": True}
         # Public manifests contain only separately reviewed public-safe sources. The L1
         # proof renders one approved passage without sending source bytes to a provider.
         passage = sources[0]["content"].split("\n\n", 1)[0].strip()
@@ -106,7 +108,7 @@ class LivingDocument:
                   "content": text, "sha256": digest(text.encode()), "source_revisions":
                   [{k: s[k] for k in ("id", "revision", "sha256")} for s in sources],
                   "cache_key": key, "cache_hit": False, "verification": "deterministic_source_excerpt"}
-        self.cache[key] = result
+        self.cache[key] = deepcopy(result)
         self.events.append({"event": "cache_miss", "key": key, "provider_usage": None,
                             "gamma_credits": 0, "generation_usd": 0})
         return result
@@ -122,6 +124,8 @@ class LivingDocument:
         if destination.exists():
             raise FileExistsError(destination)
         payload = representation["content"].encode()
+        if digest(payload) != representation["sha256"]:
+            raise ValueError("representation_digest_mismatch")
         with destination.open("xb") as stream:
             stream.write(payload)
         if digest(destination.read_bytes()) != representation["sha256"]:

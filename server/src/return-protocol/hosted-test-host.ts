@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { z } from 'zod';
-import { loadPrivatePrincipals, validatePrincipals } from '../runbook/security.js';
+import type { FastifyInstance } from 'fastify';
+import { loadPrivatePrincipals, validatePrincipals, type Principal } from '../runbook/security.js';
 import { buildReturnFallbackService } from './fallback-service.js';
 import { PostgresReturnStore } from './postgres.js';
 
@@ -40,6 +41,28 @@ export function parseHostedTestConfig(environment: NodeJS.ProcessEnv) {
   return config;
 }
 
+export function registerHostedHealthRoutes(app: FastifyInstance, input: {
+  loadPrincipals: () => Promise<Principal[]>;
+  checkDatabase: () => Promise<unknown>;
+  now?: () => number;
+}) {
+  app.get('/live', async () => ({ ok: true, service: 'aed-crp-return-api', environment: 'test' }));
+  app.get('/ready', async (_request, reply) => {
+    try {
+      const principals = validatePrincipals(await input.loadPrincipals());
+      const now = (input.now ?? Date.now)();
+      // Match the fallback authenticator. Syntax alone is not usable access.
+      if (!principals.some(p => !p.disabled && p.projects.includes('COMIND') && Date.parse(p.expiresAt) > now)) {
+        return reply.code(503).send({ ready: false, reason: 'usable_principal_unavailable' });
+      }
+      await input.checkDatabase();
+      return { ready: true, returnApi: true, dispatcher: false };
+    } catch {
+      return reply.code(503).send({ ready: false });
+    }
+  });
+}
+
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const config = parseHostedTestConfig(process.env);
   const directory = await mkdtemp(join(tmpdir(), 'aed-crp-principals-'));
@@ -51,15 +74,9 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
     store: new PostgresReturnStore(pool),
     loadPrincipals: () => loadPrivatePrincipals(principalsFile),
   });
-  app.get('/live', async () => ({ ok: true, service: 'aed-crp-return-api', environment: 'test' }));
-  app.get('/ready', async (_request, reply) => {
-    try {
-      await loadPrivatePrincipals(principalsFile);
-      await pool.query('SELECT 1 FROM comind.cm_aed_crp_return LIMIT 1');
-      return { ready: true, returnApi: true, dispatcher: false };
-    } catch {
-      return reply.code(503).send({ ready: false });
-    }
+  registerHostedHealthRoutes(app, {
+    loadPrincipals: () => loadPrivatePrincipals(principalsFile),
+    checkDatabase: () => pool.query('SELECT 1 FROM comind.cm_aed_crp_return LIMIT 1'),
   });
   app.addHook('onClose', async () => {
     await pool.end();

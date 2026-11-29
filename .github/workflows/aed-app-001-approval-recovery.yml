@@ -8,7 +8,9 @@ on:
       - 'docs/governance/continuous-excellence-contract.md'
       - 'docs/architecture/AED-AUTONOMOUS-EXECUTION-DEFIBRILLATOR.md'
       - 'server/src/continuous-excellence/approval-interruption.ts'
+      - 'server/src/continuous-excellence/recovery.ts'
       - 'server/test/approval-interruption.test.mjs'
+      - 'server/test/ce-002-recovery-reorientation.test.mjs'
       - '.github/workflows/aed-app-001-approval-recovery.yml'
   workflow_dispatch:
 
@@ -30,5 +32,5 @@ jobs:
         working-directory: server
       - run: npm run build
         working-directory: server
-      - run: node --test test/approval-interruption.test.mjs
+      - run: node --test test/approval-interruption.test.mjs test/ce-002-recovery-reorientation.test.mjs
         working-directory: server

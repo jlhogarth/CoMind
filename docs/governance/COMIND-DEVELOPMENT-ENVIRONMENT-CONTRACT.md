@@ -153,7 +153,7 @@ Before dispatch, record the lane and operation identity, exact target and enviro
 
 Classify an actual platform-enforced confirmation separately from CoMind's governance authorization. Do not bypass a platform gate, change global permissions to suppress it, or ask Joseph to stay online to catch a short-lived button. Keep the affected action in a bounded blocked state with its exact prompt, target, expiry, owner, and wake condition when observable. Continue other dependency-valid authorized tasks, preserve a Continuity Capsule and RunBook checkpoint, and present the smallest human action if the platform truly requires it. An expired prompt alone is never a reason to idle an entire lane or demand a fresh L4A grant.
 
-This amendment governs execution behavior; it cannot alter ChatGPT or provider confirmation UX, automatically accept a platform-required prompt, or wake a dormant conversation without a verified actuator. Each runtime binding must be proven independently. The pure planning gate at `server/src/continuous-excellence/approval-interruption.ts` expresses these choices but does not dispatch, schedule, or bind every existing provider integration.
+This amendment governs execution behavior; it cannot alter ChatGPT or provider confirmation UX, automatically accept a platform-required prompt, or wake a dormant conversation without a verified actuator. Each runtime binding must be proven independently. The pure planning gate at `server/src/continuous-excellence/approval-interruption.ts` expresses these choices, and CE-002's read-only resolver can expose its plan when supplied with an interruption. Neither dispatches, schedules, or binds every existing provider integration.
 
 ## Governed Integration Gateway
 

@@ -1,4 +1,5 @@
 import type { QueryFunction } from '../db.js';
+import { planApprovalInterruption, type ApprovalInterruptionInput, type ApprovalInterruptionPlan } from './approval-interruption.js';
 import type { ContinuityState } from '../continuity/checkpoint.js';
 import {
   coordinateRecovery,
@@ -63,6 +64,7 @@ export interface RecoveryRequest {
   nextSafeAction?: string | null;
   priorSimilarRecoveryCount?: number;
   actorId?: string | null;
+  approvalInterruption?: ApprovalInterruptionInput;
 }
 
 interface CurrentCapsuleRow {
@@ -119,6 +121,7 @@ export interface RecoveryResolution {
   confidence: CeRecoveryConfidence;
   reasons: string[];
   resumeAllowed: boolean;
+  approvalInterruptionPlan: ApprovalInterruptionPlan | null;
   improvementRecommended: boolean;
   nextSafeAction: string | null;
   currentCapsule: CurrentCapsuleRow | null;
@@ -413,6 +416,12 @@ export async function resolveRecovery(
   if (request.continuationAuthority === 'requires_approval') reasons.push('continuation_requires_approval');
   if (request.continuationAuthority === 'unknown') reasons.push('continuation_authority_unknown');
 
+  const approvalInterruptionPlan = request.approvalInterruption
+    ? planApprovalInterruption({ ...request.approvalInterruption, authority: request.continuationAuthority })
+    : null;
+  if (approvalInterruptionPlan && approvalInterruptionPlan.decision !== 'completed' && approvalInterruptionPlan.decision !== 'retry') {
+    reasons.push(`approval_interruption:${approvalInterruptionPlan.reason}`);
+  }
   const uniqueReasons = unique(reasons);
   const hasConflict = sources.some(item => item.status === 'conflict')
     || uniqueReasons.includes('canonical_work_state_conflict')
@@ -421,8 +430,11 @@ export async function resolveRecovery(
     || uniqueReasons.includes('canonical_work_blocked')
     || uniqueReasons.includes('continuity_capsule_has_blockers')
     || uniqueReasons.includes('continuity_capsule_has_pending_approvals')
-    || uniqueReasons.includes('continuation_requires_approval');
-  const hasUnavailable = sources.some(item => item.status === 'unavailable');
+    || uniqueReasons.includes('continuation_requires_approval')
+    || approvalInterruptionPlan?.decision === 'escalate'
+    || approvalInterruptionPlan?.decision === 'continue_independent';
+  const hasUnavailable = sources.some(item => item.status === 'unavailable')
+    || approvalInterruptionPlan?.decision === 'reconcile';
 
   let state: CeRecoveryState;
   if (hasConflict) state = 'uncertain';
@@ -442,6 +454,7 @@ export async function resolveRecovery(
     confidence,
     reasons: uniqueReasons,
     resumeAllowed,
+    approvalInterruptionPlan,
     improvementRecommended,
     nextSafeAction: request.nextSafeAction ?? capsule?.next_safe_action ?? null,
     currentCapsule: capsule,

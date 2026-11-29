@@ -13,7 +13,7 @@ Joseph reported that a migration Allow prompt expired during a brief absence. Th
 | Surface | Observed capability | Current binding and gap |
 | --- | --- | --- |
 | CoMind conversation lanes | Cross-conversation contract invocation in the Development Environment Contract | Agent guidance applies when canonical contract is retrieved. It cannot rewrite historical chats or independently wake dormant chats. |
-| CE-002 recovery | Durable capsule, RunBook, source reconciliation, authority state, pending approvals in `server/src/continuous-excellence/recovery.ts` | Existing runtime can block on genuine approvals. The new pure prompt-interruption planner is not yet called by CE-002 or every actuator. |
+| CE-002 recovery | Durable capsule, RunBook, source reconciliation, authority state, pending approvals in `server/src/continuous-excellence/recovery.ts` | Optional planner input now exposes an interruption plan in the read-only resolution. Existing provider callers do not yet supply it, and no actuator dispatches retries from this result. |
 | AED management plane | L4A CLEAR/RECOVER semantics and bounded WAITING/BLOCKED/ESCALATED states | Documentation now defines expired-prompt recovery. Always-on controller dispatch remains separately gated by verified runtime deployment. |
 | RDEP Test database | Four migrations and provider readback verified; scoped SQL role and hosted consumer proof | Specific interruption resolved. Do not replay migrations on the basis of prompt expiry. |
 | GitHub Actions | Exact-head hosted proof and independently read consumer job in RDEP | CI jobs run without Joseph catching a prompt after dispatch. Provider or repository permissions can still impose platform gates. |
@@ -25,7 +25,7 @@ This is a representative code and provider inventory, not a claim that every CoM
 
 `planApprovalInterruption` is deterministic and side-effect-free. It accepts a durable operation ID, resolved authority, platform-confirmation state, authoritative provider readback, idempotency, retry budget and independent-work availability. Completed readback prevents replay. Confirmed non-application permits only bounded idempotent retry. Uncertain effect or platform boundary requires reconciliation; genuine platform confirmation requires escalation of the affected action while independent L4A work can continue. The gate neither grants authority nor executes a retry.
 
-Next runtime bindings: CE recovery adapter and AED intervention/outbox; provider adapters with stable idempotency keys; Operator Console blocked-action and wake projection; interruption acceptance in isolated Test. Each should get its own owner, issue/branch/PR, exact-head CI and durable provider readback. Avoid a global permission expansion. For a recurring platform prompt, capture its exact originating tool, action identifier, text, expiration and audit reference, then route to the narrow supported platform path.
+Next runtime bindings: CE callers and AED intervention/outbox; provider adapters with stable idempotency keys; Operator Console blocked-action and wake projection; interruption acceptance in isolated Test. Each should get its own owner, issue/branch/PR, exact-head CI and durable provider readback. Avoid a global permission expansion. For a recurring platform prompt, capture its exact originating tool, action identifier, text, expiration and audit reference, then route to the narrow supported platform path.
 
 ## Risks and recovery
 

@@ -130,6 +130,7 @@ test('atomic Test admission fences dispatch before any provider call', async () 
   const events = [];
   await assert.rejects(executeGovernedProviderExecution({
     envelope: envelope(),
+    fundingPreflight: { async checkFunding() { events.push('funding'); } },
     inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 10, 'synthetic-test'),
     exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
     atomicAdmission: {
@@ -140,13 +141,14 @@ test('atomic Test admission fences dispatch before any provider call', async () 
     operationName: 'responses.create',
     async execute() { events.push('provider'); return { id: 'unexpected' }; },
   }), /fenced/);
-  assert.deepEqual(events, ['admit', 'fence']);
+  assert.deepEqual(events, ['funding', 'admit', 'funding', 'fence']);
 });
 
 test('atomic Test admission retains uncertain exposure after ambiguous provider failure', async () => {
   const events = [];
   await assert.rejects(executeGovernedProviderExecution({
     envelope: envelope(),
+    fundingPreflight: { async checkFunding() { events.push('funding'); } },
     inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 10, 'synthetic-test'),
     exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
     atomicAdmission: {
@@ -157,7 +159,49 @@ test('atomic Test admission retains uncertain exposure after ambiguous provider 
     operationName: 'responses.create',
     async execute() { events.push('provider'); throw new Error('unknown provider outcome'); },
   }), /unknown provider outcome/);
-  assert.deepEqual(events, ['admit', 'fence', 'provider', 'uncertain']);
+  assert.deepEqual(events, ['funding', 'admit', 'funding', 'fence', 'provider', 'uncertain']);
+});
+
+test('atomic Test admission denies changed funding before dispatch after a durable reservation', async () => {
+  const events = [];
+  await assert.rejects(executeGovernedProviderExecution({
+    envelope: envelope(),
+    fundingPreflight: {
+      async checkFunding() {
+        events.push('funding');
+        if (events.filter(event => event === 'funding').length === 2) {
+          throw new Error('funding revoked before dispatch');
+        }
+      },
+    },
+    inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 10, 'synthetic-test'),
+    exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'test-execution', reservation_id: '1', epoch: 3 }; },
+      async claimDispatch() { events.push('fence'); return true; },
+      async markUncertain() { events.push('uncertain'); },
+    },
+    operationName: 'responses.create',
+    async execute() { events.push('provider'); return { id: 'unexpected' }; },
+  }), /funding revoked before dispatch/);
+  assert.deepEqual(events, ['funding', 'admit', 'funding']);
+});
+
+test('atomic Test admission requires funding evidence before token counting or reservation', async () => {
+  const events = [];
+  await assert.rejects(executeGovernedProviderExecution({
+    envelope: envelope(),
+    inputTokenCounter: new DeterministicProviderInputTokenCounter(() => { events.push('count'); return 10; }),
+    exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'test-execution', reservation_id: '1', epoch: 3 }; },
+      async claimDispatch() { events.push('fence'); return true; },
+      async markUncertain() { events.push('uncertain'); },
+    },
+    operationName: 'responses.create',
+    async execute() { events.push('provider'); return { id: 'unexpected' }; },
+  }), /requires a current funding preflight/);
+  assert.deepEqual(events, []);
 });
 
 test('RuleBook deny blocks before token counting, reservation, or provider execution', async () => {

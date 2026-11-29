@@ -37,6 +37,7 @@ export type ChatgptHandoffObservation = {
   posted: boolean;
   alreadyPresent: boolean;
   responseStarted: boolean;
+  persistentReadbackObserved: boolean;
 };
 
 export interface ChatgptHandoffDriver {
@@ -90,14 +91,23 @@ function normalizeText(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
-// Runs in the page. Only a nonempty assistant message following this handoff,
-// before another user turn, establishes response observation.
-export function handoffResponseObserved(recoveryMarker: string): boolean {
+// Runs in the page. Recovery receipts require one exact user turn and a
+// following assistant message. A string retains the successor marker check.
+export function handoffResponseObserved(input: string | { recoveryMarker: string; message: string }): boolean {
   const messages = Array.from(document.querySelectorAll('[data-message-author-role]'));
   let handoffIndex = -1;
   for (let i = 0; i < messages.length; i += 1) {
-    if (messages[i].getAttribute('data-message-author-role') === 'user'
-      && messages[i].textContent?.includes(recoveryMarker)) handoffIndex = i;
+    const turn = messages[i] as HTMLElement;
+    if (turn.getAttribute('data-message-author-role') !== 'user') continue;
+    if (typeof input === 'string') {
+      if (turn.textContent?.includes(input)) handoffIndex = i;
+      continue;
+    }
+    const text = turn.innerText ?? turn.textContent ?? '';
+    if (!text.split(/\r?\n/).some(line => line.trim() === input.recoveryMarker)) continue;
+    if (handoffIndex >= 0) return false;
+    if (text.replace(/\s+/g, ' ').trim() !== input.message.replace(/\s+/g, ' ').trim()) return false;
+    handoffIndex = i;
   }
   if (handoffIndex < 0) return false;
   for (let i = handoffIndex + 1; i < messages.length; i += 1) {
@@ -244,10 +254,13 @@ export function createPlaywrightChatgptHandoffDriver(options: PlaywrightChatgptD
       const activeContext = await ensureContext();
       const page = await activeContext.newPage();
       try {
-        await page.goto(input.targetUrl, {
+        const destination = await page.goto(input.targetUrl, {
           waitUntil: 'domcontentloaded',
           timeout: input.timeoutMs,
         });
+        if (destination && destination.status() >= 400) {
+          throw new ChatgptHandoffError('destination_unavailable', false);
+        }
 
         const expectedUrl = normalizeChatgptConversationUrl(input.targetUrl);
         const finalUrl = normalizeChatgptConversationUrl(page.url());
@@ -255,22 +268,33 @@ export function createPlaywrightChatgptHandoffDriver(options: PlaywrightChatgptD
           throw new ChatgptHandoffError('conversation_identity_mismatch', false);
         }
 
-        const recoveryMarker = `Recovery ID: ${input.recoveryId}`;
+        const recoveryMarker = `Recovery ID: ${normalizeText(input.recoveryId)}`;
+        const expectedTurn = { recoveryMarker, message: input.message };
         const userMessages = page.locator('[data-message-author-role="user"]');
+        try {
+          await userMessages.first().waitFor({ state: 'attached', timeout: Math.min(input.timeoutMs, 15_000) });
+        } catch {
+          const signInVisible = await page.getByRole('button', { name: /log in|sign in/i }).count().catch(() => 0);
+          throw new ChatgptHandoffError(signInVisible > 0 ? 'authentication_required' : 'conversation_history_unavailable');
+        }
         const existing = userMessages.filter({ hasText: recoveryMarker }).last();
         if (await existing.count() > 0) {
           try {
-            await page.waitForFunction(handoffResponseObserved, recoveryMarker, {
+            await page.waitForFunction(handoffResponseObserved, expectedTurn, {
               timeout: Math.min(input.timeoutMs, 30_000),
             });
           } catch {
-            throw new ChatgptHandoffError('response_not_observed');
+            throw new ChatgptHandoffError('handoff_readback_unverified', false);
+          }
+          if (normalizeChatgptConversationUrl(page.url()) !== expectedUrl) {
+            throw new ChatgptHandoffError('conversation_identity_mismatch', false);
           }
           return {
             finalUrl,
             posted: false,
             alreadyPresent: true,
             responseStarted: true,
+            persistentReadbackObserved: true,
           };
         }
 
@@ -282,34 +306,52 @@ export function createPlaywrightChatgptHandoffDriver(options: PlaywrightChatgptD
           throw new ChatgptHandoffError(signInVisible > 0 ? 'authentication_required' : 'composer_not_found');
         }
 
+        if (normalizeChatgptConversationUrl(page.url()) !== expectedUrl) {
+          throw new ChatgptHandoffError('conversation_identity_mismatch', false);
+        }
         await composer.fill(input.message);
-        await composer.press('Enter');
-
-        const posted = userMessages.filter({ hasText: recoveryMarker }).last();
+        if (normalizeChatgptConversationUrl(page.url()) !== expectedUrl) {
+          throw new ChatgptHandoffError('conversation_identity_mismatch', false);
+        }
         try {
-          await posted.waitFor({ state: 'visible', timeout: Math.min(input.timeoutMs, 20_000) });
+          await composer.press('Enter');
+          await page.waitForFunction(handoffResponseObserved, expectedTurn, {
+            timeout: Math.min(input.timeoutMs, 30_000),
+          });
         } catch {
-          throw new ChatgptHandoffError('handoff_not_observed');
+          throw new ChatgptHandoffError('handoff_submission_unverified', false);
         }
 
-        let responseStarted = false;
+        // Verify the server-backed history on a fresh page with no composer actions.
+        const readback = await activeContext.newPage().catch(() => {
+          throw new ChatgptHandoffError('handoff_readback_unverified', false);
+        });
         try {
-          await page.waitForFunction(
-            handoffResponseObserved,
-            recoveryMarker,
-            { timeout: Math.min(input.timeoutMs, 30_000) }
-          );
-          responseStarted = true;
+          const persisted = await readback.goto(input.targetUrl, {
+            waitUntil: 'domcontentloaded',
+            timeout: Math.min(input.timeoutMs, 15_000),
+          });
+          if (!persisted?.ok() || normalizeChatgptConversationUrl(readback.url()) !== expectedUrl) {
+            throw new ChatgptHandoffError('handoff_readback_unverified', false);
+          }
+          await readback.waitForFunction(handoffResponseObserved, expectedTurn, {
+            timeout: Math.min(input.timeoutMs, 15_000),
+          });
+          if (normalizeChatgptConversationUrl(readback.url()) !== expectedUrl) {
+            throw new ChatgptHandoffError('handoff_readback_unverified', false);
+          }
         } catch {
-          responseStarted = false;
+          throw new ChatgptHandoffError('handoff_readback_unverified', false);
+        } finally {
+          await readback.close().catch(() => undefined);
         }
-        if (!responseStarted) throw new ChatgptHandoffError('response_not_observed');
 
         return {
           finalUrl,
           posted: true,
           alreadyPresent: false,
           responseStarted: true,
+          persistentReadbackObserved: true,
         };
       } finally {
         await page.close().catch(() => undefined);
@@ -438,6 +480,14 @@ export async function executeChatgptHandoffJob(
       evidence: safeEvidence({ ...base, messageSha256: sha256(decision.message), completedAt: now().toISOString() }),
     };
   }
+  if (!observation.persistentReadbackObserved) {
+    return {
+      status: 'failed',
+      reason: 'handoff_readback_unverified',
+      recoverable: false,
+      evidence: safeEvidence({ ...base, messageSha256: sha256(decision.message), completedAt: now().toISOString() }),
+    };
+  }
 
   return {
     status: 'succeeded',
@@ -450,6 +500,7 @@ export async function executeChatgptHandoffJob(
       posted: observation.posted,
       alreadyPresent: observation.alreadyPresent,
       responseStarted: observation.responseStarted,
+      persistentReadbackObserved: observation.persistentReadbackObserved,
       completedAt: now().toISOString(),
     }),
   };

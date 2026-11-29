@@ -56,7 +56,7 @@ export type Mp006ConversationReturnResult = {
 };
 
 const reasonWhy: Readonly<Record<string, string>> = Object.freeze({
-  completed: 'The recovery handoff was posted to the exact registered ChatGPT conversation and response generation was observed.',
+  completed: 'A fresh page for the exact registered ChatGPT conversation showed one recovery handoff and its assistant response.',
   already_delivered: 'The exact recovery handoff was already present in the registered ChatGPT conversation and prior response generation was observed.',
   clear_required: 'The handoff did not have the required CLEAR approval.',
   missing_identity: 'The actuator job is missing required job or caller identity.',
@@ -80,9 +80,13 @@ const reasonWhy: Readonly<Record<string, string>> = Object.freeze({
   browser_timeout: 'The self-hosted browser timed out during the bounded return attempt.',
   browser_interrupted: 'The self-hosted browser was interrupted during the return attempt.',
   authentication_required: 'The persistent browser context is not authenticated to ChatGPT.',
+  destination_unavailable: 'ChatGPT returned an HTTP error before the handoff could be submitted.',
+  conversation_history_unavailable: 'The browser could not verify the conversation history before submitting a handoff.',
   composer_not_found: 'The exact ChatGPT conversation opened but the message composer was not available.',
   handoff_not_observed: 'The browser submitted the handoff but could not observe the recovery message in the exact conversation.',
   response_not_observed: 'The recovery handoff was posted but response generation was not observed.',
+  handoff_submission_unverified: 'The send may have occurred. Reconcile the exact conversation before considering another submission.',
+  handoff_readback_unverified: 'A fresh read did not verify one recovery handoff and its assistant response. Reconcile the exact conversation before considering another submission.',
   browser_cleanup_failed: 'The browser handoff completed but the persistent browser context could not be closed cleanly.',
   browser_observation_missing: 'The browser driver returned no verifiable handoff observation.',
   conversation_identity_mismatch: 'The browser did not remain on the exact registered ChatGPT conversation.',
@@ -99,6 +103,7 @@ function unavailableReason(reason: string): boolean {
   return reason === 'conversation_actuator_unavailable'
     || reason === 'actuator_configuration_invalid'
     || reason === 'authentication_required'
+    || reason === 'destination_unavailable'
     || reason === 'browser_start_failed';
 }
 

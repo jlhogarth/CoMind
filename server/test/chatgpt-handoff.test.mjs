@@ -19,13 +19,19 @@ test('response evidence belongs to the recovery turn, including retries', () => 
     globalThis.document = { querySelectorAll: () => rows.map(([role, text]) => ({
       getAttribute: () => role, textContent: text,
     })) };
-    return handoffResponseObserved(marker);
+    return handoffResponseObserved({ recoveryMarker: marker, message: marker });
   };
   try {
     assert.equal(observed([['assistant', 'Earlier response'], ['user', marker]]), false);
     assert.equal(observed([['user', marker], ['assistant', '   ']]), false);
     assert.equal(observed([['user', marker], ['user', 'Other request'], ['assistant', 'Unrelated response']]), false);
     assert.equal(observed([['user', marker], ['assistant', 'Resuming now']]), true);
+    assert.equal(observed([['user', marker + '0'], ['assistant', 'Different recovery']]), false);
+    assert.equal(observed([['user', marker + '\nWrong payload'], ['assistant', 'Different handoff']]), false);
+    assert.equal(observed([
+      ['user', marker], ['assistant', 'First response'],
+      ['user', marker], ['assistant', 'Duplicate response'],
+    ]), false);
     assert.equal(observed([['user', 'Different recovery'], ['assistant', 'Response']]), false);
   } finally {
     if (original === undefined) delete globalThis.document;
@@ -141,6 +147,7 @@ test('executes a verified bounded handoff without exposing URL or lease token in
           posted: true,
           alreadyPresent: false,
           responseStarted: true,
+          persistentReadbackObserved: true,
         };
       },
       async close() {},
@@ -154,6 +161,7 @@ test('executes a verified bounded handoff without exposing URL or lease token in
   assert.equal(serialized.includes(currentJob.lease.leaseToken), false);
   assert.equal(serialized.includes('messageSha256'), true);
   assert.equal(serialized.includes('responseStarted'), true);
+  assert.equal(result.evidence.persistentReadbackObserved, true);
 });
 
 test('treats an already-present recovery ID as an idempotent success', async () => {
@@ -166,6 +174,7 @@ test('treats an already-present recovery ID as an idempotent success', async () 
           posted: false,
           alreadyPresent: true,
           responseStarted: true,
+          persistentReadbackObserved: true,
         };
       },
       async close() {},
@@ -187,6 +196,7 @@ test('fails closed when final browser identity does not match the registered con
           posted: true,
           alreadyPresent: false,
           responseStarted: true,
+          persistentReadbackObserved: true,
         };
       },
       async close() {},
@@ -208,6 +218,7 @@ test('does not report success until response start is observed', async () => {
           posted: true,
           alreadyPresent: false,
           responseStarted: false,
+          persistentReadbackObserved: false,
         };
       },
       async close() {},
@@ -217,5 +228,27 @@ test('does not report success until response start is observed', async () => {
   assert.equal(result.status, 'failed');
   assert.equal(result.reason, 'handoff_verification_failed');
   assert.equal(result.recoverable, true);
+});
+
+test('holds an observed send for reconciliation when persistent readback is missing', async () => {
+  const result = await executeChatgptHandoffJob(job(), policy, {
+    leaseVerifier: async () => ({ valid: true }),
+    driverFactory: () => ({
+      async deliver() {
+        return {
+          finalUrl: conversationUrl,
+          posted: true,
+          alreadyPresent: false,
+          responseStarted: true,
+          persistentReadbackObserved: false,
+        };
+      },
+      async close() {},
+    }),
+  });
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'handoff_readback_unverified');
+  assert.equal(result.recoverable, false);
 });
 

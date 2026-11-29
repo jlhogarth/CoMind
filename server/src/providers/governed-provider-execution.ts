@@ -334,6 +334,9 @@ export async function executeGovernedProviderExecution<
   await runRequiredRulebookExecutionPreflight(input.rulebook);
   assertProviderExecutionEnvelopeIntegrity(envelope);
 
+  if (input.atomicAdmission && !input.fundingPreflight) {
+    throw new Error('Atomic Test admission requires a current funding preflight');
+  }
   await input.fundingPreflight?.checkFunding(envelope);
   assertProviderExecutionEnvelopeIntegrity(envelope);
 
@@ -421,8 +424,14 @@ export async function executeGovernedProviderExecution<
   );
 
   assertProviderExecutionEnvelopeIntegrity(envelope);
-  if (atomic && !(await input.atomicAdmission!.claimDispatch(atomic.execution_id, atomic.epoch))) {
-    throw new Error('Test execution dispatch was fenced by pause, expiry, or a stale reservation');
+  if (atomic) {
+    // Admission can precede dispatch by a provider count, quote and database round trip.
+    // A changed funding source must stop the call even after a durable reservation.
+    await input.fundingPreflight!.checkFunding(envelope);
+    assertProviderExecutionEnvelopeIntegrity(envelope);
+    if (!(await input.atomicAdmission!.claimDispatch(atomic.execution_id, atomic.epoch))) {
+      throw new Error('Test execution dispatch was fenced by pause, expiry, or a stale reservation');
+    }
   }
   try {
     const response = await input.execute(envelope);

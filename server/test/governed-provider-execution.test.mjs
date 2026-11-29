@@ -126,6 +126,40 @@ test('governed execution binds count quote reservation and exact provider execut
   assert.equal(Object.isFrozen(result.receipt.reservation), true);
 });
 
+test('atomic Test admission fences dispatch before any provider call', async () => {
+  const events = [];
+  await assert.rejects(executeGovernedProviderExecution({
+    envelope: envelope(),
+    inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 10, 'synthetic-test'),
+    exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'test-execution', reservation_id: '1', epoch: 3 }; },
+      async claimDispatch() { events.push('fence'); return false; },
+      async markUncertain() { throw new Error('No provider call was sent'); },
+    },
+    operationName: 'responses.create',
+    async execute() { events.push('provider'); return { id: 'unexpected' }; },
+  }), /fenced/);
+  assert.deepEqual(events, ['admit', 'fence']);
+});
+
+test('atomic Test admission retains uncertain exposure after ambiguous provider failure', async () => {
+  const events = [];
+  await assert.rejects(executeGovernedProviderExecution({
+    envelope: envelope(),
+    inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 10, 'synthetic-test'),
+    exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'test-execution', reservation_id: '1', epoch: 3 }; },
+      async claimDispatch() { events.push('fence'); return true; },
+      async markUncertain() { events.push('uncertain'); },
+    },
+    operationName: 'responses.create',
+    async execute() { events.push('provider'); throw new Error('unknown provider outcome'); },
+  }), /unknown provider outcome/);
+  assert.deepEqual(events, ['admit', 'fence', 'provider', 'uncertain']);
+});
+
 test('RuleBook deny blocks before token counting, reservation, or provider execution', async () => {
   const events = [];
   let counted = false;

@@ -81,11 +81,13 @@ for (const [name, dispatch] of [
         reasoningEffort: 'low', maxOutputTokens: 64, timeoutMs: 1000, maxRetries: 0,
       });
       const response = { id: `synthetic-${name}-${role}` };
+      const completed = { type: 'response.completed', response: { ...response, status: 'completed' } };
       const result = await dispatch(
         { async create(request) {
           reached.push('provider');
           assert.equal(request.stream === true, name === 'stream');
-          return response;
+          if (name === 'response') return response;
+          return (async function* () { yield completed; })();
         } },
         envelope,
         { name: 'synthetic-counter', async countInputTokens() { reached.push('count'); return 10; } },
@@ -110,8 +112,100 @@ for (const [name, dispatch] of [
         }
       );
       assert.deepEqual(reached, ['funding', 'count', 'admit', 'funding', 'fence', 'provider']);
-      assert.strictEqual(result.response, response);
+      if (name === 'stream') assert.deepEqual(await collect(result.response), [completed]);
+      else assert.strictEqual(result.response, response);
       assert.equal(result.receipt.paid_execution.execution_id, 'synthetic-execution');
     });
   }
 }
+
+async function collect(stream) {
+  const events = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
+function admittedStream(stream, markUncertain) {
+  const envelope = buildOpenAIProviderExecutionEnvelope({
+    conversationId: '11111111-1111-4111-8111-111111111111',
+    messages: [{ role: 'user', content: 'Synthetic stream outcome proof.' }],
+  }, {
+    model: 'gpt-6-luna', processingMode: 'standard', executionRole: 'root',
+    reasoningEffort: 'low', maxOutputTokens: 64, timeoutMs: 1000, maxRetries: 0,
+  });
+  return executeGovernedOpenAIProviderStreamingEnvelope(
+    { async create() { return stream; } }, envelope,
+    { name: 'synthetic-counter', async countInputTokens() { return 10; } },
+    undefined, undefined, openAIRulebookInput(),
+    { async checkFunding() {} },
+    {
+      async admit() { return { execution_id: 'synthetic-stream-execution', reservation_id: '123', epoch: 1 }; },
+      async claimDispatch() { return true; },
+      markUncertain,
+    }
+  );
+}
+
+test('an atomic stream transport failure records uncertainty for the original execution', async () => {
+  const remembered = [];
+  const transportError = new Error('synthetic transport failure');
+  const source = (async function* () {
+    yield { type: 'response.output_text.delta' };
+    throw transportError;
+  })();
+  const { response } = await admittedStream(source, async id => { remembered.push(id); });
+  await assert.rejects(collect(response), error => error === transportError);
+  assert.deepEqual(remembered, ['synthetic-stream-execution']);
+});
+
+test('atomic streams require a verified terminal response and retain exposure on early closure', async () => {
+  for (const scenario of ['early close', 'missing completion', 'invalid completion']) {
+    let closed = false;
+    const remembered = [];
+    const source = (async function* () {
+      try {
+        yield { type: 'response.output_text.delta' };
+        if (scenario === 'invalid completion') yield { type: 'response.completed' };
+      } finally { closed = true; }
+    })();
+    const { response } = await admittedStream(source, async id => { remembered.push(id); });
+    if (scenario === 'early close') {
+      for await (const event of response) {
+        assert.equal(event.type, 'response.output_text.delta');
+        break;
+      }
+    } else {
+      await assert.rejects(collect(response), /verified completion|completion could not be verified/);
+    }
+    assert.equal(closed, true);
+    assert.deepEqual(remembered, ['synthetic-stream-execution']);
+  }
+});
+
+test('an unsuccessful terminal event is retained before it reaches the consumer', async () => {
+  for (const type of ['error', 'response.failed', 'response.incomplete']) {
+    const source = (async function* () { yield { type }; })();
+    const remembered = [];
+    const { response } = await admittedStream(source, async id => { remembered.push(id); });
+    for await (const event of response) {
+      assert.equal(event.type, type);
+      assert.deepEqual(remembered, ['synthetic-stream-execution']);
+      break;
+    }
+    assert.deepEqual(remembered, ['synthetic-stream-execution']);
+  }
+});
+
+test('a failed retention preserves the transport error and the persistence error', async () => {
+  const transport = new Error('synthetic transport failure');
+  const persistence = new Error('synthetic database failure');
+  let writes = 0;
+  const source = (async function* () { throw transport; })();
+  const { response } = await admittedStream(source, async () => { writes++; throw persistence; });
+  await assert.rejects(collect(response), error => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [transport, persistence]);
+    return true;
+  });
+  assert.equal(writes, 1);
+});

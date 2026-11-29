@@ -6,6 +6,10 @@ Owner: [Issue #586](https://github.com/jlhogarth/CoMind/issues/586). Tier T2, me
 
 Railway Usage showed Hobby $5.00 included monthly usage and Test project usage $0.0004. The Test sandbox list was empty before creation. The dashboard created sandbox `10e616d9-f6d6-4154-93e0-2bba3a71ab38` in SFO with a 30-minute idle timeout. The console ran a deterministic `printf | tee | sha256sum` command and displayed `RSE-001|issue-586|railway-test|proof-20261124-01` and UTC `2026-11-24T06:59:01Z`. The screenshot is retained only in the conversation session. The destroy confirmation was interrupted before submission; neither explicit destruction nor independent teardown readback was observed. Treat this sandbox as a possible orphan until the Test sandbox list or API independently proves it destroyed. Do not create another sandbox before that check.
 
+## November 29 independent teardown readback
+
+The authenticated Railway Test [sandbox inventory](https://railway.com/project/ff31f299-0771-4126-9381-731417771e12/sandboxes?environmentId=f9371d64-57a4-4b2e-8665-84fe040ef90c) showed **0 active sandboxes** and one destroyed row with ID prefix `10e616d9`, status **Destroyed**, and created time `2026-11-24 01:58` as rendered by Railway. This matches the prefix and creation period of the November 24 RSE sandbox. The old sandbox is no longer active. The inventory does not establish that the interrupted explicit destroy action was submitted, nor a billing total. The SDK runner remains unexecuted.
+
 ## Automated proof runner
 
 `proof.mjs` uses Railway's official SDK. It fails closed unless a Test-scoped project token, the exact Test environment ID, a writable JSONL evidence path, and an observed included-credit balance of at least $0.10 no older than ten minutes are supplied. The token and balance are never written to evidence. It creates one 0.5 vCPU/0.5 GB, isolated, non-public VM with a one-minute idle timeout. The proof command has a 20-second timeout, captures at most 4 KiB, and compares its output digest to a locally computed SHA-256. `finally` requests destruction, then independently lists active sandboxes and records `TEARDOWN_VERIFIED` only if the ID is absent. It records `TEARDOWN_UNCERTAIN` on an error. An uncertain create response remains a possible orphan until a separate environment list is inspected; the one-minute idle timer is the recovery bound in that case.
@@ -20,7 +24,7 @@ This is a bounded admission check and cleanup protocol, not a provider-side hard
 | --- | --- | --- |
 | Existing infrastructure and ownership | Observed | Test project has offline AED return and Postgres; no service modified |
 | Sandbox create, deterministic command | Observed once via console | Synthetic output in session, not yet exported |
-| Explicit destroy and independent teardown | **Unknown** | Confirm old sandbox absent; clean it if present |
+| Old sandbox independent teardown | **Verified inactive** | November 29 Railway Test inventory: 0 active, `10e616d9` Destroyed; explicit destroy action remains unproved |
 | SDK proof runner | Code committed, not executed | Execution workspace failed startup; token not bound |
 | Durable evidence | Partial | Canonical Google Drive Development RunBook entry; SDK JSONL pending |
 | FinOps actual cost | Unknown | Obtain post-run Railway usage; preserve source timestamp |

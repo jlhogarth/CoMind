@@ -20,7 +20,7 @@ if (!process.env.RAILWAY_TOKEN ||
 }
 
 const runId = randomUUID();
-const payload = `RSE-001|issue-586|${runId}\n`;
+const payload = `RSE-001|issue-586|${runId}`;
 const digest = createHash('sha256').update(payload).digest('hex');
 const write = async (event, details = {}) =>
   appendFile(evidencePath, JSON.stringify({
@@ -55,12 +55,12 @@ try {
   const active = await Sandbox.list();
   assert.ok(active.some(item => item.id === sandbox.id), 'created sandbox not found in independent list');
   // The payload contains only a generated UUID and fixed ASCII characters.
-  const command = `printf '%s' '${payload.trimEnd()}' | sha256sum`;
+  const command = `printf '%s' '${payload}' | sha256sum`;
   const result = await sandbox.exec(command, { timeoutSec: 20, maxOutputBytes: 4096 });
   assert.equal(result.exitCode, 0);
   assert.equal(result.timedOut, false);
   assert.equal(result.truncated, false);
-  assert.equal(result.stdout.trim().split(/\s+/)[0], createHash('sha256').update(payload.trimEnd()).digest('hex'));
+  assert.equal(result.stdout.trim().split(/\s+/)[0], digest);
   await write('EXECUTION_VERIFIED', {
     sandbox_id: sandbox.id,
     payload_sha256: digest,

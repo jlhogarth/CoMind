@@ -29,7 +29,7 @@
       "automated": false,
       "scenario": "Append one uniquely identified Test proof entry to canonical Google Doc and deliberately discard the client-side write acknowledgment",
       "interruption": "Injected loss of client acknowledgment after provider write; not a real network failure or service restart",
-      "recovery": "Separate document readback before any replay found marker AED-APP-002-DRIVE-20261129-01 exactly once",
+      "recovery": "Separate document readback before any replay found exactly one proof-entry paragraph beginning AED-APP-002-DRIVE-20261129-01 | Controlled Google Docs recovery proof; later RunBook notes may cite the marker",
       "independentReceipt": "Google Docs document readback, revision AHj4eMQMECJxsy0NVFPN2CY2bhPYNOsaeiyHV5wEOAExZq4D9CXLjSyy3tQa7jJKM-mkslbYe9XhwHlvGttS2B1zijFEWgE9a3JQ2l-Ww3M",
       "evidenceUrls": [
         "https://docs.google.com/document/d/1FSDEuwFWxPIVE3i8M0rERBxOVD21wSGIsam1gR774Xk/edit"

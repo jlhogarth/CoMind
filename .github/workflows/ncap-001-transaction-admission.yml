@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/ncap-001-transaction-admission.yml'
       - 'db/migrations/20261129_001_ncap_test_transaction_admission.sql'
+      - 'db/migrations/verify_20261129_001_ncap_test_transaction_admission.sql'
       - 'scripts/test_ncap_001_transaction_admission.sh'
   workflow_dispatch:
 permissions:

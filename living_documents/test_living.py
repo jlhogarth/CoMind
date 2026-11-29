@@ -44,6 +44,11 @@ class LivingProof(unittest.TestCase):
         self.assertFalse(changed["cache_hit"])
         self.assertNotEqual(changed["cache_key"], first["cache_key"])
         self.assertIn("Synthetic reviewed new title", changed["content"])
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / "old-manifest.md"
+            with self.assertRaisesRegex(ValueError, "manifest_revision_changed"):
+                doc.snapshot(PUBLIC, first, destination)
+            self.assertFalse(destination.exists())
 
     def test_three_audiences_cache_snapshot_and_source_revision(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -44,4 +44,6 @@ The L1 renderer now copies the input manifest and isolates cached data from retu
 
 Five local deterministic tests passed. New adversarial cases mutate the first returned result and a cached-hit result, reject a poisoned snapshot before creating its file, verify that external manifest mutation does not alter an existing renderer, and require a new cache entry after an internal manifest content change. A dedicated read-only CI workflow runs these tests from the PR source commit with no provider credentials or inference.
 
+Each representation and snapshot receipt also carries the manifest digest. Snapshot creation rejects a representation from a superseded manifest even when source bytes have not changed, preventing an old rendering from acquiring new policy or style provenance.
+
 This remains a local L1 proof. Live identity, Gamma ACL verification, genuinely different audience content, L2 explanation, settlement and hosted acceptance remain open. No Gamma request or credit consumption occurred in this slice. Reversal is a source revert; no published document or snapshot was changed.

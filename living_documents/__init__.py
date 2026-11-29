@@ -105,6 +105,7 @@ class LivingDocument:
             f"- {s['id']} @ {s['revision']} (SHA-256: {s['sha256']})" for s in sources) if depth >= 2 else ""
         text = f"# {m['family']} | {headings[audience]}\n\n{passage}{detail}\n"
         result = {"document_id": m["document_id"], "audience": audience, "mode": "L1",
+                  "manifest_sha256": digest(canonical(m)),
                   "content": text, "sha256": digest(text.encode()), "source_revisions":
                   [{k: s[k] for k in ("id", "revision", "sha256")} for s in sources],
                   "cache_key": key, "cache_hit": False, "verification": "deterministic_source_excerpt"}
@@ -117,8 +118,10 @@ class LivingDocument:
         self._authorize(reader, representation["audience"])
         cached = self.cache.get(representation["cache_key"])
         if not cached or any(cached.get(k) != representation.get(k) for k in
-                             ("document_id", "audience", "content", "sha256", "source_revisions")):
+                             ("document_id", "audience", "content", "sha256", "source_revisions", "manifest_sha256")):
             raise ValueError("unverified_representation")
+        if representation["manifest_sha256"] != digest(canonical(self.manifest)):
+            raise ValueError("manifest_revision_changed")
         self._read()
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists():
@@ -135,6 +138,7 @@ class LivingDocument:
                    "style_version": self.manifest["style_version"],
                    "template_version": self.manifest["template_version"],
                    "policy_version": self.manifest["policy_version"], "provider": "local_L1",
+                   "manifest_sha256": representation["manifest_sha256"],
                    "verified_local_readback": True}
         self.events.append({"event": "snapshot_verified", "receipt": receipt})
         return receipt

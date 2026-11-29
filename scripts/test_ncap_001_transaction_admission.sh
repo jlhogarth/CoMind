@@ -19,6 +19,12 @@ for _ in 1 2; do
 done
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
   -f "${repository_root}/db/migrations/verify_20261129_001_ncap_test_transaction_admission.sql"
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261129_002_ncap_dispatch_claim_serialization.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261129_002_ncap_dispatch_claim_serialization.sql"
 
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
@@ -157,6 +163,7 @@ if [[ "$((status_a+status_b))" -ne 3 ]]; then
   cat "${race_dir}"/*.err >&2
   exit 1
 fi
+node "${repository_root}/server/scripts/ncap-test-dispatch-race.mjs"
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE v_proposal uuid := (SELECT proposal_id FROM public.ncap_ci_fixture WHERE name='race');
@@ -179,9 +186,7 @@ BEGIN
       6,100,100,0,'synthetic-org','synthetic-project');
   EXCEPTION WHEN OTHERS THEN v_denied:=true; END;
   IF NOT v_denied THEN RAISE EXCEPTION 'Duplicate dispatch admitted'; END IF;
-  IF NOT comind.cm_ncap_claim_test_dispatch(v_claim.execution_id,0) THEN
-    RAISE EXCEPTION 'Valid dispatch claim rejected';
-  END IF;
+  -- The controlled two-session race already dispatched exactly once.
   IF comind.cm_ncap_claim_test_dispatch(v_claim.execution_id,0) THEN
     RAISE EXCEPTION 'Duplicate dispatch claim admitted';
   END IF;

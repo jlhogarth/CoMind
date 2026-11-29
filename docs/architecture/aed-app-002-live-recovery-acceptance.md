@@ -1,0 +1,33 @@
+# AED-APP-002 | Live integration interruption and recovery acceptance
+
+Issue: https://github.com/jlhogarth/CoMind/issues/598
+Authority: Joseph's November 29, 2026 direction, existing L4A bounded Development/Test.
+Classification: T2 for bounded provider writes and shared evidence, T1 for registry code. No Production or paid activation.
+
+## Acceptance rule
+
+An integration is not called automated merely because it has a successful deployment, scheduled configuration, passing unit tests, transport acceptance, or a heartbeat. Its route must show a live unattended trigger, a controlled interruption while work is in flight, a restart or independent worker taking over from durable state, exactly-once or safely idempotent effect, an independent consumer receipt, a stop/rollback control, and evidence that can be retrieved later. A one-shot proof establishes only its stated scenario.
+
+The machine-readable [registry](../evidence/aed-app-002-live-recovery-registry.json) deliberately separates `recoveryProofStatus` from `automated`. A scenario may be verified while `automated=false`. The CI validator rejects a true automation claim without a live service, verified scenario, unattended trigger, restart and consumer receipts, and stop control. The validator checks fields, not the truth of a provider receipt; independent readback is still required.
+
+## Evidence readback on November 29
+
+| Route | Observed state | Interruption and recovery | Acceptance |
+| --- | --- | --- | --- |
+| RDEP GitHub Actions, Crossref, Supabase Test, PM consumer | Hosted run [46236016854](https://github.com/jlhogarth/CoMind/actions/runs/46236016854) completed both jobs | Job 141262106084 recorded expected process exit at 07:00:54 UTC and fresh-process `RDEP-001_HOSTED_RESUME` at 07:00:55. Separate runner job 141262175882 emitted `RDEP-001_PM_CONSUMER_ACK` at 07:01:09 with the same DOI, reference and PM link, delivery count one. Independent Supabase SQL readback returned complete/synced and count one. | Verified one-shot recovery scenario; persistent unattended automation unproved. |
+| Canonical Google Docs RunBook append | Native document readback | Before write, marker `AED-APP-002-DRIVE-20261129-01` absent. The client discarded the provider acknowledgment after one append. A separate document read found the marker exactly once at revision `AHj4eMQMECJxsy0NVFPN2CY2bhPYNOsaeiyHV5wEOAExZq4D9CXLjSyy3tQa7jJKM-mkslbYe9XhwHlvGttS2B1zijFEWgE9a3JQ2l-Ww3M`. No replay was performed. | Verified client acknowledgment-loss scenario only. No real network failure, restart, or unattended scheduler proof. |
+| Railway AED return Test service | Online, one running replica, deployment SUCCESS at 05:11 UTC; Railway environment readback | No controlled in-flight return interruption or exact ChatGPT consumer receipt in this lane. | Unproven, owner #491/#489. |
+| Railway Test Postgres | Online with persistent volume | No controlled database/worker restart and replay in this lane. | Unproven, owner #569. |
+| Railway RunBook scheduler and CBE acceptance | Staged changes and no deployments in acceptance environment | Cannot run a live recovery proof on staged-only services. | Unproven, owners #555/#489. |
+| Cloudflare Worker routes | Connector returned `UNAUTHORIZED` and required reauthentication; Founder reports reconnect failed | No current authenticated inventory or controlled failure injection. | Unknown live state and unproven recovery; owner #542. |
+
+The inventory is limited to the provider routes inspected here. It is not a census of every historical CoMind module or every connected account. A newly discovered live route must be added with its owner and proof status before making a broad automation claim. Historical evidence must not be promoted to current status without live readback.
+
+## Safe next proofs
+
+1. CBE/AED-CRP owner: create a stable return ID and exact registered origin, interrupt the active worker after durable queueing, restart a distinct worker, independently read both the outbox state and the intended conversation's response. Reject cross-origin delivery and duplicate replay.
+2. Foundry/AED owner: verify actual persistent Temporal and Foundry worker binding, interrupt a leased Test task, recover under fencing without a ChatGPT turn, and read one semantic completion from the canonical ledger and consumer.
+3. DRB owner: deploy the existing staged Test scheduler only after cost and authority gates, miss or interrupt one scheduled slot, recover idempotently, and read the due-slot receipt from the protected Console and RunBook.
+4. Cloudflare owner: restore a supported authenticated inspection path, inventory exact live route and owner, then inject a safe Test failure with rollback and independent readback. Do not assume an expired connector session proves a Worker outage.
+
+Each owner lane retains its issue/branch/PR and credentials. This cross-cutting registry records status, validates claims, and does not mutate another lane's runtime. Do not restart an online service merely to report a health recovery without an in-flight operation and consumer receipt.

@@ -17,6 +17,8 @@ for _ in 1 2; do
   psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
     -f "${repository_root}/db/migrations/20261129_001_ncap_test_transaction_admission.sql"
 done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261129_001_ncap_test_transaction_admission.sql"
 
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);

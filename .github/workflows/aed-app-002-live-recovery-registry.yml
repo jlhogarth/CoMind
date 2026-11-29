@@ -1,0 +1,27 @@
+name: AED-APP-002 Live Recovery Registry Gate
+
+on:
+  pull_request:
+    paths:
+      - 'AGENTS.md'
+      - 'docs/architecture/aed-app-002-live-recovery-acceptance.md'
+      - 'docs/evidence/aed-app-002-live-recovery-registry.json'
+      - 'server/scripts/validate-live-recovery-registry.mjs'
+      - 'server/test/live-recovery-registry.test.mjs'
+      - '.github/workflows/aed-app-002-live-recovery-registry.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registry-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test server/test/live-recovery-registry.test.mjs
+      - run: node server/scripts/validate-live-recovery-registry.mjs docs/evidence/aed-app-002-live-recovery-registry.json

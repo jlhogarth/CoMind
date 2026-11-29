@@ -16,6 +16,14 @@ There is no `allow` or `deny` decision yet. A real subject must sign into the pr
 
 Next bounded execution: complete genuine signed session and decision, read back the event independently, then implement the smallest GER-owned fictional candidate eligibility readback, prove denial and correction remove it from the current projection, and preserve prior lineage. Revoke the two RPC grants to disable the Test route if needed; retain append-only audit events.
 
+## November 29 Current Development Sprint checkpoint
+
+This sprint coordinates the existing #584/#585 lane under L4A. The source changes in this slice improve readback integrity and do not widen database grants, create credentials or record consent. Independent database readback still found zero allow and zero deny events. The three consent RPC/resolver functions were independently observed as SECURITY DEFINER with an explicit catalog/comind/auth search path. Source review found exact confirmed-subject and synthetic binding checks; this is a scoped review, not independent acceptance of the full security boundary.
+
+The Test page now parses and validates bounded consent result rows. It confirms a write only when its expected decision, event ID and timestamp exactly match the subsequent current-event readback. A concurrently newer denial cannot confirm an earlier allow. Failed readback clears displayed authority, and the magic-link completion flow exposes decision controls only after successful readback. Refresh generations discard superseded asynchronous refreshes. New synthetic tests cover changed current decision, wrong event/time, missing rows and malformed or ambiguous results. The local Console suite passed 109 tests, including these cases; type checking and build passed. The same 109 tests passed after reusing the existing AED-007 Next.js 16.4.6 dependency pin; the production dependency audit returned zero reported vulnerabilities. Final type checking and the 16.4.6 build passed. Exact remote CI must be read separately.
+
+No live subject sign-in, consent, fictional eligibility projection or Production action occurred. The temporary preview access and genuine subject session remain open gates. This slice reuses the AED-007 Next.js 16.4.6 pin after the older 16.4.1 build emitted its existing security warning. Package and lockfile are updated without importing AED runtime or database dependencies. Retain draft status and the lane's independent security-review gate. Reversal of this slice is a source revert; immutable consent history remains untouched. No provider inference or new service was used.
+
 ## Access friction follow-up
 
 - The protected Vercel preview rendered through a 24-hour deployment-scoped share link on November 24. The link secret is intentionally absent from GitHub. This proved page reachability, not Supabase authentication.

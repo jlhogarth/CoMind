@@ -1,0 +1,29 @@
+export type TestConsentDecision = {
+  event_id: string;
+  decision: "allow" | "deny";
+  decided_at: string;
+};
+
+export function currentTestConsent(value: unknown): TestConsentDecision | null {
+  if (!Array.isArray(value) || value.length > 1) throw new Error("Ambiguous Test consent readback.");
+  if (value.length === 0) return null;
+  const row = value[0] as Partial<TestConsentDecision> | null;
+  if (!row || typeof row.event_id !== "string"
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.event_id)
+    || !["allow", "deny"].includes(row.decision ?? "")
+    || typeof row.decided_at !== "string" || !Number.isFinite(Date.parse(row.decided_at))) {
+    throw new Error("Invalid Test consent readback.");
+  }
+  return { event_id: row.event_id, decision: row.decision as "allow" | "deny", decided_at: row.decided_at };
+}
+
+export function confirmTestConsentWrite(written: unknown, readback: unknown, expected: "allow" | "deny") {
+  const event = currentTestConsent(written);
+  const current = currentTestConsent(readback);
+  if (!event || !current || event.decision !== expected
+    || current.event_id !== event.event_id || current.decision !== event.decision
+    || current.decided_at !== event.decided_at) {
+    throw new Error("The decision could not be confirmed as current. Refresh before deciding again.");
+  }
+  return current;
+}

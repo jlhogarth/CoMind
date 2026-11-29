@@ -1,41 +1,49 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "../../lib/supabase/browser";
 import { tokenFromTestMagicLink } from "../../lib/ger-005-test/verification-link";
+import { currentTestConsent, confirmTestConsentWrite, type TestConsentDecision } from "../../lib/ger-005-test/consent-readback";
 
 const TEST_PROJECT_URL = "https://sbgfuanxiqepcoboxzcl.supabase.co";
 const PURPOSE = "digital-twin-synthetic-test";
-
-type Decision = { event_id: string; decision: "allow" | "deny"; decided_at: string };
 
 export default function Ger005TestConsentPage() {
   const [signedIn, setSignedIn] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [verificationLink, setVerificationLink] = useState("");
-  const [current, setCurrent] = useState<Decision | null>(null);
+  const [current, setCurrent] = useState<TestConsentDecision | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const refreshGeneration = useRef(0);
   const available = process.env.NEXT_PUBLIC_SUPABASE_URL === TEST_PROJECT_URL;
 
   useEffect(() => {
     if (!available) return;
     const client = getBrowserSupabaseClient();
     async function refresh() {
-      const { data: { user }, error } = await client.auth.getUser();
-      if (!user || error) { setSignedIn(false); setCurrent(null); return; }
-      const result = await client.rpc("cm_ger005_test_consent_current");
-      if (result.error) { setSignedIn(false); setCurrent(null); setMessage(result.error.message); return; }
-      setCurrent((result.data as Decision[])[0] ?? null);
-      setSignedIn(true);
+      const generation = ++refreshGeneration.current;
+      setSignedIn(false); setCurrent(null);
+      try {
+        const { data: { user }, error } = await client.auth.getUser();
+        if (generation !== refreshGeneration.current || !user || error) return;
+        const result = await client.rpc("cm_ger005_test_consent_current");
+        if (generation !== refreshGeneration.current) return;
+        if (result.error) { setMessage(result.error.message); return; }
+        setCurrent(currentTestConsent(result.data));
+        setSignedIn(true);
+      } catch {
+        if (generation === refreshGeneration.current) setMessage("Test session readback failed. Sign in again.");
+      }
     }
     void refresh();
     const { data } = client.auth.onAuthStateChange(() => { void refresh(); });
-    return () => data.subscription.unsubscribe();
+    return () => { ++refreshGeneration.current; data.subscription.unsubscribe(); };
   }, [available]);
 
   async function signIn() {
+    ++refreshGeneration.current;
     setBusy(true); setMessage("");
     try {
       const result = await getBrowserSupabaseClient().auth.signInWithOtp({
@@ -45,11 +53,14 @@ export default function Ger005TestConsentPage() {
         },
       });
       setMessage(result.error?.message ?? "Check your email for the sign-in link, then return here.");
-    } finally { setBusy(false); }
+    } catch { setSignedIn(false); setCurrent(null); setMessage("Test request could not be verified. Refresh before trying again."); }
+    finally { setBusy(false); }
   }
 
   async function signInWithPassword() {
+    ++refreshGeneration.current;
     setBusy(true); setMessage("");
+    setSignedIn(false); setCurrent(null);
     const secret = password;
     setPassword("");
     try {
@@ -59,15 +70,18 @@ export default function Ger005TestConsentPage() {
       const { data: { user }, error } = await client.auth.getUser();
       if (!user || error) { setMessage("Test sign-in could not be verified."); return; }
       const readback = await client.rpc("cm_ger005_test_consent_current");
-      if (readback.error) { setMessage(readback.error.message); return; }
-      setCurrent((readback.data as Decision[])[0] ?? null);
+      if (readback.error) { setSignedIn(false); setCurrent(null); setMessage("Consent status is unavailable. Refresh before deciding again."); return; }
+      setCurrent(currentTestConsent(readback.data));
       setSignedIn(true);
       setMessage("Signed Test account verified. Choose a decision below.");
-    } finally { setBusy(false); }
+    } catch { setSignedIn(false); setCurrent(null); setMessage("Test request could not be verified. Refresh before trying again."); }
+    finally { setBusy(false); }
   }
 
   async function completeSignIn() {
+    ++refreshGeneration.current;
     setBusy(true); setMessage("");
+    setSignedIn(false); setCurrent(null);
     const link = verificationLink;
     setVerificationLink("");
     try {
@@ -77,16 +91,18 @@ export default function Ger005TestConsentPage() {
       if (result.error) { setMessage("The Test link was rejected or expired. Request a fresh link."); return; }
       const { data: { user }, error } = await client.auth.getUser();
       if (!user || error) { setMessage("Sign-in could not be verified. Request a fresh link."); return; }
-      setSignedIn(true);
       const readback = await client.rpc("cm_ger005_test_consent_current");
-      if (readback.error) { setMessage(readback.error.message); return; }
-      setCurrent((readback.data as Decision[])[0] ?? null);
+      if (readback.error) { setSignedIn(false); setCurrent(null); setMessage("Consent status is unavailable. Refresh before deciding again."); return; }
+      setCurrent(currentTestConsent(readback.data));
+      setSignedIn(true);
       setMessage("Signed Test account verified. Choose a decision below.");
-    } catch { setMessage("Use the latest CoMind Test magic link from this sign-in request."); }
+    } catch { setSignedIn(false); setCurrent(null); setMessage("Test sign-in or consent readback could not be verified. Refresh before trying again."); }
     finally { setBusy(false); }
   }
 
   async function decide(decision: "allow" | "deny") {
+    setCurrent(null);
+    ++refreshGeneration.current;
     setBusy(true); setMessage("");
     try {
       const client = getBrowserSupabaseClient();
@@ -95,10 +111,12 @@ export default function Ger005TestConsentPage() {
       const result = await client.rpc("cm_ger005_test_consent_decide", { p_decision: decision });
       if (result.error) { setMessage(result.error.message); return; }
       const readback = await client.rpc("cm_ger005_test_consent_current");
-      if (readback.error) { setMessage(readback.error.message); return; }
-      setCurrent((readback.data as Decision[])[0] ?? null);
+      if (readback.error) { setSignedIn(false); setCurrent(null); setMessage("Consent status is unavailable. Refresh before deciding again."); return; }
+      const confirmed = confirmTestConsentWrite(result.data, readback.data, decision);
+      setCurrent(confirmed);
       setMessage("Decision recorded and read back from the Test database.");
-    } finally { setBusy(false); }
+    } catch { setSignedIn(false); setCurrent(null); setMessage("Test request could not be verified. Refresh before trying again."); }
+    finally { setBusy(false); }
   }
 
   return <main style={{ maxWidth: 640, margin: "2rem auto", padding: "1rem" }}>

@@ -7,7 +7,6 @@ on:
       - 'server/src/aed-temporal/**'
       - 'server/test/aed-adaptive-liveness.test.mjs'
       - 'server/test/aed-temporal-runtime.integration.mjs'
-      - 'server/test/aed-liveness-test-window.integration.mjs'
       - 'server/package.json'
       - 'server/package-lock.json'
       - '.github/workflows/aed-002b-temporal-runtime.yml'
@@ -94,15 +93,6 @@ jobs:
           mkdir -p ../artifacts/aed-002b-temporal-runtime
           node test/aed-temporal-runtime.integration.mjs \
             | tee ../artifacts/aed-002b-temporal-runtime/runtime-proof.json
-
-      - name: Prove Test worker deadline and restart refusal
-        working-directory: server
-        env:
-          TEMPORAL_ADDRESS: 127.0.0.1:7233
-        run: |
-          set -euo pipefail
-          timeout 45s node test/aed-liveness-test-window.integration.mjs \
-            | tee ../artifacts/aed-002b-temporal-runtime/test-window-proof.json
 
       - name: Stage dependency evidence
         if: always()

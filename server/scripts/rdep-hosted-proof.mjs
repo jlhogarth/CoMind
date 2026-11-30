@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { Pool } from 'pg';
+import { openRdepHostedTestContext } from './rdep-hosted-context.mjs';
 import { acquirePublicMetadata, PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
 
 const EXPECTED_DOI = '10.23939/acps2022.02.083';
@@ -9,47 +8,7 @@ const EXPECTED_PROJECT = 'ff0189b5-6733-4ef9-b6ed-e9729c3cd54f';
 const phase = process.argv[2];
 if (!['interrupt', 'resume'].includes(phase)) throw new Error('RDEP_PHASE_DENIED');
 
-const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-if (process.env.GITHUB_ACTIONS !== 'true'
-  || process.env.GITHUB_REPOSITORY !== 'jlhogarth/CoMind'
-  || process.env.GITHUB_EVENT_NAME !== 'pull_request'
-  || process.env.GITHUB_HEAD_REF !== 'issue-592-rdep-001-research-first-build'
-  || event.pull_request?.number !== 593
-  || event.pull_request?.head?.repo?.full_name !== 'jlhogarth/CoMind') {
-  throw new Error('HOSTED_ENTRY_DENIED');
-}
-const raw = process.env.SUPABASE_SESSION_DATABASE_URL;
-if (!raw) throw new Error('TEST_DATABASE_SECRET_ABSENT');
-const u = new URL(raw);
-if (!['postgres:', 'postgresql:'].includes(u.protocol)
-  || u.hostname !== 'aws-0-us-east-1.pooler.supabase.com'
-  || u.port !== '5432'
-  || decodeURIComponent(u.username) !== 'postgres.sbgfuanxiqepcoboxzcl'
-  || decodeURIComponent(u.pathname) !== '/postgres'
-  || !u.password) throw new Error('TEST_DATABASE_IDENTITY_DENIED');
-
-const pool = new Pool({
-  host: u.hostname, port: 5432, user: decodeURIComponent(u.username),
-  password: decodeURIComponent(u.password), database: 'postgres',
-  ssl: { rejectUnauthorized: true }, max: 2,
-  connectionTimeoutMillis: 10000, statement_timeout: 15000,
-  application_name: 'rdep-001-hosted-proof',
-});
-async function scopedQuery(sql, params = []) {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query('SET LOCAL ROLE comind_research_operator');
-    const result = await client.query(sql, params);
-    await client.query('COMMIT');
-    return { rows: result.rows };
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
-}
+const { pool, scopedQuery } = openRdepHostedTestContext();
 try {
   const identity = await scopedQuery(
     "SELECT current_user AS role, current_database() AS database, (SELECT project_key FROM comind_pm.pm_projects WHERE id=$1::uuid) AS project_key",
@@ -69,7 +28,7 @@ try {
   };
   const result = await acquirePublicMetadata({
     request: { classification: 'public', question: PUBLIC_QUESTION },
-    queryFn: scopedQuery, fetchFn: guardedFetch,
+    queryFn: scopedQuery, fetchFn: guardedFetch, captureSessionKey: 'RDEP-001-CROSSREF-20261129',
   });
   assert.equal(result.refId, EXPECTED_REF);
   assert.equal(result.doi, EXPECTED_DOI);

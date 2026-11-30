@@ -2,6 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { acquirePublicMetadata, authorizePublicDispatch, PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
 
+const captureSessionKey = 'RDEP-001-SYNTHETIC';
+const capture = {session_id:'416b2f9b-c3cf-4c05-b12a-d20223c47686', source_link_id:'9c929a0f-7fe8-485b-b149-e1a5ed421689', status:'open',projection_status:'synced',projection_synced_at:'2026-11-29T00:00:00Z',projection_ref:'https://docs.google.com/document/d/1WmqICtYFI06mEza5iaUUHT_o-CpeQM4gSl6v4FndksA/edit#synthetic-test',doi:'10.1000/test',title:'Public title',url:'https://doi.org/10.1000/test',metadata:{capture_mode:'write_through',source_type:'paper',evidence_status:'synthetic',purpose:'synthetic test',relevance:'synthetic test',accessed_on:'2026-11-29'}};
+const captureSql = sql => async (statement,params) => {
+ if(statement.includes('FROM comind_pm.pm_research_sessions'))return {rows:[structuredClone(capture)]};
+ if(statement.startsWith('UPDATE'))return {rows:[]};
+ const result=await sql(statement,params);
+ return statement.includes('WHERE ref_id=') ? {rows:result.rows.map(row=>({research_session_id:capture.session_id,source_link_id:capture.source_link_id,...row}))} : result;
+};
 const request = { classification: 'public', question: PUBLIC_QUESTION };
 const provider = { id: 'crossref', endpoint: 'https://api.crossref.org/works', mode: 'FREE_ONLY',
   authorization_state: 'active', incremental_cost_usd: '0.000000', paid_fallback: false,
@@ -29,7 +37,7 @@ test('dispatch rejects private content and untrusted caller profile before netwo
   ];
   let dispatched = 0;
   for (const input of denied) {
-    await assert.rejects(acquirePublicMetadata({ request: input, now,
+    await assert.rejects(acquirePublicMetadata({ captureSessionKey, request: input, now,
       fetchFn: async () => { dispatched++; },
       queryFn: providerSql() }), { code: 'DISCLOSURE_DENIED' });
   }
@@ -50,7 +58,7 @@ test('database profile must be active, current and verified free-only', async ()
   ];
   let dispatched = 0;
   for (const [profile, code] of denied) {
-    await assert.rejects(acquirePublicMetadata({ request, now,
+    await assert.rejects(acquirePublicMetadata({ captureSessionKey, request, now,
       fetchFn: async () => { dispatched++; },
       queryFn: providerSql(profile) }), { code });
   }
@@ -77,8 +85,8 @@ test('public metadata enters canonical reference once with independent readback 
     assert.equal(url.searchParams.get('query'), PUBLIC_QUESTION);
     return { ok: true, json: async () => ({ message: { items: [item] } }) };
   };
-  const first = await acquirePublicMetadata({ request, fetchFn, queryFn: sql, now });
-  const second = await acquirePublicMetadata({ request, fetchFn, queryFn: sql, now });
+  const first = await acquirePublicMetadata({ captureSessionKey, request, fetchFn, queryFn: captureSql(sql), now });
+  const second = await acquirePublicMetadata({ captureSessionKey, request, fetchFn, queryFn: captureSql(sql), now });
   assert.equal(first.readbackVerified, true);
   assert.equal(first.duplicate, false);
   assert.equal(second.duplicate, true);
@@ -97,7 +105,7 @@ test('conflict-safe insert reads winner after another worker inserts same DOI', 
     identityReads++;
     return { rows: identityReads === 1 ? [] : [winner] };
   };
-  const result = await acquirePublicMetadata({ request, queryFn: sql, now,
+  const result = await acquirePublicMetadata({ captureSessionKey, request, queryFn: captureSql(sql), now,
     fetchFn: async () => ({ ok: true, json: async () => ({ message: { items: [item] } }) }) });
   assert.equal(result.duplicate, true);
   assert.equal(result.refId, winner.ref_id);
@@ -106,7 +114,7 @@ test('conflict-safe insert reads winner after another worker inserts same DOI', 
 test('invalid provider metadata, collision and failed readback do not report ingestion', async () => {
   const invalidSql = async statement => statement.includes('FROM comind.cm_research_providers')
     ? { rows: [provider] } : { rows: [] };
-  await assert.rejects(acquirePublicMetadata({ request, now, queryFn: invalidSql,
+  await assert.rejects(acquirePublicMetadata({ captureSessionKey, request, now, queryFn: captureSql(invalidSql),
     fetchFn: async () => ({ ok: true, json: async () => ({ message: { items: [{ title: ['No DOI'] }] } }) }) }),
   { code: 'INVALID_PROVIDER_METADATA' });
   let identityReads = 0;
@@ -117,7 +125,7 @@ test('invalid provider metadata, collision and failed readback do not report ing
     identityReads++;
     return { rows: identityReads === 1 ? [] : [{ ref_id: 'id1' }, { ref_id: 'id2' }] };
   };
-  await assert.rejects(acquirePublicMetadata({ request, now, queryFn: collisionSql,
+  await assert.rejects(acquirePublicMetadata({ captureSessionKey, request, now, queryFn: captureSql(collisionSql),
     fetchFn: async () => ({ ok: true, json: async () => ({ message: { items: [item] } }) }) }),
   { code: 'IDENTITY_COLLISION' });
   const readbackSql = async statement => {
@@ -126,7 +134,7 @@ test('invalid provider metadata, collision and failed readback do not report ing
     if (statement.includes('WHERE ref_id=')) return { rows: [] };
     return { rows: [{ ref_id: 'id', document_identifier: '10.1000/test' }] };
   };
-  await assert.rejects(acquirePublicMetadata({ request, now, queryFn: readbackSql,
+  await assert.rejects(acquirePublicMetadata({ captureSessionKey, request, now, queryFn: captureSql(readbackSql),
     fetchFn: async () => ({ ok: true, json: async () => ({ message: { items: [item] } }) }) }),
   { code: 'READBACK_MISMATCH' });
 });
@@ -134,5 +142,66 @@ test('invalid provider metadata, collision and failed readback do not report ing
 test('valid dispatch URL carries only the approved public question', () => {
   const url = authorizePublicDispatch(request, provider, now);
   assert.equal(url.searchParams.get('query'), PUBLIC_QUESTION);
-  assert.equal([...url.searchParams.keys()].join(','), 'query,rows');
+  assert.equal([...url.searchParams.keys()].join(','), 'query,rows,select');
+});
+
+test('uncaptured or incompletely projected sessions block before any network request', async () => {
+  let sends = 0;
+  for (const row of [null, { ...capture, projection_status:'pending' }, { ...capture,projection_ref:null }, { ...capture,projection_synced_at:null }, { ...capture, metadata:{} }]) {
+    const queryFn = async sql => ({rows: sql.includes('FROM comind.cm_research_providers') ? [provider] : row ? [row] : []});
+    await assert.rejects(acquirePublicMetadata({request,now,captureSessionKey,queryFn,
+      fetchFn:async()=>{sends++;}}), {code:'SOURCE_CAPTURE_UNVERIFIED'});
+  }
+  await assert.rejects(acquirePublicMetadata({request,now,queryFn:providerSql(),fetchFn:async()=>{sends++;}}),
+    {code:'SOURCE_CAPTURE_REQUIRED'});
+  assert.equal(sends,0);
+});
+
+test('a bounded second candidate requests only bibliographic metadata and rejects unbounded indexes', () => {
+  const url=authorizePublicDispatch(request,provider,now,1);
+  assert.equal(url.searchParams.get('rows'),'2'); assert.equal(url.searchParams.get('select'),'DOI,title,publisher');
+  for(const index of [-1,2,1.5,'1']) assert.throws(()=>authorizePublicDispatch(request,provider,now,index),{code:'CANDIDATE_BOUND_DENIED'});
+});
+
+test('a changed source identity or title cannot become a canonical insertion', async () => {
+  let writes=0;
+  for(const changed of [{...item,DOI:'10.1000/foreign'}, {...item,title:['Changed title']}]) {
+    await assert.rejects(acquirePublicMetadata({request,now,captureSessionKey,
+      queryFn:async sql=>{ if(sql.startsWith('INSERT')||sql.startsWith('UPDATE'))writes++;
+        return {rows:sql.includes('FROM comind.cm_research_providers')?[provider]:[capture]};},
+      fetchFn:async()=>({ok:true,json:async()=>({message:{items:[changed]}})})}),{code:'SOURCE_CAPTURE_MISMATCH'});
+  }
+  assert.equal(writes,0);
+});
+
+test('partial source binding recovers without another reference insert and conflicting binding fails closed', async () => {
+  const row={ref_id:'139b35ba-789d-4286-b59c-e7eca73a4196',document_identifier:'10.1000/test',title:'Public title',research_session_id:null,source_link_id:null};
+  let inserts=0;
+  const queryFn=async(sql,params)=>{
+    if(sql.includes('FROM comind.cm_research_providers'))return {rows:[provider]};
+    if(sql.includes('FROM comind_pm.pm_research_sessions'))return {rows:[capture]};
+    if(sql.startsWith('INSERT'))inserts++;
+    if(sql.startsWith('UPDATE')&&row.research_session_id===null){row.research_session_id=params[1];row.source_link_id=params[2];}
+    return {rows:sql.startsWith('UPDATE')?[]:[structuredClone(row)]};
+  };
+  const fetchFn=async()=>({ok:true,json:async()=>({message:{items:[item]}})});
+  const result=await acquirePublicMetadata({request,now,captureSessionKey,queryFn,fetchFn});
+  assert.equal(result.duplicate,true); assert.equal(result.readbackVerified,true); assert.equal(inserts,0);
+  row.research_session_id='d3960f88-7896-41c2-9128-1d2bb7d4f2bd';
+  await assert.rejects(acquirePublicMetadata({request,now,captureSessionKey,queryFn,fetchFn}),{code:'SOURCE_BINDING_CONFLICT'});
+  assert.equal(row.research_session_id,'d3960f88-7896-41c2-9128-1d2bb7d4f2bd');
+});
+
+test('provider timeout, rate limit, authorization failure and malformed JSON remain distinct no-write failures', async () => {
+  let writes=0;
+  const queryFn=async sql=>{if(sql.startsWith('INSERT')||sql.startsWith('UPDATE'))writes++;
+    return {rows:sql.includes('FROM comind.cm_research_providers')?[provider]:[capture]};};
+  for(const [fetchFn,code] of [
+    [async()=>{throw Object.assign(new Error('synthetic timeout'),{name:'TimeoutError'});},'PROVIDER_TIMEOUT'],
+    [async()=>({ok:false,status:429}),'PROVIDER_RATE_LIMITED'],
+    [async()=>({ok:false,status:403}),'PROVIDER_AUTHORIZATION_REJECTED'],
+    [async()=>({ok:false,status:503}),'PROVIDER_UNAVAILABLE'],
+    [async()=>({ok:true,json:async()=>{throw new SyntaxError('synthetic malformed JSON');}}),'INVALID_PROVIDER_RESPONSE'],
+  ]) await assert.rejects(acquirePublicMetadata({request,now,captureSessionKey,queryFn,fetchFn}),{code});
+  assert.equal(writes,0);
 });

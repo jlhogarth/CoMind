@@ -21,7 +21,7 @@ Node 24.22.3, Temporal CLI 1.9.1, SQLite-backed loopback Temporal, SDK 1.25.0. T
 - TypeScript build passed.
 - Real timer workflow `aed-liveness-cutoff-c3855402-e81e-4070-baa0-6257fbe0218e` completed. Independent child-process exit was `2026-11-30T04:25:03.553Z`, before the configured `2026-11-30T04:25:09.475Z` cutoff. Expired restart and wrong queue were rejected. Heartbeat did not create semantic progress. Zero model requests.
 - Existing Temporal Signal, timer and same-run replay proof passed. Both local processes stopped and the temporary database was removed.
-- The existing Temporal proof workflow now runs the deadline verification using a fresh bounded test window.
+- The existing AED-002B hosted workflow is manually disabled. The PR leaves its configuration alone. Reproduce the local proof with a loopback Temporal 1.9.1 development server and `timeout 45s node test/aed-liveness-test-window.integration.mjs` from `server/` after building.
 
 ## Continuation and rollback
 

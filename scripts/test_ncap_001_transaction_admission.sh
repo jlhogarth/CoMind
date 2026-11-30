@@ -33,6 +33,10 @@ for _ in 1 2; do
   psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
     -f "${repository_root}/db/migrations/20261130_002_ncap_test_settlement_recovery.sql"
 done
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261130_003_ncap_test_dispatch_recovery.sql"
+done
 
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
@@ -173,6 +177,10 @@ if [[ "$((status_a+status_b))" -ne 3 ]]; then
   exit 1
 fi
 node "${repository_root}/server/scripts/ncap-test-dispatch-race.mjs"
+test "$(NCAP_TEST_SETTLEMENT_DATABASE_URL="${DATABASE_URL}" node \
+  "${repository_root}/server/scripts/ncap-recover-test-settlements.mjs" --unconfirmed-dispatches "${proposal_id}" 1)" = '[]'
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261130_003_ncap_test_dispatch_recovery.sql"
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE v_proposal uuid := (SELECT proposal_id FROM public.ncap_ci_fixture WHERE name='race');

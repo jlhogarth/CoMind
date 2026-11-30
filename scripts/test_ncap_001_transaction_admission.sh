@@ -122,6 +122,28 @@ BEGIN
     INSERT INTO public.ncap_ci_fixture VALUES(v_case.name,v_proposal);
   END LOOP;
   SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'race';
+  SELECT binding_id INTO STRICT v_binding FROM comind.cm_ncap_test_control
+    WHERE proposal_id = v_proposal;
+  SELECT envelope_id INTO STRICT v_envelope FROM comind.cm_budget_authority_binding
+    WHERE binding_id = v_binding;
+
+  -- An otherwise approved decision from a person needs current owner membership.
+  DELETE FROM comind.cm_org_member WHERE org_id = v_org AND actor_id = v_person;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('0',64),'responses.create','root','synthetic-model',
+      1,100,100,0,'synthetic-org','synthetic-project');
+    RAISE EXCEPTION 'Person without owner membership admitted';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Exact current human Test cash approval is missing' THEN RAISE; END IF;
+  END;
+  IF EXISTS (SELECT 1 FROM comind.cm_ncap_test_claim WHERE proposal_id = v_proposal)
+    OR EXISTS (SELECT 1 FROM comind.cm_paid_api_execution WHERE proposal_id = v_proposal)
+    OR EXISTS (SELECT 1 FROM public.comind_cost_reservations WHERE envelope_id = v_envelope) THEN
+    RAISE EXCEPTION 'Missing owner denial persisted a claim, execution, or reservation';
+  END IF;
+  INSERT INTO comind.cm_org_member(org_id,actor_id,role) VALUES(v_org,v_person,'owner');
+  RAISE NOTICE 'NCAP denied Test admission without owner membership before any reservation';
 
   -- Denials must leave no paid reservation, execution or claim.
   v_denied := false;

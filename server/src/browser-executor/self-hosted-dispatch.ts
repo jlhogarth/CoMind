@@ -21,6 +21,7 @@ const detailsSchema = z.object({
   cbeDispatchAuthorized: z.literal(true),
   clearApproved: z.literal(true),
   authorityRef: boundedText,
+  stallEvidenceId: uuid.optional(),
   recoveryOwnershipReleased: z.literal(true),
   controllerMayContinueImplementation: z.literal(false),
   timeoutMs: z.number().int().positive().max(120_000).optional(),
@@ -49,6 +50,7 @@ export type AuthorizedDispatchEvent = {
   resultSummary: string | null;
   nextAction: string | null;
   authorityRef: string;
+  stallEvidenceId?: string;
   timeoutMs: number;
   handoff: z.infer<typeof handoffSchema>;
 };
@@ -79,6 +81,7 @@ export function parseAuthorizedDispatchEvent(
     resultSummary: row.result_summary,
     nextAction: row.next_action,
     authorityRef: details.authorityRef,
+    ...(details.stallEvidenceId ? { stallEvidenceId: details.stallEvidenceId } : {}),
     timeoutMs: details.timeoutMs ?? 60_000,
     handoff: details.handoff,
   };

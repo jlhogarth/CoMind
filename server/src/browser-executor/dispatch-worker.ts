@@ -106,15 +106,34 @@ export async function runCbeDispatch(
           AND NULLIF(btrim(source_ref), '') IS NOT NULL
           AND conditions->>'bindingEventId'=$6 AND conditions->>'externalConversationId'=$7
           AND conditions->>'messageSha256'=$8 AND conditions->>'clearanceId'=$9
+          AND conditions->>'stallEvidenceId'=$10::text
           AND comind_pm.resolve_lane_conversation_binding($2)->>'bindingEventId'=$6
+          AND EXISTS (
+            SELECT 1 FROM comind_pm.v_runbook_timeline s
+            WHERE s.event_id=$10::uuid AND s.project_key=$1 AND s.work_key=$2
+              AND s.event_type='verification' AND s.outcome='pass'
+              AND s.occurred_at BETWEEN clock_timestamp()-interval '15 minutes' AND clock_timestamp()
+              AND s.details #>> '{aedStallEvidence,kind}'='correlation'
+              AND s.details #>> '{aedStallEvidence,data,state}'='ready_for_observer_review'
+              AND s.details #>> '{aedStallEvidence,data,bindingEventId}'=$6
+              AND s.details #>> '{aedStallEvidence,data,conversationId}'=$7
+              AND NOT EXISTS (
+                SELECT 1 FROM comind_pm.v_runbook_timeline newer
+                WHERE newer.project_key=$1 AND newer.work_key=$2 AND newer.occurred_at>s.occurred_at
+                  AND (newer.details #>> '{aedStallEvidence,kind}' IN ('verified_progress','expected_progress')
+                    OR (newer.details #>> '{aedStallEvidence,kind}'='visible_thread_readback'
+                      AND newer.details #>> '{aedStallEvidence,data,conversationId}'=$7))
+              )
+          )
       ) AS allowed`, [event.project_key, workKey, observerApprovalScope, eventId,
-      minimumSeconds, bindingId.data, binding.externalConversationId, messageSha256, dispatch.authorityRef]
+      minimumSeconds, bindingId.data, binding.externalConversationId, messageSha256, dispatch.authorityRef, dispatch.stallEvidenceId]
     )).rows[0];
     return current?.allowed === true;
   };
 
   const leaseSeconds = Math.ceil(dispatch.timeoutMs / 1000) + 120;
   if (!await verifyAuthority(leaseSeconds)) return { status: 'BLOCKED', reason: 'clearance_not_current' };
+  if (!dispatch.stallEvidenceId) return { status: 'BLOCKED', reason: 'stall_correlation_required' };
   if (!await verifyObserverApproval(leaseSeconds)) return { status: 'BLOCKED', reason: 'observer_approval_not_current' };
 
   // Only the existing, event-addressed one-attempt task is eligible. A crashed
@@ -179,7 +198,8 @@ export async function runCbeDispatch(
          p_result_summary=>$6, p_details=>$7::jsonb
        ) AS receipt_id`, [event.project_key, workerId, workKey, result.conversationReturned ? 'pass' : 'blocked',
         `cbe-dispatch:${eventId}`, result.returnWhy,
-        JSON.stringify({ ...result, retryEligible: false, triggerEventId: eventId, bindingEventId: bindingId.data })]
+        JSON.stringify({ ...result, retryEligible: false, triggerEventId: eventId, bindingEventId: bindingId.data,
+          stallEvidenceId: dispatch.stallEvidenceId })]
     )).rows[0]?.receipt_id;
     if (!receipt) throw new Error('CBE_DISPATCH_RECEIPT_UNVERIFIED');
     return receipt;

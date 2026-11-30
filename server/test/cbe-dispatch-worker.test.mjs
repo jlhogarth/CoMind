@@ -17,6 +17,7 @@ function fixture() {
       result_summary: null, next_action: null,
       details: {
         cbeDispatchAuthorized: true, clearApproved: true, authorityRef: authorityId,
+        stallEvidenceId: randomUUID(),
         recoveryOwnershipReleased: true, controllerMayContinueImplementation: false,
         handoff: {
           workKey: input.workKey, recoveryId: input.eventId, reasonCode: 'fixture',
@@ -35,7 +36,7 @@ test('a dispatch flag in the recovery event does not supply current CLEAR', asyn
   const result = await runCbeDispatch(input, {
     async query(sql) {
       if (sql.includes("event_type='recovery'")) return { rows: [row] };
-      if (sql.includes("event_type='verification'")) return { rows: [] };
+      if (sql.startsWith('SELECT event_id FROM comind_pm.v_runbook_timeline')) return { rows: [] };
       if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
       assert.match(sql, /v_runbook_authority/);
       return { rows: [{ allowed: false }] };
@@ -68,13 +69,14 @@ test('current CLEAR without explicit observer approval holds before claiming or 
   const result = await runCbeDispatch(input, {
     async query(sql, args) {
       if (sql.includes("event_type='recovery'")) return { rows: [row] };
-      if (sql.includes("event_type='verification'")) return { rows: [] };
+      if (sql.startsWith('SELECT event_id FROM comind_pm.v_runbook_timeline')) return { rows: [] };
       if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
       if (args[2] === 'cbe_chatgpt_return') return { rows: [{ allowed: true }] };
       observerChecks += 1;
       const digest = createHash('sha256').update(formatChatgptRecoveryHandoff(row.dispatch.details.handoff)).digest('hex');
       assert.deepEqual(args, [row.project_key, input.workKey, 'cbe_observed_chatgpt_wake', input.eventId,
-        180, binding.bindingEventId, binding.externalConversationId, digest, row.dispatch.details.authorityRef]);
+        180, binding.bindingEventId, binding.externalConversationId, digest, row.dispatch.details.authorityRef,
+        row.dispatch.details.stallEvidenceId]);
       return { rows: [{ allowed: false }] };
     },
     async transaction() { assert.fail('observer approval must precede claim'); },
@@ -82,6 +84,23 @@ test('current CLEAR without explicit observer approval holds before claiming or 
   });
   assert.equal(observerChecks, 1);
   assert.deepEqual(result, { status: 'BLOCKED', reason: 'observer_approval_not_current' });
+});
+
+test('a historical recovery event without correlation cannot claim a wake even with CLEAR', async () => {
+  const { input, row, binding } = fixture();
+  delete row.dispatch.details.stallEvidenceId;
+  const result = await runCbeDispatch(input, {
+    async query(sql, args) {
+      if (sql.includes("event_type='recovery'")) return { rows: [row] };
+      if (sql.startsWith('SELECT event_id FROM comind_pm.v_runbook_timeline')) return { rows: [] };
+      if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
+      assert.equal(args[2], 'cbe_chatgpt_return');
+      return { rows: [{ allowed: true }] };
+    },
+    async transaction() { assert.fail('must not claim without correlation'); },
+    driverFactory() { assert.fail('must not open a browser without correlation'); },
+  });
+  assert.deepEqual(result, { status: 'BLOCKED', reason: 'stall_correlation_required' });
 });
 
 test('observer approval that becomes unavailable after claim prevents browser creation and finalizes the lease', async () => {
@@ -92,7 +111,7 @@ test('observer approval that becomes unavailable after claim prevents browser cr
   const result = await runCbeDispatch(input, {
     async query(sql, args) {
       if (sql.includes("event_type='recovery'")) return { rows: [row] };
-      if (sql.includes("event_type='verification'")) return { rows: [] };
+      if (sql.startsWith('SELECT event_id FROM comind_pm.v_runbook_timeline')) return { rows: [] };
       if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
       if (args[2] === 'cbe_chatgpt_return') return { rows: [{ allowed: true }] };
       assert.equal(args[2], 'cbe_observed_chatgpt_wake');

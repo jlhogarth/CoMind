@@ -17,11 +17,14 @@ const activityCounter = z.strictObject({
 const progressEvent = z.strictObject({ id: uuid, type: ref, at: timestamp, verified: z.boolean(), sourceRef: ref });
 const observation = z.strictObject({
   observationId: uuid, observedAt: timestamp, source: z.literal('chatgpt_visible_readback'), sourceRef: ref,
-  conversationId: uuid, bindingEventId: uuid, userMessageId: ref, assistantMessageId: ref.nullable(),
+  conversationId: uuid, bindingEventId: uuid, userMessageId: ref.nullable(), assistantMessageId: ref.nullable(),
   observedConversationUrl: ref.optional(),
   activity: activityCounter.optional(),
   state: z.enum(['interrupted', 'idle', 'generating', 'completed', 'unavailable']),
-});
+  unavailableReason: z.enum(['message_identity_unavailable', 'thread_not_readable']).optional(),
+}).refine(value => value.state === 'unavailable'
+  ? value.userMessageId !== null || (value.assistantMessageId === null && !!value.unavailableReason)
+  : value.userMessageId !== null && !value.unavailableReason);
 const snapshotSchema = z.strictObject({
   lane: z.strictObject({
     workKey: ref, status: z.enum(['open', 'ready', 'in_progress', 'stalled', 'waiting', 'blocked', 'done', 'closed', 'completed', 'cancelled']),

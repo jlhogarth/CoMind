@@ -28,6 +28,12 @@ The following are permitted when used deliberately:
 
 An agent may report success only when it can cite the executed validation, schema comparison, test result, or deployment record that establishes success. Unsupported confidence is not evidence.
 
+## Credit-first benefit gate (GOV-DEV-016)
+
+Before selecting a paid service or provider route, check whether the current subscription or service provides applicable included usage or benefit credits. Verify the issued grant, receiving organization and project, remaining balance, expiry, terms, and purchased-credit/recharge spillover from authoritative account evidence. Prefer a verified eligible credit-funded route over additional cash spending when it meets the same capability, quality, latency, privacy, security, and authority requirements. Adequate deterministic/local work still takes precedence. Never treat an advertised offer as an activated balance or unknown as zero.
+
+Use existing FinOps and Compute Router gates. If credits are unverified, insufficient, inapplicable, or unsafe to bound, block the affected paid route or obtain the existing explicit financial authority for a documented alternative. Require a verified stop before purchased credits or cash are used without authorization. This repository instruction is procedural for agents; automatic runtime enforcement exists only at call sites wired to the verified pre-dispatch gate. The full standing rule is in `docs/governance/COMIND-DEVELOPMENT-ENVIRONMENT-CONTRACT.md`.
+
 ## Continuous Excellence and recovery interrupts
 
 The canonical operating contract is `docs/governance/continuous-excellence-contract.md` and the architecture is `docs/architecture/continuous-excellence.md`.
@@ -47,6 +53,12 @@ On a recovery interrupt:
 - determine whether the failure warrants a systemic improvement, regression test, eval, control, or documentation change.
 
 The user must not be required to manually reconstruct information that is recoverable from authoritative systems.
+
+## Expired approval and consent prompts
+
+An expired UI prompt is an execution interruption, not evidence that standing L4A authority was withdrawn or that an external action failed. For every consequential provider action, preserve a stable operation ID, scope, authority reference, expected effect, idempotency or reconciliation key, and readback method before dispatch. On interruption, read the provider's durable state before retrying. Never replay an uncertain write blindly. If confirmed unapplied and the action remains authorized, use a bounded duplicate-safe retry through a governed surface. If the platform itself requires a new human confirmation, leave only that affected action blocked, record the exact prompt and expiry when observable, and continue independent authorized work. Never convert broad permission settings into a workaround for a mandatory platform gate. Report the smallest remaining human action only after the governed route has been exhausted.
+
+Before calling a live integration automated, consult the AED-APP-002 route registry and prove its own unattended trigger, controlled interruption, durable recovery, independent consumer receipt and stop control. A passing unit test, deployment, or one-shot recovery scenario does not establish always-on automation. Add newly discovered live routes with explicit unproven status until accepted; preserve owner-lane boundaries and evidence links.
 
 Before consequential work, perform a proportionate Missingness Scan for material dependencies, assumptions, adjacent effects, rollback, recovery, security, data integrity, usability, observability, testing, cost, authority, documentation, reversibility, reusable capabilities, costly-to-reverse decisions, and inexpensive opportunities worth preserving. Surface only findings that can materially change the decision or outcome.
 

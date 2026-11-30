@@ -1,0 +1,53 @@
+name: CE-SKILL-001 Recovery Skill
+
+on:
+  pull_request:
+    paths:
+      - 'skills/comind-recover-work/**'
+      - '.github/workflows/ce-skill-001-recovery.yml'
+  push:
+    branches:
+      - 'issue-594-comind-recover-work-ci'
+    paths:
+      - 'skills/comind-recover-work/**'
+      - '.github/workflows/ce-skill-001-recovery.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact head and package structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha || github.sha }}'
+          python3 - <<'PY'
+          from pathlib import Path
+          import ast, json
+          p = Path('skills/comind-recover-work')
+          required = ['SKILL.md', 'agents/openai.yaml', 'references/canonical.md', 'references/state-contract.md', 'references/ncap-checkpoint.md', 'references/fixtures.json', 'scripts/evaluate.py']
+          assert all((p / name).is_file() for name in required)
+          skill = (p / 'SKILL.md').read_text()
+          assert skill.startswith('---\nname: comind-recover-work\ndescription: ')
+          assert '\n---\n' in skill
+          fixtures = json.loads((p / 'references/fixtures.json').read_text())
+          assert fixtures['synthetic'] is True
+          assert len(fixtures['cases']) == 6
+          tree = ast.parse((p / 'scripts/evaluate.py').read_text())
+          imports = {a.name.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+          imports |= {n.module.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+          assert imports <= {'json', 'pathlib'}
+          print('structure, synthetic scope and isolated imports verified')
+          PY
+      - name: Run six synthetic recovery decisions
+        run: python3 -I -S skills/comind-recover-work/scripts/evaluate.py
+      - name: Verify whitespace
+        run: git diff --check

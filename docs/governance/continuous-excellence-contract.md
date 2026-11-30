@@ -125,6 +125,8 @@ When a tool, reasoning process, integration, deployment, workflow, or agent acti
 
 Failure is a state to diagnose, not an instruction to start over.
 
+An expired approval or consent UI prompt is a recovery interrupt. Distinguish durable CoMind authority, a platform-enforced confirmation, and the provider's actual effect. Reconcile the effect by stable operation identity before retry; leave only the affected action blocked when a genuine platform confirmation remains. Continue independent authorized work and capture recurrence as friction evidence. The canonical Development Environment Contract v1.6 defines the detailed procedure.
+
 ## Verification
 
 For consequential outputs, verify the relevant artifact, intended behavior, validation result, warnings, authoritative state, and acceptance criteria. Never substitute confidence, plausible explanation, verbosity, user agreement, or a tool success message for evidence.

@@ -1,0 +1,10 @@
+{"operationId":"e2a03434-9dec-438d-b477-20d82ff2d5da","scope":"isolated_synthetic_process_proof","databaseMajor":17}
+{"role":"producer","exitCode":75,"events":[{"pid":54,"stage":"producer_post_commit_exit","exit":75}],"stderrEmpty":true}
+{"role":"recover","exitCode":0,"events":[{"pid":67,"stage":"replacement_reconciled","decision":"completed","eventId":"9dbe9da1-3493-437b-ab25-83f513eefe6c","replayedWrite":false}],"stderrEmpty":true}
+{"role":"concurrent","exitCode":0,"events":[{"pid":80,"stage":"concurrent","decision":"retry","eventId":"be68df81-e9bc-414b-a4f8-b300b2974c27"}],"stderrEmpty":true}
+{"role":"concurrent","exitCode":0,"events":[{"pid":81,"stage":"concurrent","decision":"retry","eventId":"be68df81-e9bc-414b-a4f8-b300b2974c27"}],"stderrEmpty":true}
+{"role":"retry","exitCode":0,"events":[{"pid":107,"stage":"retry","decision":"retry","eventId":"bbdc9d98-4053-4373-8e63-3814610ae54d"}],"stderrEmpty":true}
+{"role":"platform","exitCode":0,"events":[{"pid":120,"stage":"platform","decision":"escalate","affectedWrite":false,"independentCompleted":true,"eventId":"2220ba55-2e8b-433c-a4a5-55317f3ff2fb"}],"stderrEmpty":true}
+{"role":"unavailable","exitCode":0,"events":[{"pid":134,"stage":"unavailable","decision":"reconcile","affectedWrite":false,"independentCompleted":true,"eventId":"caf03101-c7c4-467e-ac8c-d12c75478f1a"}],"stderrEmpty":true}
+{"role":"verify","exitCode":0,"events":[{"pid":147,"stage":"independent_consumer_verified","receipts":5,"primaryCount":1,"concurrentCount":1,"blockedCount":0,"modelRequests":0,"productionChanges":0,"consumerChatgptWake":false}],"stderrEmpty":true}
+{"state":"pass","producerExit":75,"recoveredEventId":"9dbe9da1-3493-437b-ab25-83f513eefe6c","concurrentReceiptCount":1,"concurrentLockWaiters":2,"blockedWriteCount":0,"independentTasks":2,"allChildrenExited":true,"unattendedHosting":false}

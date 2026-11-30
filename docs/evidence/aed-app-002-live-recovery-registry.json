@@ -1,0 +1,392 @@
+{
+  "schemaVersion": 1,
+  "observedDate": "2026-11-30",
+  "authority": "CoMind L4A Development/Test; no Production or paid activation",
+  "routes": [
+    {
+      "routeId": "rdep-github-crossref-supabase-pm-consumer",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/592",
+      "routeState": "live_test_one_shot",
+      "recoveryProofStatus": "verified_scenario",
+      "automated": false,
+      "scenario": "GitHub Actions Test job fetches public Crossref metadata, reads/writes scoped Supabase Test, exits 75 after canonical readback, then a fresh process resumes and a separate runner verifies PM consumer delivery.",
+      "interruption": "Intentional process exit 75 after canonical readback",
+      "recovery": "Fresh process resumes from canonical Test state; duplicate delivery count remains one",
+      "independentReceipt": "Separate consumer-readback job RDEP-001_PM_CONSUMER_ACK; independent Supabase SQL readback reports DOI 10.23939/acps2022.02.083, complete/synced and delivery_count=1",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/actions/runs/46236016854",
+        "https://github.com/jlhogarth/CoMind/pull/593"
+      ],
+      "verifiedAt": "2026-11-29",
+      "limitation": "One-shot PR proof is not a persistent unattended research worker or complete 62-test contract acceptance",
+      "nextAction": "RDEP owner completes contract acceptance and persistent scheduling separately",
+      "lastObservedDate": "2026-11-30",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/592",
+        "reason": "One-shot PR proof is not a persistent unattended research worker or complete 62-test contract acceptance",
+        "wakeCondition": "RDEP owner completes contract acceptance and persistent scheduling separately"
+      }
+    },
+    {
+      "routeId": "drive-development-runbook-append",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+      "routeState": "live_manual_trigger",
+      "recoveryProofStatus": "verified_scenario",
+      "automated": false,
+      "scenario": "Append one uniquely identified Test proof entry to canonical Google Doc and deliberately discard the client-side write acknowledgment",
+      "interruption": "Injected loss of client acknowledgment after provider write; not a real network failure or service restart",
+      "recovery": "Separate document readback before any replay found exactly one proof-entry paragraph beginning AED-APP-002-DRIVE-20261129-01 | Controlled Google Docs recovery proof; later RunBook notes may cite the marker",
+      "independentReceipt": "Google Docs document readback, revision AHj4eMQMECJxsy0NVFPN2CY2bhPYNOsaeiyHV5wEOAExZq4D9CXLjSyy3tQa7jJKM-mkslbYe9XhwHlvGttS2B1zijFEWgE9a3JQ2l-Ww3M",
+      "evidenceUrls": [
+        "https://docs.google.com/document/d/1FSDEuwFWxPIVE3i8M0rERBxOVD21wSGIsam1gR774Xk/edit"
+      ],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Only the lost-ack/no-replay case was exercised; unattended scheduler and real service restart are unproved",
+      "nextAction": "DRB-004 owner proves actual scheduled delivery and restart-safe readback",
+      "lastObservedDate": "2026-11-30",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+        "reason": "Only the lost-ack/no-replay case was exercised; unattended scheduler and real service restart are unproved",
+        "wakeCondition": "DRB-004 owner proves actual scheduled delivery and restart-safe readback"
+      }
+    },
+    {
+      "routeId": "railway-aed-crp-return-test",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/491",
+      "routeState": "live_service",
+      "recoveryProofStatus": "verified_scenario",
+      "automated": false,
+      "scenario": "Two isolated owner-bound returns staged in Railway Test, producer exited75; confirmed API instance replacement; independent HTTPS consumers and separate DB client reconciled receipts",
+      "interruption": "Producer exit75 after durable staging; expired credentials caused401; API instance replaced by credential rotation deployment",
+      "recovery": "Rotated existing Test principals with same owners/COMIND scope and30-minute TTL; original records survived instance replacement; correct owner retrieval/digest passed; each receipt submitted twice",
+      "independentReceipt": "Separate database process verified both ACKNOWLEDGED records and exactly one recipient_acknowledged event each, operation AED-APP-002-RAILWAY-RECOVERY-20261129-01",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/598#issuecomment-7264662578",
+        "https://github.com/jlhogarth/CoMind/issues/602#issuecomment-7266471495",
+        "https://github.com/jlhogarth/CoMind/pull/603"
+      ],
+      "verifiedAt": "2026-11-29",
+      "limitation": "API deployment remains SUCCESS, /live=200; /ready=503 usable_principal_unavailable after bounded Test credentials expired. Existing recovery scenario remains historical acceptance. No persistent dispatcher, trusted canonical CLEAR binding or autonomous credential renewal.",
+      "nextAction": "CRP owner verifies bounded credential renewal and real dispatcher/CLEAR binding before a new in-flight recovery trial; do not renew credentials only to make readiness green.",
+      "lastObservedDate": "2026-11-30",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/491",
+        "reason": "API deployment remains SUCCESS, /live=200; /ready=503 usable_principal_unavailable after bounded Test credentials expired. Existing recovery scenario remains historical acceptance. No persistent dispatcher, trusted canonical CLEAR binding or autonomous credential renewal.",
+        "wakeCondition": "CRP owner verifies bounded credential renewal and real dispatcher/CLEAR binding before a new in-flight recovery trial; do not renew credentials only to make readiness green."
+      }
+    },
+    {
+      "routeId": "railway-aed-postgres",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/569",
+      "routeState": "live_dependency",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Railway reports online Postgres with volume; database crash/restart and Foundry worker replay were not tested here",
+      "nextAction": "Foundry owner proves persistent worker and database interruption recovery without changing the CRP owner's service",
+      "lastObservedDate": "2026-11-30",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/569",
+        "reason": "Railway reports online Postgres with volume; database crash/restart and Foundry worker replay were not tested here",
+        "wakeCondition": "Foundry owner proves persistent worker and database interruption recovery without changing the CRP owner's service"
+      }
+    },
+    {
+      "routeId": "railway-runbook-scheduler",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/555",
+      "routeState": "staged_not_deployed",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Railway acceptance service has staged configuration and no deployment. It is intentionally OFF; DRB now uses the merged GitHub one-shot workflow as its sole scheduler.",
+      "nextAction": "Keep Railway scheduler OFF. DRB owner independently verifies the actual GitHub schedule receipt and Console; no duplicate scheduler activation.",
+      "lastObservedDate": "2026-11-30",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/555",
+        "reason": "Railway acceptance service has staged configuration and no deployment. It is intentionally OFF; DRB now uses the merged GitHub one-shot workflow as its sole scheduler.",
+        "wakeCondition": "Keep Railway scheduler OFF. DRB owner independently verifies the actual GitHub schedule receipt and Console; no duplicate scheduler activation."
+      }
+    },
+    {
+      "routeId": "railway-cbe-execution-acceptance",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/489",
+      "routeState": "staged_not_deployed",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Railway CBE resource remains staged-create with no deployment. A supported authorized consumer collection/dispatch method, authenticated workload profile, exact-origin correlation and witnessed acceptance are unverified.",
+      "nextAction": "CBE owners #489/#491 verify supported source/dispatch access and current human-origin checkpoint; preserve distinct witnessed-wake approval. Continue CoMind-owned recovery proofs.",
+      "lastObservedDate": "2026-11-30",
+      "sourceAccess": "consumer_method_unverified",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/489",
+        "reason": "Railway CBE resource remains staged-create with no deployment. A supported authorized consumer collection/dispatch method, authenticated workload profile, exact-origin correlation and witnessed acceptance are unverified.",
+        "wakeCondition": "CBE owners #489/#491 verify supported source/dispatch access and current human-origin checkpoint; preserve distinct witnessed-wake approval. Continue CoMind-owned recovery proofs."
+      }
+    },
+    {
+      "routeId": "vercel-activity-hud-ger-test-preview",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/584",
+      "routeState": "ready_preview_unverified",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/585"
+      ],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Current READY GER preview dpl_6LYfPAwofwgsuBUrBdjzweeqQte3 at 2f1b42871d99c1a3c6998482036fc0b4c7ff641d. Signed Allow/Deny history and Deny eligibility are recorded in owner evidence; unrelated-account denial, independent security acceptance and interruption/recovery remain open.",
+      "nextAction": "GER owner completes unrelated-account denial and protected current-Deny readback; signed subject controls any fresh Allow/Deny cycle.",
+      "lastObservedDate": "2026-11-30",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/584",
+        "reason": "Current READY GER preview dpl_6LYfPAwofwgsuBUrBdjzweeqQte3 at 2f1b42871d99c1a3c6998482036fc0b4c7ff641d. Signed Allow/Deny history and Deny eligibility are recorded in owner evidence; unrelated-account denial, independent security acceptance and interruption/recovery remain open.",
+        "wakeCondition": "GER owner completes unrelated-account denial and protected current-Deny readback; signed subject controls any fresh Allow/Deny cycle."
+      }
+    },
+    {
+      "routeId": "cloudflare-comind-approval-portal",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+      "routeState": "live_service",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/598"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "limitation": "Authenticated API inventory confirms Worker comind-approval-portal; deployment presence does not prove endpoint/session health or in-flight interruption recovery. Runtime owner confirmation is still required before mutations.",
+      "nextAction": "Inventory coordinator resolves runtime owner, then owner executes a scoped Test fault/recovery with independent consumer readback; preserve existing Access and Turnstile protections.",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+        "reason": "Authenticated API inventory confirms Worker comind-approval-portal; deployment presence does not prove endpoint/session health or in-flight interruption recovery. Runtime owner confirmation is still required before mutations.",
+        "wakeCondition": "Inventory coordinator resolves runtime owner, then owner executes a scoped Test fault/recovery with independent consumer readback; preserve existing Access and Turnstile protections."
+      }
+    },
+    {
+      "routeId": "cloudflare-comind-console-origin-proxy",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+      "routeState": "live_service",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/598"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "limitation": "Authenticated API inventory confirms Worker comind-console-origin-proxy; deployment presence does not prove endpoint/session health or in-flight interruption recovery. Runtime owner confirmation is still required before mutations.",
+      "nextAction": "Inventory coordinator resolves runtime owner, then owner executes a scoped Test fault/recovery with independent consumer readback; preserve existing Access and Turnstile protections.",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+        "reason": "Authenticated API inventory confirms Worker comind-console-origin-proxy; deployment presence does not prove endpoint/session health or in-flight interruption recovery. Runtime owner confirmation is still required before mutations.",
+        "wakeCondition": "Inventory coordinator resolves runtime owner, then owner executes a scoped Test fault/recovery with independent consumer readback; preserve existing Access and Turnstile protections."
+      }
+    },
+    {
+      "routeId": "cloudflare-comind-web-001-ingestion-test",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/542",
+      "routeState": "live_service",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/542"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "limitation": "Authenticated API inventory confirms Worker comind-web-001-ingestion-test; deployment presence does not prove endpoint/session health or in-flight interruption recovery. Successful Turnstile browser submission and consumer recovery remain unproved.",
+      "nextAction": "WEB owner completes permitted Test browser ingestion and interruption/recovery; no Turnstile bypass.",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/542",
+        "reason": "Authenticated API inventory confirms Worker comind-web-001-ingestion-test; deployment presence does not prove endpoint/session health or in-flight interruption recovery. Successful Turnstile browser submission and consumer recovery remain unproved.",
+        "wakeCondition": "WEB owner completes permitted Test browser ingestion and interruption/recovery; no Turnstile bypass."
+      }
+    },
+    {
+      "routeId": "cloudflare-comind-web-001-preview",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/542",
+      "routeState": "live_service",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/542"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "limitation": "Authenticated API inventory confirms Worker comind-web-001-preview; deployment presence does not prove endpoint/session health or in-flight interruption recovery. Successful Turnstile browser submission and consumer recovery remain unproved.",
+      "nextAction": "WEB owner completes permitted Test browser ingestion and interruption/recovery; no Turnstile bypass.",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/542",
+        "reason": "Authenticated API inventory confirms Worker comind-web-001-preview; deployment presence does not prove endpoint/session health or in-flight interruption recovery. Successful Turnstile browser submission and consumer recovery remain unproved.",
+        "wakeCondition": "WEB owner completes permitted Test browser ingestion and interruption/recovery; no Turnstile bypass."
+      }
+    },
+    {
+      "routeId": "github-drb-004-weekly-test",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/555",
+      "routeState": "scheduled_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/561",
+        "https://github.com/jlhogarth/CoMind/pull/609"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "limitation": "Workflow is merged on main with Monday 09:07 America/Indiana/Indianapolis schedule; journal reports switch enabled and preflight passed. First actual schedule event/receipt and protected Console delivery are not yet independently accepted.",
+      "nextAction": "Existing DRB owner and scheduled verifier inspect the first real schedule event, exact due slot, scoped receipt and Console readback; preserve late/missed status and do not run a duplicate scheduler.",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/555",
+        "reason": "Workflow is merged on main with Monday 09:07 America/Indiana/Indianapolis schedule; journal reports switch enabled and preflight passed. First actual schedule event/receipt and protected Console delivery are not yet independently accepted.",
+        "wakeCondition": "Existing DRB owner and scheduled verifier inspect the first real schedule event, exact due slot, scoped receipt and Console readback; preserve late/missed status and do not run a duplicate scheduler."
+      }
+    },
+    {
+      "routeId": "comind-runbook-operator-observation",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/491",
+      "routeState": "live_manual_trigger",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/611"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "limitation": "PR #611 live completed-turn metadata and replay readback passed, but operator-assisted capture is not an unattended trusted collector. No genuine expected-progress checkpoint or human-origin stall is established; source-method authorization remains unverified for unattended consumer collection.",
+      "nextAction": "Reuse private receipt and supported CoMind-owned events; CBE owner verifies permitted collector source/identity, genuine current controller evidence and independent recovery acceptance.",
+      "sourceAccess": "consumer_method_unverified",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/491",
+        "reason": "PR #611 live completed-turn metadata and replay readback passed, but operator-assisted capture is not an unattended trusted collector. No genuine expected-progress checkpoint or human-origin stall is established; source-method authorization remains unverified for unattended consumer collection.",
+        "wakeCondition": "Reuse private receipt and supported CoMind-owned events; CBE owner verifies permitted collector source/identity, genuine current controller evidence and independent recovery acceptance."
+      }
+    },
+    {
+      "routeId": "foundry-temporal-hour-trial",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/569",
+      "routeState": "ephemeral_test",
+      "recoveryProofStatus": "verified_scenario",
+      "automated": false,
+      "scenario": "One-hour isolated Temporal Test trial with six synthetic workflows",
+      "interruption": "SIGTERM worker replacement; externalWake Signal while no worker polled",
+      "recovery": "Replacement worker resumed same workflow; worker exited 5.978s before cutoff; post-deadline launch refused",
+      "independentReceipt": "GitHub job 141634223607 succeeded; Temporal stop receipt true and scheduled shutdown verification recorded. Trial is not running.",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/actions/runs/46354151186",
+        "https://github.com/jlhogarth/CoMind/pull/606"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "limitation": "One-hour isolated Temporal timer/Signal/worker replacement and deadline shutdown passed. Trial is stopped; no persistent hosted Foundry task claim or terminal semantic result was proven.",
+      "nextAction": "Foundry owner verifies isolated hosted Test binding, scoped grants, current funding/stop control and autonomous canonical task completion without re-running the expired trial.",
+      "sourceAccess": "isolated_synthetic",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/569",
+        "reason": "One-hour isolated Temporal timer/Signal/worker replacement and deadline shutdown passed. Trial is stopped; no persistent hosted Foundry task claim or terminal semantic result was proven.",
+        "wakeCondition": "Foundry owner verifies isolated hosted Test binding, scoped grants, current funding/stop control and autonomous canonical task completion without re-running the expired trial."
+      }
+    },
+    {
+      "routeId": "railway-rse-on-demand-sandbox",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/586",
+      "routeState": "on_demand_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/587"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "limitation": "Owner evidence records one browser-controlled execution/hash/destroy and zero-active readback. Official scoped SDK runner, unattended cleanup, token binding and actual post-run cost reconciliation remain open.",
+      "nextAction": "RSE owner binds supported scoped SDK and proves interrupted execution, independent destroy/orphan cleanup, origin isolation and actual cost before another resource is created.",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/586",
+        "reason": "Owner evidence records one browser-controlled execution/hash/destroy and zero-active readback. Official scoped SDK runner, unattended cleanup, token binding and actual post-run cost reconciliation remain open.",
+        "wakeCondition": "RSE owner binds supported scoped SDK and proves interrupted execution, independent destroy/orphan cleanup, origin isolation and actual cost before another resource is created."
+      }
+    },
+    {
+      "routeId": "approval-runbook-isolated-process-proof",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+      "routeState": "ephemeral_test",
+      "recoveryProofStatus": "verified_scenario",
+      "automated": false,
+      "scenario": "Actual PostgreSQL 17.12 and eight separate Node processes run the existing approval planner and canonical RunBook lifecycle ledger against explicitly synthetic local data.",
+      "interruption": "Producer commits the event then exits75 without returning the receipt. A closed client simulates unavailable readback. A genuine-platform-required fixture is held.",
+      "recovery": "Replacement process reads existing receipt without replay. Both independent concurrent writers are observed waiting on the canonical advisory lock; release produces one receipt. Two independent tasks continue while affected work is held.",
+      "independentReceipt": "Separate verifier process found five expected canonical verification events, one primary and one concurrent event, zero held-operation writes; local database stop and closed listener independently verified.",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/598",
+        "https://github.com/jlhogarth/CoMind/blob/d650e8d2a8a7dcd2a3263d9a4d8dd50e0af7f30a/docs/evidence/aed-approval-process-proof-20261130.jsonl"
+      ],
+      "verifiedAt": "2026-11-30",
+      "lastObservedDate": "2026-11-30",
+      "sourceAccess": "isolated_synthetic",
+      "limitation": "An isolated process integration proof over synthetic data is not a live provider outage, an unattended service, personal ChatGPT collection, or consumer wake acceptance.",
+      "nextAction": "Use this executable regression for shared recovery behavior; each provider owner must supply its own supported trigger, interrupted operation, durable recovery, independent consumer and stop proof.",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+        "reason": "Isolated synthetic process proof only; no resident provider trigger or workload identity.",
+        "wakeCondition": "Existing runtime owners bind and independently accept their actual Test routes; do not promote from this fixture."
+      }
+    }
+  ],
+  "inventoryScope": "Inspected Development/Test provider routes and isolated process proofs; not a census of every historical CoMind module or connected service."
+}

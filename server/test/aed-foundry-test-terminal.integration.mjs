@@ -89,9 +89,21 @@ async function readTask(taskId) {
   return rows[0];
 }
 
+async function readRulebookDecisions() {
+  const { rows } = await query(
+    `SELECT c.control_key, d.decision, d.reason_code
+       FROM comind_pm.pm_governance_runtime_decisions d
+       JOIN comind_pm.pm_governance_control_families c ON c.id = d.control_id
+       WHERE c.control_key IN ('DRULE-C11', 'DRULE-C17')
+       ORDER BY c.control_key`,
+  );
+  return rows;
+}
+
 let connection;
 try {
   await verifyFoundryTerminalTestDatabase(query);
+  assert.deepEqual(await readRulebookDecisions(), []);
   const fixture = await createFoundryLifecycleFixture(query, 'timer', { issue: 569, taskStatus: 'todo' });
   const binding = {
     taskId: fixture.task.id, projectId: fixture.project.id, profileId: fixture.profile.id,
@@ -108,8 +120,9 @@ try {
   }), /denied by CLEAR/);
   await assert.rejects(executeFoundryTerminalTestTask(pool, {
     ...binding, authorizationDecisionId: randomUUID(),
-  }, negativeRun, safety), { code: 'authorization_missing' });
+  }, negativeRun, safety), { code: 'foundry_rulebook_scope_unavailable' });
   assert.deepEqual(await readTask(binding.taskId), before);
+  assert.deepEqual(await readRulebookDecisions(), []);
   const unrelated = await query(
     "INSERT INTO comind.cm_task (project_id, title, status) VALUES ($1::uuid, 'Unrelated Test task', 'todo') RETURNING task_id",
     [fixture.project.id],
@@ -137,6 +150,11 @@ try {
     task_status: 'done', lease_state: 'completed', attempt_count: 1, max_attempts: 1, fencing_epoch: 1,
     executions: 1, operations: 1, outcomes: 1, adapter_results: 1, lease_events: ['claimed', 'completed'],
   });
+  const committedDecisions = await readRulebookDecisions();
+  assert.deepEqual(committedDecisions, [
+    { control_key: 'DRULE-C11', decision: 'allow', reason_code: 'TRUST_BOUNDARY_ACCEPTABLE' },
+    { control_key: 'DRULE-C17', decision: 'allow', reason_code: 'SAME_SCOPE' },
+  ]);
   assert.equal(first.child.kill('SIGKILL'), true);
   assert.deepEqual(await waitFor(() => first.exit, 'first worker exit'), { code: null, signal: 'SIGKILL' });
   const replacement = startWorker(binding, false);
@@ -172,6 +190,7 @@ try {
     /rejected incomplete or mismatched prior evidence/,
   );
   assert.deepEqual(await readTask(binding.taskId), final);
+  assert.deepEqual(await readRulebookDecisions(), committedDecisions);
   replacement.child.kill('SIGTERM');
   assert.deepEqual(await waitFor(() => replacement.exit, 'replacement worker shutdown'), { code: 0, signal: null });
   console.log(JSON.stringify({
@@ -180,7 +199,7 @@ try {
     timerFiredBeforeDispatch: true, crashBeforeActivityAck: true, temporalActivityAttempts: returned.attempt,
     clearedNegativeCases: ['CLEAR denied', 'missing authorization rolled back', 'unrelated lease refused', 'wrong run refused'],
     independentReadback: true,
-    workersStopped: true, modelRequests: 0,
+    rulebookDecisions: committedDecisions, workersStopped: true, modelRequests: 0,
   }));
 } finally {
   for (const worker of workers) {

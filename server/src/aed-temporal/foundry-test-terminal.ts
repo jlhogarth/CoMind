@@ -2,10 +2,10 @@ import { Pool } from 'pg';
 import type { QueryFunction } from '../db.js';
 import {
   FoundryAdapterRegistry,
-  FoundryRuntimeOrchestrator,
   sha256Fingerprint,
 } from '../foundry-runtime.js';
 import { finalizeBoundedFoundryWork, readFoundryLifecycle } from '../foundry-lifecycle.js';
+import { GovernedFoundryRuntimeOrchestrator } from '../rulebook-governed-runtimes.js';
 import { assessRecovery } from './activities.js';
 import type { AedClearInput } from './recovery-contracts.js';
 
@@ -162,7 +162,7 @@ export async function executeFoundryTerminalTestTask(
     adapters.register(FIXTURE_ADAPTER, async () => ({
       status: 'succeeded', resultRef, summary: 'Completed the deterministic Foundry Test task',
     }));
-    const result = await new FoundryRuntimeOrchestrator(query, adapters).execute({
+    const result = await new GovernedFoundryRuntimeOrchestrator(query, adapters).execute({
       ...binding, idempotencyKey, authorityLevel: 'C1', environment: 'isolated', targetKind: 'repository',
       input: { synthetic: true, workflowId: workflow.workflowId, workflowRunId: workflow.runId },
     });

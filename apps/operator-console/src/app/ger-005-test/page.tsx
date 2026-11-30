@@ -17,6 +17,7 @@ export default function Ger005TestConsentPage() {
   const [signedSubject, setSignedSubject] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordMode, setPasswordMode] = useState(false);
   const [verificationLink, setVerificationLink] = useState("");
   const [usingRecoveryLink, setUsingRecoveryLink] = useState(false);
   const [recoverySubject, setRecoverySubject] = useState<string | null>(null);
@@ -71,12 +72,12 @@ export default function Ger005TestConsentPage() {
     };
   }, [available]);
 
-  async function signIn() {
+  async function sendSignInLink(accountEmail: string) {
     ++refreshGeneration.current;
     setBusy(true); setMessage("");
     try {
       const result = await getBrowserSupabaseClient().auth.signInWithOtp({
-        email: email.trim(), options: {
+        email: accountEmail, options: {
           shouldCreateUser: false,
           emailRedirectTo: consentReturnUrl(),
         },
@@ -100,7 +101,7 @@ export default function Ger005TestConsentPage() {
       const result = await client.auth.signInWithPassword({ email: accountEmail, password: secret });
       if (result.error) {
         setMessage(result.error.code === "invalid_credentials"
-          ? "CoMind Test could not sign in with those details. You can use an email link or reset the Test password below."
+          ? "CoMind Test rejected those sign-in details. Use an email link to continue without a password."
           : "CoMind Test could not sign in. Try an email link if password sign-in remains unavailable.");
         return;
       }
@@ -115,11 +116,11 @@ export default function Ger005TestConsentPage() {
     finally { setBusy(false); }
   }
 
-  async function requestPasswordReset() {
+  async function requestPasswordReset(accountEmail: string) {
     setBusy(true); setMessage("");
     try {
       const { error } = await getBrowserSupabaseClient().auth.resetPasswordForEmail(
-        email.trim(),
+        accountEmail,
         { redirectTo: consentReturnUrl() },
       );
       setMessage(error
@@ -233,29 +234,43 @@ export default function Ger005TestConsentPage() {
       <button type="button" disabled={busy} onClick={() => void decide("allow")}>Allow fictional Test eligibility</button>{" "}
       <button type="button" disabled={busy} onClick={() => void decide("deny")}>Deny or revoke</button>
     </> : <>
-      <h2>Sign in to the Test account</h2>
+      <h2>Sign in to CoMind Test</h2>
       <form method="post" className={styles.form} onSubmit={event => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         const accountEmail = fields.get("username");
-        const secret = fields.get("password");
-        if (!busy && typeof accountEmail === "string" && accountEmail.trim() && typeof secret === "string" && secret) {
-          setEmail(accountEmail.trim());
-          event.currentTarget.reset();
-          void signInWithPassword(accountEmail.trim(), secret);
+        if (busy || typeof accountEmail !== "string" || !accountEmail.trim()) return;
+        const address = accountEmail.trim();
+        setEmail(address);
+        const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+        if (!passwordMode) {
+          void sendSignInLink(address);
+          return;
         }
+        if (action === "reset") {
+          const emailInput = event.currentTarget.elements.namedItem("username");
+          if (emailInput instanceof HTMLInputElement && emailInput.reportValidity()) void requestPasswordReset(address);
+          return;
+        }
+        const secret = fields.get("password");
+        if (typeof secret === "string" && secret) void signInWithPassword(address, secret);
       }}>
-        <label htmlFor="ger005-email">Existing Test account email</label>
-        <input id="ger005-email" name="username" type="email" autoComplete="username" inputMode="email" autoCapitalize="none" spellCheck={false} enterKeyHint="next" required disabled={!mounted} value={email} onChange={event => setEmail(event.target.value)} />
-        <label htmlFor="ger005-password">CoMind Test password</label>
-        <input id="ger005-password" name="password" type="password" autoComplete="current-password" enterKeyHint="go" required disabled={!mounted} value={password} onChange={event => setPassword(event.target.value)} />
-        <button type="submit" disabled={!mounted || busy}>Sign in with password</button>
+        <label htmlFor="ger005-email">Test account email</label>
+        <input id="ger005-email" name="username" type="email" autoComplete={passwordMode ? "username" : "email"} inputMode="email" autoCapitalize="none" spellCheck={false} enterKeyHint={passwordMode ? "next" : "go"} required disabled={!mounted} value={email} onChange={event => setEmail(event.target.value)} />
+        {passwordMode ? <>
+          <label htmlFor="ger005-password">CoMind Test password</label>
+          <input id="ger005-password" name="password" type="password" autoComplete="current-password" enterKeyHint="go" required disabled={!mounted} value={password} onChange={event => setPassword(event.target.value)} />
+          <button type="submit" disabled={!mounted || busy}>Sign in with password</button>
+          <button type="submit" value="reset" formNoValidate disabled={!mounted || busy}>Send password reset link</button>
+        </> : <button type="submit" disabled={!mounted || busy}>Email me a sign-in link</button>}
+        <button type="button" disabled={!mounted || busy} onClick={() => {
+          setPassword("");
+          setPasswordMode(!passwordMode);
+          setMessage("");
+        }}>{passwordMode ? "Use email sign-in" : "Use a CoMind Test password"}</button>
       </form>
       <details>
-        <summary>Email sign-in or reset password</summary>
-        <p>Request one link, then open the newest email once on this device. Older links cannot be reused. The Test email sender allows only two messages per hour across the project.</p>
-        <button type="button" disabled={busy || !email.trim()} onClick={() => void signIn()}>Send one sign-in link</button>
-        <button type="button" disabled={busy || !email.trim()} onClick={() => void requestPasswordReset()}>Send password reset link</button>
+        <summary>Already have a link?</summary>
         <p>If your email opens a different browser, copy the newest link without opening it and paste it here.</p>
         <label><input type="checkbox" checked={usingRecoveryLink} onChange={event => setUsingRecoveryLink(event.target.checked)} /> This is a password reset link</label>
         <form method="post" className={styles.form} onSubmit={event => {

@@ -1,5 +1,6 @@
 """Probe native session restart without starting a model turn or changing user config."""
 import json
+import hashlib
 import os
 import select
 import subprocess
@@ -9,21 +10,27 @@ from pathlib import Path
 
 
 def main():
-    evidence = {"schema": "comind.ncap.native-codex-probe.v1", "model_turns_requested": 0}
+    evidence = {"schema": "comind.ncap.native-codex-probe.v2", "model_turns_requested": 0,
+                "stage": "startup", "scope": "native_checkpoint_persistence"}
     with tempfile.TemporaryDirectory(prefix="comind-codex-probe-") as root:
         home = Path(root, "home")
         home.mkdir()
-        env = dict(os.environ, CODEX_HOME=str(home))
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR") if k in os.environ}
+        env["CODEX_HOME"] = str(home)
         evidence["version"] = subprocess.check_output(["codex", "--version"], text=True).strip()
         active = []
+        buffers = {}
 
         def server():
             stderr = open(Path(root, f"stderr-{len(active)}"), "w")
             p = subprocess.Popen(["codex", "app-server", "--stdio", "-c", "analytics.enabled=false"],
                                  env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
             active.append((p, stderr))
+            buffers[p.pid] = b""
             rpc(p, 1, "initialize", {"clientInfo": {"name": "comind_native_probe", "version": "1.0"},
                                      "capabilities": {"experimentalApi": True}})
+            p.stdin.write(b'{"method":"initialized","params":{}}\n')
+            p.stdin.flush()
             return p
 
         def rpc(p, ident, method, params):
@@ -31,10 +38,13 @@ def main():
             p.stdin.flush()
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
-                if select.select([p.stdout], [], [], 0.5)[0]:
-                    line = p.stdout.readline()
-                    if not line:
+                if b"\n" not in buffers[p.pid] and select.select([p.stdout], [], [], 0.5)[0]:
+                    chunk = os.read(p.stdout.fileno(), 65536)
+                    if not chunk:
                         raise RuntimeError("app-server closed before response")
+                    buffers[p.pid] += chunk
+                while b"\n" in buffers[p.pid]:
+                    line, buffers[p.pid] = buffers[p.pid].split(b"\n", 1)
                     msg = json.loads(line)
                     if msg.get("id") == ident:
                         if "error" in msg:
@@ -52,17 +62,40 @@ def main():
 
         try:
             p = server()
+            evidence["stage"] = "thread_start"
             start = rpc(p, 2, "thread/start", {"cwd": root, "sandbox": "read-only",
                          "approvalPolicy": "untrusted", "approvalsReviewer": "user", "ephemeral": False})
             evidence["start"] = {k: start.get(k) for k in ("approvalPolicy", "approvalsReviewer", "sandbox", "cwd")}
             ident = start["thread"]["id"]
+            evidence["stage"] = "checkpoint_write"
+            marker = "NCAP-600-ISOLATED-CHECKPOINT:" + ident
+            rpc(p, 3, "thread/inject_items", {"threadId": ident, "items": [
+                {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": marker}]}]})
+            deadline = time.monotonic() + 5
+            saved = []
+            while time.monotonic() < deadline:
+                saved = [f for f in home.rglob("*.jsonl") if marker in f.read_text()]
+                if saved:
+                    break
+                time.sleep(0.05)
+            if len(saved) != 1:
+                raise RuntimeError("checkpoint not independently found in exactly one durable rollout")
+            evidence["checkpoint_on_disk"] = True
+            evidence["checkpoint_sha256"] = hashlib.sha256(saved[0].read_bytes()).hexdigest()
             stop(p)
+            evidence["producer_process_stopped"] = p.poll() is not None
             p = server()
-            resumed = rpc(p, 3, "thread/resume", {"threadId": ident})
+            evidence["stage"] = "thread_resume"
+            resumed = rpc(p, 4, "thread/resume", {"threadId": ident})
             evidence["same_thread"] = resumed["thread"]["id"] == ident
             fields = ("approvalPolicy", "approvalsReviewer", "sandbox", "cwd")
             evidence["settings_preserved"] = all(k in start and k in resumed and start[k] == resumed[k] for k in fields)
-            evidence["status"] = "passed" if evidence["same_thread"] and evidence["settings_preserved"] else "failed"
+            evidence["stage"] = "checkpoint_readback"
+            page = rpc(p, 5, "thread/items/list", {"threadId": ident})
+            evidence["checkpoint_readback"] = marker in json.dumps(page)
+            evidence["status"] = "passed" if all(evidence[k] for k in (
+                "same_thread", "settings_preserved", "checkpoint_readback", "producer_process_stopped")) else "failed"
         except Exception as exc:
             evidence.update(status="blocked", error=str(exc))
         finally:

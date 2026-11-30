@@ -5,6 +5,10 @@ on:
     paths:
       - '.github/workflows/foundry-test-terminal-restart.yml'
       - 'server/src/aed-temporal/**'
+      - 'server/Dockerfile.foundry-host-*'
+      - 'server/scripts/foundry-host-temporal*.sh'
+      - 'server/test/aed-foundry-host-task.integration.mjs'
+      - 'db/test/foundry-ops-569-runner.sql'
       - 'server/src/foundry-lifecycle.ts'
       - 'server/src/foundry-runtime.ts'
       - 'server/src/rulebook-*.ts'
@@ -74,6 +78,25 @@ jobs:
             psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "db/migrations/$migration.sql"
           done
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f db/sql/20261028_drule_002_successor_control_seed.sql
+      - name: Verify the restricted hosted path on a disposable database
+        shell: bash
+        env:
+          FOUNDRY_HOST_TEST_LOOPBACK_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+          FOUNDRY_HOST_TEST_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          FOUNDRY_HOST_TEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # The job owns this disposable PostgreSQL instance. Mirror the hosted
+          # database name without weakening the hosted role or runtime guard.
+          test "$DATABASE_URL" = postgresql://postgres:postgres@127.0.0.1:5432/comind_ci
+          psql postgresql://postgres:postgres@127.0.0.1:5432/template1 -X -v ON_ERROR_STOP=1 \
+            -c 'ALTER DATABASE postgres RENAME TO comind_ci_initial_empty'
+          psql postgresql://postgres:postgres@127.0.0.1:5432/template1 -X -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE postgres TEMPLATE comind_ci'
+          mkdir -p artifacts/foundry-terminal-restart
+          timeout --kill-after=5s 45s node server/test/aed-foundry-host-task.integration.mjs \
+            | tee artifacts/foundry-terminal-restart/scoped-host-task.json
       - name: Prove one terminal result across real worker interruption
         working-directory: server
         shell: bash
@@ -102,6 +125,13 @@ jobs:
           mkdir -p ../artifacts/foundry-terminal-restart
           timeout --kill-after=5s 90s node test/aed-foundry-test-terminal.integration.mjs \
             | tee ../artifacts/foundry-terminal-restart/receipt.json
+      - name: Build both host images and verify Temporal persistence and cutoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -t comind/foundry-ops-569-temporal:ci -f server/Dockerfile.foundry-host-temporal server
+          docker build --platform linux/amd64 -t comind/foundry-ops-569-worker:ci -f server/Dockerfile.foundry-host-worker server
+          bash server/scripts/foundry-host-temporal-container-proof.sh artifacts/foundry-terminal-restart
       - uses: actions/upload-artifact@v4
         with:
           name: foundry-test-terminal-restart

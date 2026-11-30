@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
-export async function createFoundryLifecycleFixture(query, label, { issue = 169, taskStatus = 'in_progress' } = {}) {
+export async function createFoundryLifecycleFixture(query, label, {
+  issue = 169, taskStatus = 'in_progress', boundedDecision = false,
+} = {}) {
   const prefix = `issue${issue}`;
   const title = `Issue ${issue}`;
   const one = async (sql, params) => {
@@ -95,10 +97,11 @@ export async function createFoundryLifecycleFixture(query, label, { issue = 169,
   );
   const decision = await one(
     `INSERT INTO comind.cm_foundry_authorization_decision (
-       authorization_request_id, decision, decided_by_actor_id, decision_basis
-     ) VALUES ($1::uuid, 'approved', $2::uuid, 'Isolated Foundry proof')
+       authorization_request_id, decision, decided_by_actor_id, decision_basis, effective_until
+     ) VALUES ($1::uuid, 'approved', $2::uuid, 'Isolated Foundry proof',
+       CASE WHEN $3::boolean THEN clock_timestamp() + interval '3 minutes' ELSE NULL END)
      RETURNING authorization_decision_id::text AS id`,
-    [authorizationRequest.id, approver.id]
+    [authorizationRequest.id, approver.id, boundedDecision]
   );
   await query(
     `INSERT INTO comind.cm_foundry_work_lease (task_id, max_attempts)

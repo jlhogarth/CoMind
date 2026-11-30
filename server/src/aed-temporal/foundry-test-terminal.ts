@@ -6,6 +6,7 @@ import {
 } from '../foundry-runtime.js';
 import { finalizeBoundedFoundryWork, readFoundryLifecycle } from '../foundry-lifecycle.js';
 import { GovernedFoundryRuntimeOrchestrator } from '../rulebook-governed-runtimes.js';
+import type { RulebookOperationalAuthority } from '../rulebook-operational-authority.js';
 import { assessRecovery } from './activities.js';
 import type { AedClearInput } from './recovery-contracts.js';
 
@@ -51,6 +52,8 @@ export async function verifyFoundryTerminalTestDatabase(query: QueryFunction): P
   if (rows[0]?.isolated !== true) throw new Error('Foundry terminal proof rejected database identity');
 }
 
+type TerminalTestWorkflow = { workflowId: string; runId: string; workerId: string };
+type TerminalTestClaim = { task_id: string; lease_token: string; fencing_epoch: string };
 type PriorExecution = {
   execution_context_id: string;
   execution_outcome_id: string | null;
@@ -61,8 +64,62 @@ type PriorExecution = {
 export async function executeFoundryTerminalTestTask(
   pool: Pool,
   binding: FoundryTerminalTestBinding,
-  workflow: { workflowId: string; runId: string; workerId: string },
+  workflow: TerminalTestWorkflow,
   safety: AedClearInput,
+): Promise<FoundryTerminalTestReceipt> {
+  return runDeterministicFoundryTestTask(pool, binding, workflow, {
+    async open(query) {
+      await verifyFoundryTerminalTestDatabase(query);
+      // This lock and the generic claim remain limited to the loopback proof.
+      await query('LOCK TABLE comind.cm_foundry_work_lease IN SHARE ROW EXCLUSIVE MODE');
+    },
+    async claim(query) {
+      const now = Date.now();
+      const assessment = await assessRecovery({
+        controller: workflow.workerId, now: new Date(now).toISOString(), safety,
+        lane: {
+          workKey: workflow.workflowId, status: 'in_progress', actionable: true, dependenciesValid: true,
+          expectedProgressBy: new Date(now - 1_000).toISOString(), nextAction: 'Complete the synthetic Foundry task',
+          events: [{ type: 'implementation_commit', at: new Date(now - 5_000).toISOString(), verified: true }],
+        },
+      });
+      if (assessment.action !== 'RECOVER' || safety.productionChange !== false || safety.secretsPresent !== false) {
+        throw new Error('Foundry terminal proof denied by CLEAR');
+      }
+      const admitted = await query<{ admitted: boolean }>(
+        `SELECT l.state = 'ready' AND l.attempt_count = 0 AND l.max_attempts = 1
+              AND l.fencing_epoch = 0 AND l.not_before <= clock_timestamp()
+              AND t.status = 'todo' AND t.project_id = $2::uuid
+              AND c.adapter = $4::text AND NOT c.cost_bearing
+              AND NOT EXISTS (SELECT 1 FROM comind.cm_foundry_work_lease other
+                              WHERE other.task_id <> l.task_id AND other.state IN ('ready', 'leased')) AS admitted
+         FROM comind.cm_foundry_work_lease l
+         JOIN comind.cm_task t USING (task_id)
+         JOIN comind.cm_foundry_capability c ON c.capability_code = $3::text
+         WHERE l.task_id = $1::uuid FOR UPDATE OF t`,
+        [binding.taskId, binding.projectId, binding.capabilityCode, FIXTURE_ADAPTER],
+      );
+      if (admitted.rows[0]?.admitted !== true) throw new Error('Foundry terminal proof requires one admissible synthetic lease');
+      return (await query<TerminalTestClaim>(
+        'SELECT task_id::text, lease_token::text, fencing_epoch::text FROM comind.cm_foundry_claim_work($1::text, 30)',
+        [workflow.workerId],
+      )).rows;
+    },
+  });
+}
+
+// Shared transaction and receipt integrity; the caller must bind and verify its
+// own Test database and admission policy before this adapter can run.
+export async function runDeterministicFoundryTestTask(
+  pool: Pool,
+  binding: FoundryTerminalTestBinding,
+  workflow: TerminalTestWorkflow,
+  policy: {
+    open(query: QueryFunction): Promise<void>;
+    claim(query: QueryFunction): Promise<TerminalTestClaim[]>;
+    beforeFinalize?(query: QueryFunction): Promise<void>;
+    authority?(query: QueryFunction): RulebookOperationalAuthority;
+  },
 ): Promise<FoundryTerminalTestReceipt> {
   const scope = PROOF_SCOPE.exec(binding.targetRef);
   if (!scope || binding.capabilityCode !== 'foundry.test.issue569.' + scope[1] + '.' + scope[2]
@@ -82,12 +139,7 @@ export async function executeFoundryTerminalTestTask(
   try {
     await client.query('BEGIN');
     await client.query("SET LOCAL statement_timeout = '4s'; SET LOCAL idle_in_transaction_session_timeout = '6s'");
-    await verifyFoundryTerminalTestDatabase(query);
-
-    // The generic claim RPC is safe here because this dedicated database is sealed
-    // against concurrent lease writes and must contain exactly one open lease.
-    // A hosted worker needs an exact-task claim route without this fixture-wide lock.
-    await client.query('LOCK TABLE comind.cm_foundry_work_lease IN SHARE ROW EXCLUSIVE MODE');
+    await policy.open(query);
     const prior = await query<PriorExecution>(
       `SELECT ec.execution_context_id::text, eo.execution_outcome_id::text, ar.result_ref,
               (ec.task_id = $1::uuid AND ec.idempotency_key = $2::text AND ec.project_id = $3::uuid
@@ -122,51 +174,23 @@ export async function executeFoundryTerminalTestTask(
       };
     }
 
-    // These facts describe the synthetic test lane only. They are not a live CLEAR authority source.
-    const now = Date.now();
-    const assessment = await assessRecovery({
-      controller: workflow.workerId, now: new Date(now).toISOString(), safety,
-      lane: {
-        workKey: workflow.workflowId, status: 'in_progress', actionable: true, dependenciesValid: true,
-        expectedProgressBy: new Date(now - 1_000).toISOString(), nextAction: 'Complete the synthetic Foundry task',
-        events: [{ type: 'implementation_commit', at: new Date(now - 5_000).toISOString(), verified: true }],
-      },
-    });
-    if (assessment.action !== 'RECOVER' || safety.productionChange !== false || safety.secretsPresent !== false) {
-      throw new Error('Foundry terminal proof denied by CLEAR');
-    }
-    const admitted = await query<{ admitted: boolean }>(
-      `SELECT l.state = 'ready' AND l.attempt_count = 0 AND l.max_attempts = 1
-            AND l.fencing_epoch = 0 AND l.not_before <= clock_timestamp()
-            AND t.status = 'todo' AND t.project_id = $2::uuid
-            AND c.adapter = $4::text AND NOT c.cost_bearing
-            AND NOT EXISTS (SELECT 1 FROM comind.cm_foundry_work_lease other
-                            WHERE other.task_id <> l.task_id AND other.state IN ('ready', 'leased')) AS admitted
-       FROM comind.cm_foundry_work_lease l
-       JOIN comind.cm_task t USING (task_id)
-       JOIN comind.cm_foundry_capability c ON c.capability_code = $3::text
-       WHERE l.task_id = $1::uuid FOR UPDATE OF t`,
-      [binding.taskId, binding.projectId, binding.capabilityCode, FIXTURE_ADAPTER],
-    );
-    if (admitted.rows[0]?.admitted !== true) throw new Error('Foundry terminal proof requires one admissible synthetic lease');
-
-    const claim = await query<{ task_id: string; lease_token: string; fencing_epoch: string }>(
-      'SELECT task_id::text, lease_token::text, fencing_epoch::text FROM comind.cm_foundry_claim_work($1::text, 30)',
-      [workflow.workerId],
-    );
-    const lease = claim.rows[0];
-    if (claim.rows.length !== 1 || lease.task_id !== binding.taskId || lease.fencing_epoch !== '1') {
+    const claimed = await policy.claim(query);
+    const lease = claimed[0];
+    if (claimed.length !== 1 || !lease || lease.task_id !== binding.taskId || lease.fencing_epoch !== '1') {
       throw new Error('Foundry terminal proof rejected an unexpected canonical claim');
     }
     const adapters = new FoundryAdapterRegistry();
     adapters.register(FIXTURE_ADAPTER, async () => ({
       status: 'succeeded', resultRef, summary: 'Completed the deterministic Foundry Test task',
     }));
-    const result = await new GovernedFoundryRuntimeOrchestrator(query, adapters).execute({
+    const result = await new GovernedFoundryRuntimeOrchestrator(
+      query, adapters, () => new Date(), policy.authority?.(query),
+    ).execute({
       ...binding, idempotencyKey, authorityLevel: 'C1', environment: 'isolated', targetKind: 'repository',
       input: { synthetic: true, workflowId: workflow.workflowId, workflowRunId: workflow.runId },
     });
     if (result.terminalStatus !== 'succeeded') throw new Error('Deterministic Foundry Test task did not succeed');
+    await policy.beforeFinalize?.(query);
     const finalized = await finalizeBoundedFoundryWork(query, {
       taskId: binding.taskId, workerInstanceId: workflow.workerId, leaseToken: lease.lease_token,
       fencingEpoch: lease.fencing_epoch, executionContextId: result.executionContextId,

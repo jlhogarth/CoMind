@@ -110,7 +110,7 @@ try {
       r.metadata->>'rights' AS rights,
       r.metadata->>'scientific_efficacy' AS scientific_efficacy,
       r.metadata->>'publisher_page_displays_doi' AS publisher_page_displays_doi,
-      l.id::text AS link_id,l.external_id,l.source_ref_id::text AS linked_ref,
+      l.id::text AS link_id,l.external_id,l.metadata->>'source_ref_id' AS linked_ref,
       l.metadata->>'capture_mode' AS capture_mode,
       (SELECT count(*)::int FROM comind.cm_research_refs x
         WHERE lower(x.document_identifier)=lower(r.document_identifier)) AS ref_count,

@@ -1,6 +1,7 @@
 """Probe native session restart without starting a model turn or changing user config."""
 import json
 import hashlib
+import argparse
 import os
 import select
 import subprocess
@@ -10,8 +11,11 @@ from pathlib import Path
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--history-mode", choices=("paginated", "legacy"), default="paginated")
+    mode = parser.parse_args().history_mode
     evidence = {"schema": "comind.ncap.native-codex-probe.v2", "model_turns_requested": 0,
-                "stage": "startup", "scope": "native_checkpoint_persistence"}
+                "stage": "startup", "scope": "native_checkpoint_persistence", "history_mode": mode}
     with tempfile.TemporaryDirectory(prefix="comind-codex-probe-") as root:
         home = Path(root, "home")
         home.mkdir()
@@ -64,7 +68,8 @@ def main():
             p = server()
             evidence["stage"] = "thread_start"
             start = rpc(p, 2, "thread/start", {"cwd": root, "sandbox": "read-only",
-                         "approvalPolicy": "untrusted", "approvalsReviewer": "user", "ephemeral": False})
+                         "approvalPolicy": "untrusted", "approvalsReviewer": "user", "ephemeral": False,
+                         "historyMode": mode})
             evidence["start"] = {k: start.get(k) for k in ("approvalPolicy", "approvalsReviewer", "sandbox", "cwd")}
             ident = start["thread"]["id"]
             evidence["stage"] = "checkpoint_write"

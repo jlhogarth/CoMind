@@ -6,6 +6,10 @@ on:
       - 'server/src/research-department/public-acquisition.mjs'
       - 'server/src/research-department/public-pagination.mjs'
       - 'server/src/research-department/datacite-adapter.mjs'
+      - 'server/src/research-department/public-topical.mjs'
+      - 'server/scripts/rdep-topical-proof.mjs'
+      - 'server/scripts/rdep-topical-consumer.mjs'
+      - 'server/test/research-topical.test.mjs'
       - 'server/test/research-datacite-adapter.test.mjs'
       - 'server/scripts/rdep-hosted-proof.mjs'
       - 'server/scripts/rdep-consumer-verify.mjs'
@@ -57,6 +61,9 @@ jobs:
       - name: Verify disabled DataCite adapter boundary
         working-directory: server
         run: node --test test/research-datacite-adapter.test.mjs
+      - name: Verify bounded topical query and metadata-only readback fixtures
+        working-directory: server
+        run: node --test test/research-topical.test.mjs
       - name: Verify source-kind policy and denied authority expansion
         working-directory: server
         env:
@@ -92,6 +99,21 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-adversarial-proof.mjs
+      - name: Require durable topical query interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-topical-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume topical query from canonical metadata receipt
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-topical-proof.mjs resume
       - name: Require expected interruption
         working-directory: server
         env:
@@ -163,6 +185,11 @@ jobs:
           actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
           test "$actual" = "$expected"
           echo "NODE_EXTRA_CA_CERTS=$ca_path" >> "$GITHUB_ENV"
+      - name: Independent topical metadata receipt readback
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-topical-consumer.mjs
       - name: Independent PM consumer readback
         working-directory: server
         env:

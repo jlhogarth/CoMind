@@ -54,7 +54,7 @@ and binds loopback TCP only; startup and shutdown then passed. The first concurr
 test merely started two workers and one arrived late. It was strengthened to require
 two observed lock waiters before release, then passed. The new source-access negative
 initially stopped at the earlier missing-evidence guard; its synthetic fixture was
-completed so the intended unverified-source rejection is now exercised. No live
+completed so the intended unverified-source rejection is now exercised. Hosted policy initially rejected two example-domain fixture strings; reserved .invalid negative-test names replace them without weakening the gate. No live
 provider failure or real user approval was manufactured.
 
 The hosted exact-head PostgreSQL proof and all required CI must pass before merge.

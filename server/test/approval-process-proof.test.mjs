@@ -4,9 +4,9 @@ import { requireIsolatedTarget } from '../scripts/aed-approval-process-proof.mjs
 
 test('proof refuses remote, shared, misnamed or query-modified database targets before any connection', () => {
   for (const value of [undefined, '', 'https://localhost/comind_approval_process_proof',
-    'postgresql://postgres@db.example.com/comind_approval_process_proof',
+    'postgresql://postgres@remote.invalid/comind_approval_process_proof',
     'postgresql://postgres@localhost/postgres',
-    'postgresql://postgres@localhost/comind_approval_process_proof?host=external.example.com',
+    'postgresql://postgres@localhost/comind_approval_process_proof?host=external.invalid',
     'postgresql://postgres@localhost/comind_approval_process_proof#ignored']) {
     assert.throws(() => requireIsolatedTarget(value));
   }

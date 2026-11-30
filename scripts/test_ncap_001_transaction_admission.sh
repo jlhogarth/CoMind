@@ -79,6 +79,7 @@ BEGIN
   FOR v_case IN SELECT * FROM (VALUES
     ('race','synthetic-model','group',10.00,6.00,2),
     ('hosted-http','gpt-6-luna','single',0.01,0.01,1),
+    ('member-change-race','synthetic-model','single',1.00,1.00,1),
     ('dispatch-approval','synthetic-model','single',1.00,1.00,1)
   ) AS cases(name,model,scope_kind,cap,request_cap,request_limit)
   LOOP
@@ -214,6 +215,11 @@ BEGIN
     RAISE EXCEPTION 'Denied dispatch changed claim state or released reserved exposure';
   END IF;
   RAISE NOTICE 'NCAP denied dispatch after owner loss or approval expiry and retained the reservation';
+
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'member-change-race';
+  PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+    'sha256:'||repeat('8',64),'responses.create','root','synthetic-model',
+    1,100,100,0,'synthetic-org','synthetic-project');
 END;
 $$;
 SQL

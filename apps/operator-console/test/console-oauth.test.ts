@@ -10,7 +10,7 @@ test("Google OAuth returns through the exact Agent Work redirect for every Conso
   }
   assert.equal(consoleReturnPath("//evil.example"), null);
   assert.equal(consoleReturnPath("/other"), null);
-  assert.throws(() => operatorOAuthRedirect("http://example.com"), /secure origin/);
+  assert.throws(() => operatorOAuthRedirect("http://untrusted.test"), /secure origin/);
 });
 
 test("return destination rejects stale and external values", () => {

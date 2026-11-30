@@ -1,26 +1,51 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, writeFile, rm, access } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, readFile, writeFile, rm, access } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openRdepHostedTestContext } from './rdep-hosted-context.mjs';
-import { acquirePublicMetadata, PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
+import { acquirePublicMetadata, authorizePublicDispatch, reuseCapturedResearchMetadata, PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
 
-const sessionKey = 'RDEP-001-CROSSREF-20261130-NEW-SOURCE';
-const doi = '10.21275/sr24720035729';
+const sessionKey = 'RDEP-001-CROSSREF-20261130-NEW-SOURCE-CACHED';
+const doi = '10.62973/24-032r1';
 const projectId = 'ff0189b5-6733-4ef9-b6ed-e9729c3cd54f';
 const phase = process.argv[2];
 if (!['interrupt','resume','worker'].includes(phase)) throw new Error('RDEP_PHASE_DENIED');
 const { pool, scopedQuery, event } = openRdepHostedTestContext();
 const emit = data => process.stdout.write(JSON.stringify(data) + '\n');
 const pause = () => new Promise(resolve => setTimeout(resolve, 20));
-const guardedFetch = async (url, options) => {
-  const response = await fetch(url, options);
-  if (!response.ok) return response;
-  const body = await response.json();
-  if (body?.message?.items?.[1]?.DOI?.toLowerCase() !== doi) throw new Error('PROVIDER_RESULT_CHANGED');
-  return { ok: true, json: async () => body };
-};
+async function cacheLiveResponse(dir) {
+  const profile = await scopedQuery('SELECT id,endpoint,mode,authorization_state,incremental_cost_usd,paid_fallback,free_entitlement_verified,terms_evidence_url,entitlement_evidence_url,verified_at,review_due_at FROM comind.cm_research_providers WHERE id=$1',['crossref']);
+  assert.equal(profile.rows.length,1);
+  const url=authorizePublicDispatch({classification:'public',question:PUBLIC_QUESTION},profile.rows[0],new Date(),2);
+  let response,requests=0;
+  for(let attempt=0;attempt<2;attempt++) {
+    requests++;
+    response=await fetch(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000)});
+    if(response.status!==429)break;
+    if(attempt===1)throw new Error('PROVIDER_RATE_LIMITED');
+    const retry=response.headers.get('retry-after');
+    const seconds=Number(retry);
+    const delay=retry && !Number.isNaN(seconds) ? seconds*1000 : retry ? Date.parse(retry)-Date.now() : 1000;
+    if(!Number.isFinite(delay)||delay>30000)throw new Error('PROVIDER_RATE_LIMITED');
+    await new Promise(resolve=>setTimeout(resolve,Math.max(delay,1000)));
+  }
+  if(!response.ok)throw new Error('PROVIDER_UNAVAILABLE');
+  const received=await response.json();
+  if(received?.message?.items?.[2]?.DOI?.toLowerCase()!==doi)throw new Error('PROVIDER_RESULT_CHANGED');
+  // Retain only the approved bibliographic fields, even if a provider ignores select.
+  const body={message:{items:received.message.items.slice(0,3).map(item=>{
+    if(typeof item.DOI!=='string'||item.DOI.length>300||typeof item.title?.[0]!=='string'
+        ||item.title[0].length>500||typeof item.publisher!=='string'||item.publisher.length>500)
+      throw new Error('INVALID_PROVIDER_METADATA');
+    return {DOI:item.DOI,title:[item.title[0]],publisher:item.publisher,type:item.type};
+  })}};
+  const raw=JSON.stringify({url:url.href,observedAt:new Date().toISOString(),body});
+  const digest=createHash('sha256').update(raw).digest('hex');
+  await writeFile(join(dir,'provider.json'),raw,{mode:0o600});
+  return {digest,requests,raw};
+}
 async function receipt() {
   return (await scopedQuery(`SELECT s.id AS session_id,s.status,s.projection_status,s.notes,
       r.ref_id,r.document_identifier,l.id AS link_id,
@@ -32,14 +57,14 @@ async function receipt() {
     LEFT JOIN comind_pm.pm_links l ON l.id=r.source_link_id
     WHERE s.session_key=$1 AND s.project_id=$3::uuid`, [sessionKey, doi, projectId])).rows;
 }
-async function acquire(queryFn = scopedQuery) {
+async function acquire(queryFn,fetchFn) {
   return acquirePublicMetadata({ request: { classification: 'public', question: PUBLIC_QUESTION },
-    captureSessionKey: sessionKey, candidateIndex: 1, fetchFn: guardedFetch, queryFn });
+    captureSessionKey: sessionKey, candidateIndex: 2, fetchFn, queryFn });
 }
-function worker(dir) {
+function worker(dir,digest) {
   return new Promise((resolveWorker, reject) => {
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'worker'], {
-      env: { ...process.env, RDEP_TEST_BARRIER_DIR: dir }, stdio: ['ignore','pipe','pipe'] });
+      env: { ...process.env, RDEP_TEST_BARRIER_DIR: dir,RDEP_TEST_CACHE_DIGEST:digest }, stdio: ['ignore','pipe','pipe'] });
     let out = '';
     const timeout = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('WORKER_TIMEOUT')); }, 30000);
     child.stdout.on('data', chunk => { out += chunk; });
@@ -57,6 +82,12 @@ try {
     const dir = resolve(process.env.RDEP_TEST_BARRIER_DIR ?? '');
     const temp = resolve(process.env.RUNNER_TEMP ?? '');
     if (!dir.startsWith(temp + sep) || !process.env.RUNNER_TEMP) throw new Error('BARRIER_PATH_DENIED');
+    const raw=await readFile(join(dir,'provider.json'),'utf8');
+    const digest=createHash('sha256').update(raw).digest('hex');
+    assert.equal(digest,process.env.RDEP_TEST_CACHE_DIGEST);
+    const cache=JSON.parse(raw);
+    assert.ok(Date.parse(cache.observedAt)<=Date.now() && Date.now()-Date.parse(cache.observedAt)<300000);
+    const cachedFetch=async url=>{assert.equal(url.href,cache.url);return {ok:true,json:async()=>structuredClone(cache.body)};};
     let initialRead = false;
     const query = async (sql, params) => {
       const result = await scopedQuery(sql, params);
@@ -72,9 +103,9 @@ try {
       }
       return result;
     };
-    const result = await acquire(query);
+    const result = await acquire(query,cachedFetch);
     assert.equal(initialRead, true);
-    emit({ ...result, pid: process.pid, initialIdentityCount: 0 });
+    emit({ ...result, pid: process.pid, initialIdentityCount: 0,providerRequests:0,cacheDigest:digest });
   } else if (phase === 'interrupt') {
     const before = await receipt(); assert.equal(before.length, 1);
     if (before[0].ref_count !== 0) {
@@ -84,9 +115,11 @@ try {
       emit({ proof: 'RDEP-001_NEW_SOURCE_PRIOR_RECEIPT', priorRunId: prior.runId, currentRunIsReplay: true });
     } else {
       assert.equal(before[0].status, 'open'); assert.equal(before[0].projection_status, 'synced');
+      assert.equal(before[0].delivery_count,1);
       const dir = await mkdtemp(join(process.env.RUNNER_TEMP, 'rdep-new-source-'));
       try {
-        const competing = Promise.allSettled([worker(dir), worker(dir)]);
+        const cache=await cacheLiveResponse(dir);
+        const competing = Promise.allSettled([worker(dir,cache.digest), worker(dir,cache.digest)]);
         const deadline = Date.now() + 20000;
         let ready = [];
         while (Date.now() < deadline) {
@@ -107,20 +140,23 @@ try {
         assert.equal(after[0].ref_count, 1); assert.equal(after[0].delivery_count, 1);
         const evidence = { runId: process.env.GITHUB_RUN_ID, head: event.pull_request.head.sha,
           refId: after[0].ref_id, baselineRefCount: 0, createdWorkers: 1, replayedWorkers: 1,
-          distinctWorkers: 2, initialAbsentReads: 2 };
+          distinctWorkers: 2, initialAbsentReads: 2,cacheDigest:cache.digest,providerRequests:cache.requests,
+          providerCacheRaw:cache.raw };
         await scopedQuery(`UPDATE comind_pm.pm_research_sessions SET notes=notes || jsonb_build_object('rdepNewSourceProof',$2::jsonb)
           WHERE session_key=$1 AND project_id=$3::uuid AND status='open'`, [sessionKey, JSON.stringify(evidence), projectId]);
         const checkpoint = await receipt();
         assert.equal(checkpoint.length, 1);
         assert.deepEqual(checkpoint[0].notes?.rdepNewSourceProof, evidence);
-        emit({ proof: 'RDEP-001_NEW_SOURCE_CONCURRENT_COMMITTED', ...evidence,
+        const {providerCacheRaw,...summary}=evidence;
+        emit({ proof: 'RDEP-001_NEW_SOURCE_CONCURRENT_COMMITTED', ...summary,
           sessionStatus: after[0].status, deliveryCount: 1, interruptionExit: 75 });
       } finally { await rm(dir, { recursive: true, force: true }); }
     }
     // The next process must reconcile before advancing session completion.
     process.exitCode = 75;
   } else {
-    const result = await acquire(); assert.equal(result.duplicate, true);
+    const result = await reuseCapturedResearchMetadata({captureSessionKey:sessionKey,queryFn:scopedQuery});
+    assert.ok(result); assert.equal(result.duplicate, true); assert.equal(result.cacheHit,true);
     const before = await receipt(); assert.equal(before.length, 1);
     const proof = before[0].notes?.rdepNewSourceProof;
     assert.ok(proof && proof.baselineRefCount === 0 && proof.createdWorkers === 1 && proof.replayedWorkers === 1);
@@ -130,7 +166,24 @@ try {
     const after = await receipt(); assert.equal(after.length, 1);
     assert.equal(after[0].status, 'complete'); assert.equal(after[0].ref_count, 1); assert.equal(after[0].delivery_count, 1);
     emit({ proof: 'RDEP-001_NEW_SOURCE_HOSTED_RESUME', doi, refId: result.refId,
-      sourceProofRunId: proof.runId, deliveryCount: 1, sessionStatus: after[0].status });
+      sourceProofRunId: proof.runId, deliveryCount: 1, sessionStatus: after[0].status,canonicalReuse:true,providerRequests:0 });
+    // Recover the earlier rate-limited attempt from durable state. Never relabel
+    // its failed concurrency assertion as a pass or delete the reference.
+    const partialKey='RDEP-001-CROSSREF-20261130-NEW-SOURCE';
+    const partial=await reuseCapturedResearchMetadata({captureSessionKey:partialKey,queryFn:scopedQuery});
+    assert.equal(partial?.doi,'10.21275/sr24720035729'); assert.equal(partial?.cacheHit,true);
+    await scopedQuery(`UPDATE comind_pm.pm_research_sessions SET status='complete',completed_at=now(),
+      notes=notes || jsonb_build_object('rdepPartialRecovered',jsonb_build_object('runId',$3::text,'refId',$4::text,
+        'mode','canonical_readback_no_provider_call','originalConcurrencyAccepted',false))
+      WHERE session_key=$1 AND project_id=$2::uuid AND status='open' AND projection_status='synced'
+        AND notes #>> '{rdepPartialRecovery,failedRunId}'='46381512155'`,
+      [partialKey,projectId,process.env.GITHUB_RUN_ID,partial.refId]);
+    const partialRead=await scopedQuery('SELECT status,notes FROM comind_pm.pm_research_sessions WHERE session_key=$1 AND project_id=$2::uuid',[partialKey,projectId]);
+    assert.equal(partialRead.rows[0]?.status,'complete');
+    assert.equal(partialRead.rows[0]?.notes?.rdepPartialRecovered?.refId,partial.refId);
+    assert.equal(partialRead.rows[0]?.notes?.rdepPartialRecovered?.originalConcurrencyAccepted,false);
+    emit({proof:'RDEP-001_RATE_LIMITED_SOURCE_RECOVERED',refId:partial.refId,providerRequests:0,
+      sessionStatus:'complete',originalConcurrencyAccepted:false});
   }
 } catch (error) {
   const code = String(error.code ?? error.message ?? 'UNCLASSIFIED_FAILURE');

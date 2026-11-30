@@ -13,6 +13,9 @@ on:
       - 'db/migrations/20261129_002_rdep_001_pm_delivery_identity.sql'
       - 'db/migrations/20261129_003_rdep_001_scoped_test_operator.sql'
       - 'db/migrations/20261129_004_rdep_001_scoped_rls.sql'
+      - 'db/migrations/20261130_005_rdep_001_verified_source_kind.sql'
+      - 'db/migrations/verify_20261130_005_rdep_001_verified_source_kind.sql'
+      - 'server/test/rdep-source-kind-policy.integration.mjs'
 
 permissions:
   contents: read
@@ -22,7 +25,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  source-kind-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rdep_source_kind_policy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rdep_source_kind_policy_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - name: Verify source-kind policy and denied authority expansion
+        working-directory: server
+        env:
+          RDEP_POLICY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rdep_source_kind_policy_test
+        run: node test/rdep-source-kind-policy.integration.mjs
   bounded-proof:
+    needs: source-kind-policy
     if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

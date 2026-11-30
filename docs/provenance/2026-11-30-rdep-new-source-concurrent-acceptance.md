@@ -2,7 +2,7 @@
 
 Owner #592 / draft PR #593, existing branch. Base `4a616621354d5f018a9e17971841e87e3f0f0e5b`.
 T1 reversible code and tests; T2 existing L4A-authorized metadata-only Test writes.
-No new schema, grant, credential, paid provider, scheduler or Production route.
+No new table, grant, credential, paid provider, scheduler or Production route. A narrow change to the existing Test insert policy supports explicit standard type while retaining unverified authority and metadata-only rights.
 The new $10 NCAP authorization is not used by this research lane.
 
 Controls: Development Environment Contract, RLIB-001 canonical source identity,
@@ -14,10 +14,13 @@ The full private63-section contract remains private and is not replaced here.
 
 A source session was opened before external lookup. Current Crossref provider row
 was active/FREE_ONLY with entitlement review due December6. Official Crossref
-REST API tips document bounded rows and selective fields. One two-result query
-for the already approved public question selected only DOI/title/publisher.
-The second candidate was DOI `10.21275/sr24720035729`, title Building Event-Driven
-APIs with Asynchronous Messaging. Paper claims and source quality were not assessed;
+REST API tips document bounded rows and selective fields. Bounded two- and three-result queries
+for the already approved public question selected only DOI/title/publisher, then provider type for accurate taxonomy.
+The first new candidate was DOI `10.21275/sr24720035729`, title Building Event-Driven
+APIs with Asynchronous Messaging. Its first hosted attempt hit a real provider429;
+one worker persisted before the barrier failed. The replacement candidate is
+DOI `10.62973/24-032r1`, OGC SensorThings API Extension: WebSub Asynchronous
+Messaging Standard, the third result of the same fixed public query. Paper claims and source quality were not assessed;
 rights remain unknown, metadata only. No abstract, full text, attachment or private
 question was requested. The exact provider documentation and candidate were captured
 immediately in the private Research Source RunBook and PM source ledger.
@@ -25,14 +28,14 @@ immediately in the private Research Source RunBook and PM source ledger.
 Independent database preflight returned zero canonical refs and zero RDEP delivery
 links for the candidate before preparation. The operator then created one governed
 source/consumer link and read back the Source RunBook projection. Session key is
-`RDEP-001-CROSSREF-20261130-NEW-SOURCE`; the session remains open pending hosted
+`RDEP-001-CROSSREF-20261130-NEW-SOURCE-CACHED`; the session remains open pending hosted
 acceptance. This is an operator-prepared capture context, not fully unattended intake.
 
 ## Implementation and intended proof
 
 The acquisition module requires the existing captured session and synchronized
 projection before network dispatch. It reads context through the privileged query
-path, validates exact candidate DOI/title/URL, requests one or two candidates only,
+path, validates exact candidate DOI/title/URL, requests one to three candidates only,
 and binds the canonical ref through the already granted source/session columns.
 A partial binding can resume; a conflicting binding is never overwritten. Failure
 does not claim ingestion. Provider timeout, rate limit, authorization failure,
@@ -41,9 +44,9 @@ outage and malformed JSON have distinct no-write results. No paid fallback exist
 The new hosted harness uses the existing PR593-only entry and verified TLS Test
 connection. Each query assumes only `comind_research_operator`. Two distinct Node
 workers must both read the candidate absent before a local release barrier opens.
-Both then execute the actual module against the same live Test DOI. One insert
+The parent performs one live verified metadata request (one bounded Retry-After-aware retry on429 at most), filters to the approved four bibliographic fields, and shares a SHA-256-verified response cache. Both then execute the actual module against the same live Test DOI without separate provider calls. The metadata-only cache bytes and digest are retained in the private session checkpoint for independent verification. One insert
 and one duplicate must yield one canonical ref. A durable session checkpoint is
-independently read before producer exit75. A fresh process replays and completes
+independently read before producer exit75. A fresh process uses the read-only canonical reuse path with zero provider requests and completes
 through the existing projection/source completion trigger. A separate read-only
 runner checks both the original and new source, one ref/delivery, exact bindings,
 completion and the original creation/concurrency checkpoint.
@@ -56,7 +59,7 @@ is deleted to manufacture another first-insert result. Each worker is bounded to
 
 ## Verification and remaining acceptance
 
-Local TypeScript build and14 focused research tests passed before hosted execution.
+Local TypeScript build and17 focused research tests passed before hosted execution.
 Syntax, full no-placeholder scan and diff checks passed. Hosted results must be
 retrieved from actual run/job logs and independent database readback before any
 live-acceptance claim. This file describes implemented assertions, not a prediction
@@ -68,3 +71,11 @@ persistent scheduling, a public HTTP entry, every62-case acceptance, or consumer
 ChatGPT wake. #592 stays open and #593 draft until their broader gates pass.
 Rollback reverts code and disables the provider for dispatch; preserve canonical
 identity, captured source and durable partial checkpoints for reconciliation.
+
+## Preserved rate-limit failure and recovery
+
+Run46381512155 at9306f2b59f586696a2334bd5e8294268eb8fe1ec failed the new-source concurrency step: one worker returned PROVIDER_RATE_LIMITED; independent SQL found one canonical reference correctly bound afterward. No success checkpoint or consumer acceptance existed. The source was preserved, not deleted to rerun a first-insert test. The failed session retains explicit concurrentAcceptance=false. The new cached-response proof must independently create its different previously absent source. Its replacement process also reconciles the earlier source through canonical reuse and closes source-capture state while preserving originalConcurrencyAccepted=false. The original failed concurrency assertion never becomes a pass. Source capture preparation and projection readback are recorded in the canonical Research Source RunBook.
+
+## Explicit source-kind policy
+
+Crossref reported standard for the new candidate and journal-article for the two earlier candidates. The module now requests the type field, maps only known article types to paper and standard to the existing standard category, and rejects unsupported types. It never derives official authority from source format or publisher. Migration005 changes only the scoped Test insert predicate: same operator/provider/rights/lifecycle/authority, matching provider type required. The migration and its verification passed twice on isolated PostgreSQL17.12, allowing two valid fixtures and rejecting five type/authority/rights/provider mismatches. Database shutdown and listener closure were verified. Native Test apply and separate pg_policies/role verification then passed. A companion rollback restores the prior paper-only predicate without deleting sources. Existing security/health advisors, logs and policy were inspected; no unrelated grants/policies changed. This is T2 bounded public metadata policy, not a new login or broad delegated access.

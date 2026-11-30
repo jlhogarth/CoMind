@@ -34,10 +34,10 @@ export function authorizePublicDispatch(request, provider, now = new Date(), can
       !Number.isFinite(due) || due <= now.getTime()) {
     throw new ResearchGateError('ENTITLEMENT_STALE');
   }
-  if (!Number.isInteger(candidateIndex) || candidateIndex < 0 || candidateIndex > 1) {
+  if (!Number.isInteger(candidateIndex) || candidateIndex < 0 || candidateIndex > 2) {
     throw new ResearchGateError('CANDIDATE_BOUND_DENIED');
   }
-  return new URL(`${CROSSREF_ENDPOINT}?query=${encodeURIComponent(PUBLIC_QUESTION)}&rows=${candidateIndex + 1}&select=DOI,title,publisher`);
+  return new URL(`${CROSSREF_ENDPOINT}?query=${encodeURIComponent(PUBLIC_QUESTION)}&rows=${candidateIndex + 1}&select=DOI,title,publisher,type`);
 }
 
 function normalizeWork(item) {
@@ -46,31 +46,23 @@ function normalizeWork(item) {
   if (!/^10\.\d{4,9}\/[\w.()/:;+-]+$/i.test(doi) || !title || title.length > 500) {
     throw new ResearchGateError('INVALID_PROVIDER_METADATA');
   }
+  const sourceKind = { 'journal-article':'paper', 'proceedings-article':'paper', standard:'standard' }[item.type];
+  if (!sourceKind) throw new ResearchGateError('UNSUPPORTED_PROVIDER_KIND');
   return {
     title,
     url: `https://doi.org/${encodeURIComponent(doi)}`,
     document_identifier: doi,
     publisher: typeof item.publisher === 'string' ? item.publisher.slice(0, 500) : null,
-    source_kind: 'paper',
+    source_kind: sourceKind,
     authority_level: 'unverified',
     lifecycle_status: 'candidate',
     // Rights unknown: retain bibliographic metadata only, never abstract/full text.
-    metadata: { rights: 'unknown_metadata_only', provider: 'crossref', inspection_depth: 'metadata',
+    metadata: { rights: 'unknown_metadata_only', provider: 'crossref', provider_type:item.type, inspection_depth: 'metadata',
       provider_reference: `https://api.crossref.org/works/${encodeURIComponent(doi)}` },
   };
 }
 
-export async function acquirePublicMetadata({ request, fetchFn = fetch, queryFn, now = new Date(),
-  captureSessionKey, candidateIndex = 0 }) {
-  if (typeof queryFn !== 'function') throw new ResearchGateError('EVIDENCE_STORE_UNAVAILABLE');
-  // The request cannot supply entitlement. A privileged database row is the
-  // sole provider authority for this bounded path.
-  const providers = await queryFn(
-    'SELECT id,endpoint,mode,authorization_state,incremental_cost_usd,paid_fallback,free_entitlement_verified,terms_evidence_url,entitlement_evidence_url,verified_at,review_due_at FROM comind.cm_research_providers WHERE id=$1',
-    ['crossref'],
-  );
-  if (providers.rows.length !== 1) throw new ResearchGateError('PROVIDER_UNAUTHORIZED');
-  const url = authorizePublicDispatch(request, providers.rows[0], now, candidateIndex);
+async function loadCapture(queryFn, captureSessionKey) {
   if (typeof captureSessionKey !== 'string' || !/^RDEP-001-[A-Z0-9-]{1,160}$/.test(captureSessionKey)) {
     throw new ResearchGateError('SOURCE_CAPTURE_REQUIRED');
   }
@@ -90,6 +82,21 @@ export async function acquirePublicMetadata({ request, fetchFn = fetch, queryFn,
       || ['source_type','evidence_status','purpose','relevance','accessed_on'].some(key => !capture.metadata?.[key])) {
     throw new ResearchGateError('SOURCE_CAPTURE_UNVERIFIED');
   }
+  return capture;
+}
+
+export async function acquirePublicMetadata({ request, fetchFn = fetch, queryFn, now = new Date(),
+  captureSessionKey, candidateIndex = 0 }) {
+  if (typeof queryFn !== 'function') throw new ResearchGateError('EVIDENCE_STORE_UNAVAILABLE');
+  // The request cannot supply entitlement. A privileged database row is the
+  // sole provider authority for this bounded path.
+  const providers = await queryFn(
+    'SELECT id,endpoint,mode,authorization_state,incremental_cost_usd,paid_fallback,free_entitlement_verified,terms_evidence_url,entitlement_evidence_url,verified_at,review_due_at FROM comind.cm_research_providers WHERE id=$1',
+    ['crossref'],
+  );
+  if (providers.rows.length !== 1) throw new ResearchGateError('PROVIDER_UNAUTHORIZED');
+  const url = authorizePublicDispatch(request, providers.rows[0], now, candidateIndex);
+  const capture = await loadCapture(queryFn, captureSessionKey);
   let response;
   try {
     response = await fetchFn(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8000) });
@@ -138,10 +145,10 @@ export async function acquirePublicMetadata({ request, fetchFn = fetch, queryFn,
   // Existing column grants allow this resumable binding without broadening INSERT
   // rights. A failed binding leaves a visible partial checkpoint, never success.
   await queryFn(`UPDATE comind.cm_research_refs SET research_session_id=$2::uuid,source_link_id=$3::uuid
-    WHERE ref_id=$1::uuid AND research_session_id IS NULL AND source_link_id IS NULL`,
+    WHERE ref_id=$1::uuid AND research_session_id IS NULL AND source_link_id IS NULL AND lifecycle_status='candidate'`,
     [refId, capture.session_id, capture.source_link_id]);
   const readback = await queryFn(
-    'SELECT ref_id,document_identifier,title,research_session_id,source_link_id FROM comind.cm_research_refs WHERE ref_id=$1', [refId],
+    'SELECT ref_id,document_identifier,title,research_session_id,source_link_id,lifecycle_status FROM comind.cm_research_refs WHERE ref_id=$1', [refId],
   );
   if (readback.rows.length !== 1 || readback.rows[0].document_identifier.toLowerCase() !== record.document_identifier) {
     throw new ResearchGateError('READBACK_MISMATCH');
@@ -149,6 +156,29 @@ export async function acquirePublicMetadata({ request, fetchFn = fetch, queryFn,
   if (readback.rows[0].research_session_id !== capture.session_id || readback.rows[0].source_link_id !== capture.source_link_id) {
     throw new ResearchGateError('SOURCE_BINDING_CONFLICT');
   }
+  if (readback.rows[0].lifecycle_status !== 'candidate') throw new ResearchGateError('SOURCE_REUSE_UNAVAILABLE');
   return { refId, doi: record.document_identifier, evidenceId, duplicate,
     rights: 'unknown_metadata_only', readbackVerified: true, provider: 'crossref' };
+}
+
+
+// Canonical reuse is read-only and needs no provider entitlement or network.
+export async function reuseCapturedResearchMetadata({ captureSessionKey, queryFn }) {
+  if (typeof queryFn !== 'function') throw new ResearchGateError('EVIDENCE_STORE_UNAVAILABLE');
+  const capture = await loadCapture(queryFn, captureSessionKey);
+  const { rows } = await queryFn(`SELECT ref_id,document_identifier,title,research_session_id,source_link_id,lifecycle_status,
+      metadata->>'rights' AS rights,metadata->>'provider' AS provider
+    FROM comind.cm_research_refs WHERE lower(document_identifier)=$1 ORDER BY created_at LIMIT 2`, [capture.doi]);
+  if (rows.length === 0) return null;
+  if (rows.length !== 1) throw new ResearchGateError('IDENTITY_COLLISION');
+  const row = rows[0];
+  if(row.lifecycle_status!=='candidate')throw new ResearchGateError('SOURCE_REUSE_UNAVAILABLE');
+  if (row.research_session_id !== capture.session_id || row.source_link_id !== capture.source_link_id
+      || row.document_identifier !== capture.doi || row.title !== capture.title
+      || row.rights !== 'unknown_metadata_only' || row.provider !== 'crossref') {
+    throw new ResearchGateError('SOURCE_BINDING_CONFLICT');
+  }
+  return {refId:row.ref_id,doi:row.document_identifier,
+    evidenceId:createHash('sha256').update(`${row.document_identifier}|${PUBLIC_QUESTION}`).digest('hex'),
+    duplicate:true,rights:row.rights,provider:row.provider,readbackVerified:true,cacheHit:true};
 }

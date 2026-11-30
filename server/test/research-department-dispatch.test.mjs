@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acquirePublicMetadata, authorizePublicDispatch, PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
+import { acquirePublicMetadata, authorizePublicDispatch, reuseCapturedResearchMetadata, PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
 
 const captureSessionKey = 'RDEP-001-SYNTHETIC';
 const capture = {session_id:'416b2f9b-c3cf-4c05-b12a-d20223c47686', source_link_id:'9c929a0f-7fe8-485b-b149-e1a5ed421689', status:'open',projection_status:'synced',projection_synced_at:'2026-11-29T00:00:00Z',projection_ref:'https://docs.google.com/document/d/1WmqICtYFI06mEza5iaUUHT_o-CpeQM4gSl6v4FndksA/edit#synthetic-test',doi:'10.1000/test',title:'Public title',url:'https://doi.org/10.1000/test',metadata:{capture_mode:'write_through',source_type:'paper',evidence_status:'synthetic',purpose:'synthetic test',relevance:'synthetic test',accessed_on:'2026-11-29'}};
@@ -8,7 +8,7 @@ const captureSql = sql => async (statement,params) => {
  if(statement.includes('FROM comind_pm.pm_research_sessions'))return {rows:[structuredClone(capture)]};
  if(statement.startsWith('UPDATE'))return {rows:[]};
  const result=await sql(statement,params);
- return statement.includes('WHERE ref_id=') ? {rows:result.rows.map(row=>({research_session_id:capture.session_id,source_link_id:capture.source_link_id,...row}))} : result;
+ return statement.includes('WHERE ref_id=') ? {rows:result.rows.map(row=>({research_session_id:capture.session_id,source_link_id:capture.source_link_id,lifecycle_status:'candidate',...row}))} : result;
 };
 const request = { classification: 'public', question: PUBLIC_QUESTION };
 const provider = { id: 'crossref', endpoint: 'https://api.crossref.org/works', mode: 'FREE_ONLY',
@@ -17,7 +17,7 @@ const provider = { id: 'crossref', endpoint: 'https://api.crossref.org/works', m
   entitlement_evidence_url: 'https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/',
   verified_at: '2026-11-28T00:00:00Z', review_due_at: '2026-12-05T00:00:00Z' };
 const now = new Date('2026-11-29T00:00:00Z');
-const item = { DOI: '10.1000/test', title: ['Public title'], publisher: 'Publisher',
+const item = { type:'journal-article', DOI: '10.1000/test', title: ['Public title'], publisher: 'Publisher',
   URL: 'https://api.crossref.org/other' };
 
 function providerSql(profile = provider) {
@@ -159,8 +159,8 @@ test('uncaptured or incompletely projected sessions block before any network req
 
 test('a bounded second candidate requests only bibliographic metadata and rejects unbounded indexes', () => {
   const url=authorizePublicDispatch(request,provider,now,1);
-  assert.equal(url.searchParams.get('rows'),'2'); assert.equal(url.searchParams.get('select'),'DOI,title,publisher');
-  for(const index of [-1,2,1.5,'1']) assert.throws(()=>authorizePublicDispatch(request,provider,now,index),{code:'CANDIDATE_BOUND_DENIED'});
+  assert.equal(url.searchParams.get('rows'),'2'); assert.equal(url.searchParams.get('select'),'DOI,title,publisher,type');
+  for(const index of [-1,3,1.5,'1']) assert.throws(()=>authorizePublicDispatch(request,provider,now,index),{code:'CANDIDATE_BOUND_DENIED'});
 });
 
 test('a changed source identity or title cannot become a canonical insertion', async () => {
@@ -175,7 +175,7 @@ test('a changed source identity or title cannot become a canonical insertion', a
 });
 
 test('partial source binding recovers without another reference insert and conflicting binding fails closed', async () => {
-  const row={ref_id:'139b35ba-789d-4286-b59c-e7eca73a4196',document_identifier:'10.1000/test',title:'Public title',research_session_id:null,source_link_id:null};
+  const row={ref_id:'139b35ba-789d-4286-b59c-e7eca73a4196',document_identifier:'10.1000/test',title:'Public title',research_session_id:null,source_link_id:null,lifecycle_status:'candidate'};
   let inserts=0;
   const queryFn=async(sql,params)=>{
     if(sql.includes('FROM comind.cm_research_providers'))return {rows:[provider]};
@@ -204,4 +204,42 @@ test('provider timeout, rate limit, authorization failure and malformed JSON rem
     [async()=>({ok:true,json:async()=>{throw new SyntaxError('synthetic malformed JSON');}}),'INVALID_PROVIDER_RESPONSE'],
   ]) await assert.rejects(acquirePublicMetadata({request,now,captureSessionKey,queryFn,fetchFn}),{code});
   assert.equal(writes,0);
+});
+
+
+test('canonical captured research is reused without a provider lookup or external execution', async () => {
+  let reads=0;
+  const queryFn=async sql=>{reads++; assert.ok(sql.startsWith('SELECT'));
+    assert.ok(!sql.includes('cm_research_providers'));
+    if(sql.includes('FROM comind_pm.pm_research_sessions'))return {rows:[capture]};
+    return {rows:[{ref_id:'de40516a-2131-4c0f-845e-05c756b5e5c3',document_identifier:capture.doi,title:capture.title,
+      research_session_id:capture.session_id,source_link_id:capture.source_link_id,rights:'unknown_metadata_only',provider:'crossref',lifecycle_status:'candidate'}]};
+  };
+  const result=await reuseCapturedResearchMetadata({captureSessionKey,queryFn});
+  assert.equal(result.cacheHit,true);assert.equal(result.readbackVerified,true);assert.equal(reads,2);
+});
+
+
+test('provider source kind is explicit and cannot manufacture authoritative status', async () => {
+  for(const [type,kind] of [['standard','standard'],['journal-article','paper']]) {
+    let stored;
+    const queryFn=captureSql(async(sql,params)=>{
+      if(sql.includes('FROM comind.cm_research_providers'))return {rows:[provider]};
+      if(sql.startsWith('INSERT')) {assert.equal(params[4],kind);assert.equal(params[5],'unverified');assert.equal(JSON.parse(params[7]).provider_type,type);
+        stored={ref_id:'64c7824c-371e-4df9-a84e-a143e795db9a',document_identifier:capture.doi,title:capture.title};return {rows:[stored]};}
+      return {rows:stored?[stored]:[]};
+    });
+    await acquirePublicMetadata({request,now,captureSessionKey,queryFn,
+      fetchFn:async()=>({ok:true,json:async()=>({message:{items:[{...item,type}]}})})});
+  }
+  await assert.rejects(acquirePublicMetadata({request,now,captureSessionKey,queryFn:captureSql(providerSql()),
+    fetchFn:async()=>({ok:true,json:async()=>({message:{items:[{...item,type:'unmodeled-synthetic'}]}})})}),{code:'UNSUPPORTED_PROVIDER_KIND'});
+});
+
+
+test('retired source cannot re-enter canonical reuse', async () => {
+  const queryFn=async sql=>({rows:sql.includes('FROM comind_pm.pm_research_sessions')?[capture]:[
+    {ref_id:'1aa121eb-1b6d-47f7-afae-05c658f75462',document_identifier:capture.doi,title:capture.title,
+      research_session_id:capture.session_id,source_link_id:capture.source_link_id,rights:'unknown_metadata_only',provider:'crossref',lifecycle_status:'retired'}]});
+  await assert.rejects(reuseCapturedResearchMetadata({captureSessionKey,queryFn}),{code:'SOURCE_REUSE_UNAVAILABLE'});
 });

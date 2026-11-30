@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { openRdepHostedTestContext } from './rdep-hosted-context.mjs';
 
 const { pool } = openRdepHostedTestContext({ readOnly: true });
@@ -29,25 +30,44 @@ try {
   assert.equal(row.capture_mode, 'write_through');
   assert.equal(row.delivery_count, 1);
   const newSource = await client.query(`SELECT s.status,s.projection_status,s.notes->'rdepNewSourceProof' AS proof,
-      r.ref_id,r.document_identifier,l.id AS link_id,l.external_id,l.metadata->>'capture_mode' AS capture_mode,
+      r.ref_id,r.document_identifier,r.source_kind,r.authority_level,r.metadata->>'provider_type' AS provider_type,
+      l.id AS link_id,l.external_id,l.metadata->>'capture_mode' AS capture_mode,
       (SELECT count(*)::int FROM comind.cm_research_refs x WHERE lower(x.document_identifier)=r.document_identifier) AS ref_count,
       (SELECT count(*)::int FROM comind_pm.pm_links x WHERE x.project_id=s.project_id AND x.external_id=r.document_identifier
         AND x.metadata->>'producer'='RDEP-001') AS delivery_count
     FROM comind_pm.pm_research_sessions s JOIN comind.cm_research_refs r ON r.research_session_id=s.id
     JOIN comind_pm.pm_links l ON l.id=r.source_link_id
     WHERE s.project_id=$1::uuid AND s.session_key=$2`,
-    ['ff0189b5-6733-4ef9-b6ed-e9729c3cd54f','RDEP-001-CROSSREF-20261130-NEW-SOURCE']);
+    ['ff0189b5-6733-4ef9-b6ed-e9729c3cd54f','RDEP-001-CROSSREF-20261130-NEW-SOURCE-CACHED']);
   assert.equal(newSource.rows.length, 1);
   const received = newSource.rows[0];
-  assert.equal(received.document_identifier, '10.21275/sr24720035729');
+  assert.equal(received.document_identifier, '10.62973/24-032r1');
   assert.equal(received.external_id, received.document_identifier);
   assert.equal(received.proof?.baselineRefCount, 0);
   assert.equal(received.proof?.createdWorkers, 1); assert.equal(received.proof?.replayedWorkers, 1);
   assert.equal(received.proof?.initialAbsentReads, 2); assert.equal(received.proof?.distinctWorkers, 2);
   assert.equal(received.proof?.refId, received.ref_id);
+  assert.match(received.proof?.cacheDigest,/^[0-9a-f]{64}$/);
+  assert.equal(createHash('sha256').update(received.proof.providerCacheRaw).digest('hex'),received.proof.cacheDigest);
+  const cached=JSON.parse(received.proof.providerCacheRaw);
+  assert.equal(cached.body.message.items[2].DOI,received.document_identifier);
+  assert.equal(cached.body.message.items[2].type,'standard');
+  assert.equal(received.source_kind,'standard'); assert.equal(received.provider_type,'standard');
+  assert.equal(received.authority_level,'unverified');
+  assert.ok(received.proof.providerRequests>=1 && received.proof.providerRequests<=2);
   assert.equal(received.status, 'complete'); assert.equal(received.projection_status, 'synced');
   assert.equal(received.capture_mode, 'write_through');
   assert.equal(received.ref_count, 1); assert.equal(received.delivery_count, 1);
+  const partialRead=await client.query(`SELECT s.status,s.notes,r.ref_id,r.document_identifier
+    FROM comind_pm.pm_research_sessions s JOIN comind.cm_research_refs r ON r.research_session_id=s.id
+    WHERE s.project_id=$1::uuid AND s.session_key=$2`,
+    ['ff0189b5-6733-4ef9-b6ed-e9729c3cd54f','RDEP-001-CROSSREF-20261130-NEW-SOURCE']);
+  assert.equal(partialRead.rows.length,1);
+  assert.equal(partialRead.rows[0].status,'complete');
+  assert.equal(partialRead.rows[0].document_identifier,'10.21275/sr24720035729');
+  assert.equal(partialRead.rows[0].notes?.rdepPartialRecovery?.concurrentAcceptance,false);
+  assert.equal(partialRead.rows[0].notes?.rdepPartialRecovered?.originalConcurrencyAccepted,false);
+  assert.equal(partialRead.rows[0].notes?.rdepPartialRecovered?.refId,partialRead.rows[0].ref_id);
   await client.query('COMMIT');
   process.stdout.write(JSON.stringify({
     receipt: 'RDEP-001_PM_CONSUMER_ACK',

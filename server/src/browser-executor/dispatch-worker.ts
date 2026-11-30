@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { QueryFunction } from '../db.js';
 import { createFoundryBrowserLeaseVerifier } from './lease.js';
@@ -5,7 +6,7 @@ import {
   executeGovernedChatgptConversationReturn,
   type Mp006ConversationReturnResult,
 } from './chatgpt-handoff-runtime.js';
-import type { ChatgptHandoffDriver } from './chatgpt-handoff.js';
+import { formatChatgptRecoveryHandoff, type ChatgptHandoffDriver } from './chatgpt-handoff.js';
 import {
   buildSelfHostedHandoffJob,
   parseActiveConversationBinding,
@@ -23,6 +24,7 @@ type TimelineRow = { project_key: string; dispatch: unknown };
 type LeaseRow = { task_id: string; lease_token: string; fencing_epoch: string };
 const policy = { maxTimeoutMs: 60_000, maxMessageChars: 8_000 };
 const scope = 'cbe_chatgpt_return';
+const observerApprovalScope = 'cbe_observed_chatgpt_wake';
 
 export async function runCbeDispatch(
   rawInput: z.input<typeof dispatchInput>,
@@ -63,6 +65,7 @@ export async function runCbeDispatch(
     return { status: 'BLOCKED', reason: 'active_chatgpt_binding_missing' };
   }
   const binding = parseActiveConversationBinding(rawBinding);
+  const messageSha256 = createHash('sha256').update(formatChatgptRecoveryHandoff(dispatch.handoff)).digest('hex');
 
   const verifyAuthority = async (minimumSeconds: number) => {
     const current = (await query<{ allowed: boolean }>(
@@ -86,8 +89,33 @@ export async function runCbeDispatch(
     return current?.allowed === true;
   };
 
+  const verifyObserverApproval = async (minimumSeconds: number) => {
+    const current = (await query<{ allowed: boolean }>(
+      `WITH latest AS (
+        SELECT authorization_type, decision, authorized_by, authorized_by_type, effective_at,
+               expires_at, source_ref, conditions
+        FROM comind_pm.v_runbook_authority
+        WHERE project_key=$1 AND work_key=$2 AND scope=$3
+          AND (event_id=$4::uuid OR (event_id IS NULL AND decision IN ('denied','revoked')))
+        ORDER BY created_at DESC, authorization_id DESC LIMIT 1
+      )
+      SELECT EXISTS (
+        SELECT 1 FROM latest WHERE authorization_type='approval' AND decision='approved'
+          AND authorized_by_type='human' AND authorized_by='joseph.hogarth'
+          AND effective_at<=clock_timestamp() AND expires_at>clock_timestamp()+make_interval(secs=>$5::integer)
+          AND NULLIF(btrim(source_ref), '') IS NOT NULL
+          AND conditions->>'bindingEventId'=$6 AND conditions->>'externalConversationId'=$7
+          AND conditions->>'messageSha256'=$8 AND conditions->>'clearanceId'=$9
+          AND comind_pm.resolve_lane_conversation_binding($2)->>'bindingEventId'=$6
+      ) AS allowed`, [event.project_key, workKey, observerApprovalScope, eventId,
+      minimumSeconds, bindingId.data, binding.externalConversationId, messageSha256, dispatch.authorityRef]
+    )).rows[0];
+    return current?.allowed === true;
+  };
+
   const leaseSeconds = Math.ceil(dispatch.timeoutMs / 1000) + 120;
   if (!await verifyAuthority(leaseSeconds)) return { status: 'BLOCKED', reason: 'clearance_not_current' };
+  if (!await verifyObserverApproval(leaseSeconds)) return { status: 'BLOCKED', reason: 'observer_approval_not_current' };
 
   // Only the existing, event-addressed one-attempt task is eligible. A crashed
   // worker can leave an ambiguous send, so another process must reconcile it.
@@ -114,18 +142,23 @@ export async function runCbeDispatch(
   });
   let result: Mp006ConversationReturnResult;
   const verifyLease = createFoundryBrowserLeaseVerifier(query);
-  if (await verifyAuthority(leaseSeconds - 5)) {
+  const clearanceCurrent = await verifyAuthority(leaseSeconds - 5);
+  const observerApprovalCurrent = clearanceCurrent && await verifyObserverApproval(leaseSeconds - 5);
+  if (observerApprovalCurrent) {
     result = await executeGovernedChatgptConversationReturn(job, policy, {
       leaseVerifier: verifyLease,
       driverFactory: () => driverFactory(async () => {
         const currentLease = await verifyLease(job.lease, new Date().toISOString());
-        if (!currentLease.valid || !await verifyAuthority(30)) throw new Error('CBE_PRE_SUBMIT_ADMISSION_FAILED');
+        if (!currentLease.valid || !await verifyAuthority(30) || !await verifyObserverApproval(30)) {
+          throw new Error('CBE_PRE_SUBMIT_ADMISSION_FAILED');
+        }
       }),
     });
   } else {
     result = {
       returnStatus: 'RETURN_UNAVAILABLE', conversationReturned: false, conversationReturnImpossible: true,
-      returnReason: 'clearance_not_current', returnWhy: 'CLEAR or the origin binding changed before execution.',
+      returnReason: clearanceCurrent ? 'observer_approval_not_current' : 'clearance_not_current',
+      returnWhy: clearanceCurrent ? 'Observer approval changed before execution.' : 'CLEAR or the origin binding changed before execution.',
       ownershipReleased: true, controllerMayContinueImplementation: false, retryEligible: false, evidence: {},
     };
   }

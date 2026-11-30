@@ -57,6 +57,18 @@ export async function runGitHubRunBookCheck(
   return { event, scheduledFor, checkedAt: evaluation.checkedAt, size: evaluation.size, receiptId: eventId };
 }
 
+export async function verifyRunBookSchedulerIdentity(database: Pick<Pool, 'query'>) {
+  const { rows } = await database.query<{ safe: boolean }>(
+    `SELECT (
+        current_user = $1 AND session_user = current_user
+        AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+      ) AS safe
+      FROM pg_roles WHERE rolname = current_user`,
+    [schedulerLogin],
+  );
+  if (rows[0]?.safe !== true) throw new Error('RunBook scheduler database identity rejected');
+}
+
 async function openRunBookScheduler(environment: NodeJS.ProcessEnv) {
   const config = getRunBookSchedulerConfig(environment);
   if (!config) return null;
@@ -73,13 +85,7 @@ async function openRunBookScheduler(environment: NodeJS.ProcessEnv) {
   const pool = new Pool({ connectionString: database.toString(), ssl: { ca, rejectUnauthorized: true }, max: 2,
     connectionTimeoutMillis: 5_000, query_timeout: 15_000 });
   try {
-    const { rows } = await pool.query<{ safe: boolean }>(
-      `SELECT current_user = $1 AND session_user = current_user
-        AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
-        FROM pg_roles WHERE rolname = current_user`,
-      [schedulerLogin],
-    );
-    if (rows[0]?.safe !== true) throw new Error('RunBook scheduler database identity rejected');
+    await verifyRunBookSchedulerIdentity(pool);
   } catch (error) {
     await pool.end();
     throw error;

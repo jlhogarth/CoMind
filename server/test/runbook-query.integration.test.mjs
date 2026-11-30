@@ -14,6 +14,7 @@ import { createRunbookReadQuery, verifyRunbookReader } from '../dist/runbook/dat
 
 import { createLifecycleLedger, createTestLifecycleLedger } from '../dist/runbook/lifecycle-ledger.js';
 import { readLifecycleFreshness, runLifecycleCheck } from '../dist/runbook/lifecycle.js';
+import { verifyRunBookSchedulerIdentity } from '../dist/runbook/lifecycle-scheduler.js';
 
 const raw=process.env.DRB_TEST_ADMIN_URL;
 test('isolated PostgreSQL 17 reader privilege and HTTP proof',{skip:!raw},async()=>{
@@ -146,11 +147,16 @@ test('isolated PostgreSQL 17 reader privilege and HTTP proof',{skip:!raw},async(
   const due = (await admin.query('SELECT public.comind_runbook_lifecycle_due_at(now()) AS due')).rows[0].due.toISOString();
   const monitored = { volumeId: 'isolated-scheduled-doc', scheduledFor: due };
   await admin.query('INSERT INTO comind_drb_test.runbook_binding(volume_id) VALUES ($1)', [monitored.volumeId]);
-  const schedulerPool = new Pool({
-    connectionString: raw, options: '-c role=comind_runbook_scheduler_login',
-  });
+  const schedulerPassword = randomBytes(24).toString('hex');
+  await admin.query(`ALTER ROLE comind_runbook_scheduler_login LOGIN PASSWORD '${schedulerPassword}'`);
+  const schedulerUrl = new URL(raw);
+  schedulerUrl.username = 'comind_runbook_scheduler_login';
+  schedulerUrl.password = schedulerPassword;
+  const schedulerPool = new Pool({ connectionString: schedulerUrl.toString() });
   let scheduled, scheduledReplay;
   try {
+    await verifyRunBookSchedulerIdentity(schedulerPool);
+    await assert.rejects(verifyRunBookSchedulerIdentity(admin), /scheduler database identity rejected/);
     const scheduledLedger = createLifecycleLedger(schedulerPool, 'scheduled');
     const evaluateScheduled = () => runLifecycleCheck(monitored, scheduledLedger, async () => ({
       snapshot: { documentId: monitored.volumeId, tabs: [{ tabId: 't.0', body: { content: [{ endIndex: 338885 }] } }] },

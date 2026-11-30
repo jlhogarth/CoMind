@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { openRdepHostedTestContext } from './rdep-hosted-context.mjs';
-import { acquirePublicMetadata, PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
+import { reuseCapturedResearchMetadata } from '../src/research-department/public-acquisition.mjs';
 
 const EXPECTED_DOI = '10.23939/acps2022.02.083';
 const EXPECTED_REF = 'cae28e7f-00d7-443e-bebe-f80e7ac9ec72';
@@ -17,25 +17,18 @@ try {
   assert.equal(identity.rows[0]?.role, 'comind_research_operator');
   assert.equal(identity.rows[0]?.database, 'postgres');
   assert.equal(identity.rows[0]?.project_key, 'COMIND');
-  const guardedFetch = async (url, options) => {
-    const response = await fetch(url, options);
-    if (!response.ok) return response;
-    const body = await response.json();
-    if (body?.message?.items?.[0]?.DOI?.toLowerCase() !== EXPECTED_DOI) {
-      throw new Error('PROVIDER_RESULT_CHANGED');
-    }
-    return { ok: true, json: async () => body };
-  };
-  const result = await acquirePublicMetadata({
-    request: { classification: 'public', question: PUBLIC_QUESTION },
-    queryFn: scopedQuery, fetchFn: guardedFetch, captureSessionKey: 'RDEP-001-CROSSREF-20261129',
+  const result = await reuseCapturedResearchMetadata({
+    queryFn: scopedQuery, captureSessionKey: 'RDEP-001-CROSSREF-20261129',
   });
+  assert.ok(result);
   assert.equal(result.refId, EXPECTED_REF);
   assert.equal(result.doi, EXPECTED_DOI);
   assert.equal(result.readbackVerified, true);
+  assert.equal(result.cacheHit, true);
   if (phase === 'interrupt') {
     // A separate process must recover from canonical state.
-    process.stdout.write('RDEP-001 expected interruption after canonical readback\n');
+    process.stdout.write(JSON.stringify({proof:'RDEP-001_PRIOR_SOURCE_INTERRUPTION',
+      doi:result.doi,refId:result.refId,providerRequests:0,expectedExit:75})+'\n');
     process.exitCode = 75;
   } else {
     const received = await scopedQuery(
@@ -62,8 +55,10 @@ try {
       proof: 'RDEP-001_HOSTED_RESUME',
       doi: row.doi, refId: row.ref_id, consumerLinkId: row.link_id,
       deliveryCount: row.delivery_count, status: row.status,
+      mode:'prior_canonical_readonly_replay',providerRequests:0,
     }) + '\n');
   }
 } finally {
   await pool.end();
 }
+

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "../../lib/supabase/browser";
 import { tokenFromTestEmailLink, type TestEmailLinkType } from "../../lib/ger-005-test/verification-link";
 import { currentTestConsent, confirmTestConsentWrite, type TestConsentDecision } from "../../lib/ger-005-test/consent-readback";
+import { beginGoogleSignIn, exchangeGoogleSignIn, googleSignInEnabled, testConsentUrl } from "../../lib/ger-005-test/google-sign-in";
 import styles from "./sign-in.module.css";
 
 const TEST_PROJECT_URL = "https://sbgfuanxiqepcoboxzcl.supabase.co";
@@ -26,6 +27,8 @@ export default function Ger005TestConsentPage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const oauthExchange = useRef<Promise<void> | null>(null);
   const refreshGeneration = useRef(0);
   const available = process.env.NEXT_PUBLIC_SUPABASE_URL === TEST_PROJECT_URL;
   const canResetPassword = recoverySubject !== null && signedSubject === recoverySubject;
@@ -34,8 +37,25 @@ export default function Ger005TestConsentPage() {
     setMounted(true);
     if (!available) return;
     const client = getBrowserSupabaseClient();
+    const controller = new AbortController();
+    const url = new URL(window.location.href);
+    const canUseGoogle = url.origin + url.pathname === testConsentUrl;
+    if (canUseGoogle) {
+      void googleSignInEnabled(controller.signal).then(setGoogleEnabled).catch(() => {});
+      const code = url.searchParams.get("code");
+      if (code && !oauthExchange.current) {
+        oauthExchange.current = exchangeGoogleSignIn(code, client).catch(() => {
+          setMessage("Google sign-in could not be completed. Try again in this Safari tab.");
+        }).finally(() => {
+          url.searchParams.delete("code");
+          window.history.replaceState(window.history.state, "", url.href);
+        });
+      }
+    }
     async function refresh() {
       const generation = ++refreshGeneration.current;
+      await oauthExchange.current;
+      if (generation !== refreshGeneration.current) return;
       setSignedSubject(null); setCurrent(null);
       try {
         const { data: { user }, error } = await client.auth.getUser();
@@ -67,10 +87,21 @@ export default function Ger005TestConsentPage() {
     });
     return () => {
       ++refreshGeneration.current;
+      controller.abort();
       clearTimeout(scheduledRefresh);
       data.subscription.unsubscribe();
     };
   }, [available]);
+
+  async function startGoogleSignIn() {
+    setBusy(true); setMessage("");
+    try {
+      await beginGoogleSignIn();
+    } catch {
+      setMessage("Google sign-in could not start. Try again in Safari.");
+      setBusy(false);
+    }
+  }
 
   async function sendSignInLink(accountEmail: string) {
     ++refreshGeneration.current;
@@ -235,6 +266,7 @@ export default function Ger005TestConsentPage() {
       <button type="button" disabled={busy} onClick={() => void decide("deny")}>Deny or revoke</button>
     </> : <>
       <h2>Sign in to CoMind Test</h2>
+      {googleEnabled && <button type="button" disabled={busy} onClick={() => void startGoogleSignIn()}>Continue with Google</button>}
       <form method="post" className={styles.form} onSubmit={event => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);

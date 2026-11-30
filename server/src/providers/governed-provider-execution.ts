@@ -130,6 +130,7 @@ export interface GovernedProviderExecutionReceipt<
   readonly envelope_fingerprint: string;
   readonly input_token_preflight: ProviderInputTokenPreflight;
   readonly exposure_quote: TQuote;
+  readonly atomic_test_admission?: true;
   readonly reservation: {
     readonly reservation_id: string;
     readonly idempotency_key: string;
@@ -287,7 +288,8 @@ function frozenReceipt<TQuote extends ProviderExposureQuote>(
     reservation_id: string;
     reservation_status: string;
   },
-  paidExecution?: GovernedPaidExecutionAdmission
+  paidExecution: GovernedPaidExecutionAdmission | undefined,
+  atomicTestAdmission: boolean
 ): GovernedProviderExecutionReceipt<TQuote> {
   return Object.freeze({
     schema_version: 1 as const,
@@ -297,6 +299,7 @@ function frozenReceipt<TQuote extends ProviderExposureQuote>(
     envelope_fingerprint: envelope.fingerprint,
     input_token_preflight: preflight,
     exposure_quote: quote,
+    ...(atomicTestAdmission ? { atomic_test_admission: true as const } : {}),
     reservation: Object.freeze({
       reservation_id: reservation.reservation_id,
       idempotency_key: idempotencyKey,
@@ -420,7 +423,8 @@ export async function executeGovernedProviderExecution<
     quote,
     idempotencyKey,
     reservation,
-    paidExecution
+    paidExecution,
+    atomic !== undefined
   );
 
   assertProviderExecutionEnvelopeIntegrity(envelope);

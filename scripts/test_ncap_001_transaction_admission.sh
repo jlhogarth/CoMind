@@ -29,6 +29,10 @@ for _ in 1 2; do
   psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
     -f "${repository_root}/db/migrations/20261130_001_ncap_test_assistant_settlement.sql"
 done
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261130_002_ncap_test_settlement_recovery.sql"
+done
 
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
@@ -214,3 +218,53 @@ $$;
 SQL
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
   -f "${repository_root}/db/migrations/verify_20261130_001_ncap_test_assistant_settlement.sql"
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261130_002_ncap_test_settlement_recovery.sql"
+
+# Let the first worker disconnect before commit, then use a fresh process.
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM comind.cm_ncap_recover_test_settlements(
+      (SELECT proposal_id FROM public.ncap_ci_fixture WHERE name = 'race'),1)
+    WHERE receipt_id IS NOT NULL AND error_sqlstate IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Interrupted worker did not reach the pre-commit settlement';
+  END IF;
+END;
+$$;
+SQL
+worker=(node "${repository_root}/server/scripts/ncap-recover-test-settlements.mjs" "${proposal_id}" 1)
+NCAP_TEST_SETTLEMENT_DATABASE_URL="${DATABASE_URL}" "${worker[@]}" >"${race_dir}/worker-a.json" & worker_a=$!
+NCAP_TEST_SETTLEMENT_DATABASE_URL="${DATABASE_URL}" "${worker[@]}" >"${race_dir}/worker-b.json" & worker_b=$!
+wait "${worker_a}"
+wait "${worker_b}"
+node --input-type=module - "${race_dir}/worker-a.json" "${race_dir}/worker-b.json" <<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const rows = process.argv.slice(2).flatMap(path => JSON.parse(readFileSync(path, 'utf8')));
+assert.equal(rows.length, 1);
+assert.ok(rows[0].receipt_id);
+assert.equal(rows[0].error_sqlstate, null);
+JS
+test "$(NCAP_TEST_SETTLEMENT_DATABASE_URL="${DATABASE_URL}" "${worker[@]}")" = '[]'
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+DECLARE
+  v_claim comind.cm_ncap_test_claim%ROWTYPE;
+BEGIN
+  SELECT c.* INTO STRICT v_claim FROM comind.cm_ncap_test_claim c
+    JOIN public.ncap_ci_fixture f ON f.proposal_id = c.proposal_id WHERE f.name = 'race';
+  IF v_claim.state <> 'reconciled'
+    OR (SELECT count(*) FROM comind.cm_api_cost_receipt WHERE execution_id = v_claim.execution_id) <> 1
+    OR (SELECT count(*) FROM public.comind_usage_events WHERE reservation_id = v_claim.reservation_id) <> 1
+    OR NOT EXISTS (SELECT 1 FROM comind.cm_ncap_test_settlement_intent
+      WHERE execution_id = v_claim.execution_id AND settled_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'Replacement worker did not settle once after disconnect';
+  END IF;
+  RAISE NOTICE 'NCAP competing recovery workers committed one durable receipt after interruption';
+END;
+$$;
+SQL

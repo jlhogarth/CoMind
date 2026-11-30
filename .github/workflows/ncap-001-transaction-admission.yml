@@ -9,8 +9,13 @@ on:
       - 'db/migrations/verify_20261129_002_ncap_dispatch_claim_serialization.sql'
       - 'db/migrations/20261130_001_ncap_test_assistant_settlement.sql'
       - 'db/migrations/verify_20261130_001_ncap_test_assistant_settlement.sql'
+      - 'db/migrations/20261130_002_ncap_test_settlement_recovery.sql'
+      - 'db/migrations/verify_20261130_002_ncap_test_settlement_recovery.sql'
       - 'server/scripts/ncap-test-dispatch-race.mjs'
+      - 'server/scripts/ncap-recover-test-settlements.mjs'
       - 'scripts/test_ncap_001_transaction_admission.sh'
+      - 'server/src/routes/assistant.ts'
+      - 'server/test/assistant-routes.test.mjs'
       - 'server/src/providers/governed-provider-execution.ts'
       - 'server/src/providers/openai-execution.ts'
       - 'server/src/providers/governed-openai-assistant.ts'
@@ -60,4 +65,4 @@ jobs:
       - name: Verify bounded transaction admission
         run: bash ./scripts/test_ncap_001_transaction_admission.sh
       - name: Verify atomic runtime fencing
-        run: node --test server/test/governed-provider-execution.test.mjs server/test/current-runtime-test-atomic-admission.test.mjs server/test/openai-funding-preflight.test.mjs server/test/governed-openai-assistant.test.mjs
+        run: node --test server/test/governed-provider-execution.test.mjs server/test/current-runtime-test-atomic-admission.test.mjs server/test/openai-funding-preflight.test.mjs server/test/governed-openai-assistant.test.mjs server/test/assistant-routes.test.mjs

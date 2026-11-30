@@ -241,6 +241,7 @@ test('governed assistant passes atomic Test admission through its response wrapp
   const result = await provider.generateResponse(request('Summarize this project status.'));
   assert.deepEqual(events, ['funding', 'admit', 'funding', 'fence', 'provider']);
   assert.equal(result.metadata.governed_execution.paid_execution.execution_id, 'synthetic-atomic');
+  assert.equal(result.metadata.governed_execution.atomic_test_admission, true);
 });
 
 test('fully approved fake broker execution reaches fake provider and returns governed receipt metadata', async () => {

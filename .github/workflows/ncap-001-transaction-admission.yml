@@ -7,6 +7,8 @@ on:
       - 'db/migrations/verify_20261129_001_ncap_test_transaction_admission.sql'
       - 'db/migrations/20261129_002_ncap_dispatch_claim_serialization.sql'
       - 'db/migrations/verify_20261129_002_ncap_dispatch_claim_serialization.sql'
+      - 'db/migrations/20261130_001_ncap_test_assistant_settlement.sql'
+      - 'db/migrations/verify_20261130_001_ncap_test_assistant_settlement.sql'
       - 'server/scripts/ncap-test-dispatch-race.mjs'
       - 'scripts/test_ncap_001_transaction_admission.sh'
       - 'server/src/providers/governed-provider-execution.ts'

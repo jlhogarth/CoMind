@@ -25,6 +25,10 @@ for _ in 1 2; do
 done
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
   -f "${repository_root}/db/migrations/verify_20261129_002_ncap_dispatch_claim_serialization.sql"
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261130_001_ncap_test_assistant_settlement.sql"
+done
 
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
@@ -37,6 +41,7 @@ DECLARE
   v_provider bigint;
   v_envelope bigint;
   v_binding uuid;
+  v_conversation uuid;
   v_proposal uuid;
   v_request uuid;
   v_decision uuid;
@@ -64,10 +69,11 @@ BEGIN
     VALUES ('Synthetic NCAP concurrent Test scope','test',8,10,
       '["openai"]'::jsonb,'["stop after two"]'::jsonb,'authorized')
     RETURNING id INTO v_envelope;
-  INSERT INTO comind.cm_budget_authority_binding
-    (envelope_id,workflow_run_id,execution_kind,project_id)
-    VALUES(v_envelope,gen_random_uuid(),'workflow',v_project)
-    RETURNING binding_id INTO v_binding;
+  INSERT INTO comind.cm_conversation (org_id,project_id,source,title)
+    VALUES(v_org,v_project,'synthetic_ncap_ci','Synthetic NCAP settlement conversation')
+    RETURNING conv_id INTO v_conversation;
+  SELECT comind.cm_bind_budget_authority_envelope(
+    v_envelope,'conversation',v_project,NULL,NULL,NULL,v_conversation) INTO v_binding;
   INSERT INTO comind.cm_paid_api_access_proposal
     (project_id,purpose,expected_benefit,success_criteria,provider_id,model_or_service,
      pricing_source_url,pricing_verified_at,pricing_snapshot,expected_cost,max_spend,
@@ -141,7 +147,6 @@ BEGIN
 END;
 $$;
 SQL
-
 proposal_id="$(psql "${DATABASE_URL}" -X -Atc "SELECT proposal_id FROM public.ncap_ci_fixture WHERE name='race'")"
 race_dir="$(mktemp -d)"
 trap 'rm -rf "${race_dir}"' EXIT
@@ -207,3 +212,5 @@ BEGIN
 END;
 $$;
 SQL
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261130_001_ncap_test_assistant_settlement.sql"

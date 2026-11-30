@@ -102,6 +102,50 @@ try {
   assert.deepEqual([...relevance.matchingDois,...relevance.nonMatchingDois].sort(),[...new Set(discovered)].sort());
   assert.ok(paged.rows[0].status==='open'&&paged.rows[0].projection_status==='pending'
     ||paged.rows[0].status==='complete'&&paged.rows[0].projection_status==='synced');
+  const thirdDoi = await client.query(`
+    SELECT s.id::text AS session_id,s.status,s.projection_status,
+      s.notes->'rdepThirdSourceAcceptance' AS acceptance,
+      r.ref_id::text AS ref_id,r.document_identifier,r.title,r.source_kind,
+      r.authority_level,r.lifecycle_status,
+      r.metadata->>'rights' AS rights,
+      r.metadata->>'scientific_efficacy' AS scientific_efficacy,
+      r.metadata->>'publisher_page_displays_doi' AS publisher_page_displays_doi,
+      l.id::text AS link_id,l.external_id,l.source_ref_id::text AS linked_ref,
+      l.metadata->>'capture_mode' AS capture_mode,
+      (SELECT count(*)::int FROM comind.cm_research_refs x
+        WHERE lower(x.document_identifier)=lower(r.document_identifier)) AS ref_count,
+      (SELECT count(*)::int FROM comind_pm.pm_links x
+        WHERE x.project_id=s.project_id AND x.external_id=r.document_identifier
+          AND x.metadata->>'producer'='RDEP-001') AS delivery_count
+    FROM comind_pm.pm_research_sessions s
+    JOIN comind.cm_research_refs r ON r.research_session_id=s.id
+    JOIN comind_pm.pm_links l ON l.id=r.source_link_id
+    WHERE s.project_id=$1::uuid AND s.session_key=$2`,
+    ['ff0189b5-6733-4ef9-b6ed-e9729c3cd54f','RDEP-001-THIRD-DOI-REVIEW-20261130']);
+  assert.equal(thirdDoi.rows.length,1);
+  const third=thirdDoi.rows[0];
+  assert.equal(third.session_id,'e3f09879-5eae-487b-8694-e35732b80796');
+  assert.equal(third.ref_id,'19837e46-c41c-4b1f-93a0-f543d8490326');
+  assert.equal(third.link_id,'1890d71f-d35e-4946-8122-d5f00a54b306');
+  assert.equal(third.linked_ref,third.ref_id);
+  assert.equal(third.document_identifier,'10.3724/sp.j.1087.2009.02312');
+  assert.equal(third.external_id,third.document_identifier);
+  assert.equal(third.title,'Design of service-oriented asynchronous messaging middleware');
+  assert.equal(third.source_kind,'paper');
+  assert.equal(third.authority_level,'unverified');
+  assert.equal(third.lifecycle_status,'candidate');
+  assert.equal(third.rights,'unknown_metadata_only');
+  assert.equal(third.scientific_efficacy,'unverified');
+  assert.equal(third.publisher_page_displays_doi,'false');
+  assert.equal(third.status,'complete');
+  assert.equal(third.projection_status,'synced');
+  assert.equal(third.capture_mode,'write_through');
+  assert.equal(third.ref_count,1);
+  assert.equal(third.delivery_count,1);
+  assert.equal(third.acceptance?.candidateOnly,true);
+  assert.equal(third.acceptance?.workRightsVerified,false);
+  assert.equal(third.acceptance?.scientificEfficacyVerified,false);
+  assert.equal(third.acceptance?.oneCanonicalAndOneDeliveryReadback,true);
   await client.query('COMMIT');
   process.stdout.write(JSON.stringify({
     receipt: 'RDEP-001_PM_CONSUMER_ACK',
@@ -112,6 +156,12 @@ try {
     doi: received.document_identifier, refId: received.ref_id, consumerLinkId: received.link_id,
     sourceProofRunId: received.proof.runId, sourceProofHead: received.proof.head,
     deliveryCount: 1, canonicalRefCount: 1, sessionStatus: received.status }) + '\n');
+  process.stdout.write(JSON.stringify({receipt:'RDEP-001_THIRD_DOI_CANDIDATE_CONSUMER_ACK',
+    doi:third.document_identifier,refId:third.ref_id,consumerLinkId:third.link_id,
+    canonicalRefCount:third.ref_count,deliveryCount:third.delivery_count,
+    sessionStatus:third.status,projectionStatus:third.projection_status,
+    lifecycleStatus:third.lifecycle_status,authorityLevel:third.authority_level,
+    rights:third.rights,scientificEfficacyVerified:false})+'\n');
   process.stdout.write(JSON.stringify({receipt:'RDEP-001_PAGINATION_CONSUMER_ACK',pageCount:2,uniqueMetadataCount:4,
     originalProducer:pageFrames[0].producer,digests:pages.pages.map(p=>p.digest),
     sessionStatus:paged.rows[0].status,projectionStatus:paged.rows[0].projection_status,sourceIngestionAccepted:false,

@@ -7,15 +7,14 @@ import { createClearReturnVerifier, createFoundryReturnAuthority,
   stageGovernedFallback } from '../dist/return-protocol/authority.js';
 import { PostgresReturnStore } from '../dist/return-protocol/postgres.js';
 import { parseHostedTestConfig } from '../dist/return-protocol/hosted-test-host.js';
+import { requireGovernedTestConsumers } from './governed-test-preflight.mjs';
 
 // Bounded synthetic origins against the canonical Foundry SQL lease functions
 // in the isolated Railway Test database. No consumer ChatGPT post is attempted.
 const config = parseHostedTestConfig(process.env);
 const principals = validatePrincipals(JSON.parse(config.principalsJson));
-const owners = ['crp-test-origin-a', 'crp-test-origin-b'];
-if (owners.some(id => !principals.some(p => p.id === id))) {
-  throw new Error('governed_test_principals_missing');
-}
+// Refuse before constructing a pool or creating any task, lease or return.
+const owners = requireGovernedTestConsumers(principals);
 const pool = new Pool({ connectionString: config.databaseUrl, max: 4,
   connectionTimeoutMillis: 3000, query_timeout: 10000 });
 const store = new PostgresReturnStore(pool);

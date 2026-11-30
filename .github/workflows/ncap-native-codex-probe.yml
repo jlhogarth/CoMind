@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
-          python3 -I -S scripts/ncap_native_codex_probe.py | tee evidence/native-codex-probe.json
+          python3 -I -S scripts/ncap_native_codex_probe.py --history-mode legacy | tee evidence/native-codex-probe.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

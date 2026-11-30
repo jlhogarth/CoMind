@@ -10,8 +10,9 @@ const conversations: ConversationSummary[] = [
 ];
 
 const events: ConversationEvent[] = [
-  { eventId: "evt-2", sequence: 2, role: "assistant", content: "The response resumed from the last durable CoMind event.", durable: true, recovered: true, reasoningSummary: "Recovery resumed without replaying inference.", source: "comind" },
-  { eventId: "evt-1", sequence: 1, role: "user", content: "Resume the interrupted conversation from durable state.", durable: true, source: "comind" },
+  { conversationId: "cfr-002d-synthetic-1", eventId: "evt-2", sequence: 2, role: "assistant", content: "The response resumed from the last durable CoMind event.", durable: true, recovered: true, source: "comind" },
+  { conversationId: "cfr-002d-synthetic-1", eventId: "evt-1", sequence: 1, role: "user", content: "Resume the interrupted conversation from durable state.", durable: true, source: "comind" },
+  { conversationId: "cfr-002d-synthetic-2", eventId: "evt-3", sequence: 1, role: "user", content: "Record the continuity control case.", durable: true, source: "comind" },
 ];
 
 export default function ConversationsPage() {
@@ -19,6 +20,7 @@ export default function ConversationsPage() {
   const [selected, setSelected] = useState(conversations[0].conversationId);
   const visible = useMemo(() => filterConversations(conversations, query), [query]);
   const current = conversations.find((row) => row.conversationId === selected) ?? conversations[0];
+  const timeline = orderConversationEvents(events, current.conversationId);
 
   return <main className={styles.shell}>
     <aside className={styles.sidebar}>
@@ -33,7 +35,7 @@ export default function ConversationsPage() {
     <section className={styles.content}>
       <header><div><p className={styles.eyebrow}>CFR-002D · canonical conversation projection</p><h2>{current.title}</h2></div><div className={styles.status}>{current.health}</div></header>
       <div className={styles.controls}><span>Model: <b>{current.model}</b></span><span>Branches: <b>{current.branchCount}</b></span><span>Attachments: <b>{current.attachmentCount}</b></span><span>Production: <b>unchanged</b></span></div>
-      <section className={styles.timeline} aria-label="Durable conversation events">{orderConversationEvents(events).map((event) => <article key={event.eventId} className={styles.message}>
+      <section className={styles.timeline} aria-label="Durable conversation events">{timeline.map((event) => <article key={event.eventId} className={styles.message}>
         <div className={styles.messageHead}><b>{event.role}</b><span>#{event.sequence} · {event.source}</span></div>
         <p>{event.content}</p>
         <footer><span>{recoveryLabel(event)}</span>{exposedReasoningLabel(event) && <span>{exposedReasoningLabel(event)}: {event.reasoningSummary}</span>}</footer>

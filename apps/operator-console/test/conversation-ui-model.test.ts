@@ -13,21 +13,25 @@ test("conversation search covers title, model and durable health", () => {
   assert.deepEqual(filterConversations(rows, "complete").map(x => x.conversationId), ["b"]);
 });
 
-test("durable event ordering is deterministic", () => {
+test("durable events are isolated by conversation and ordered deterministically", () => {
   const events: ConversationEvent[] = [
-    { eventId:"b", sequence:2, role:"assistant", content:"two", durable:true, source:"comind" },
-    { eventId:"a", sequence:1, role:"user", content:"one", durable:true, source:"comind" },
+    { conversationId:"a", eventId:"b", sequence:2, role:"assistant", content:"two", durable:true, source:"comind" },
+    { conversationId:"b", eventId:"other", sequence:1, role:"user", content:"other conversation", durable:true, source:"comind" },
+    { conversationId:"a", eventId:"a", sequence:1, role:"user", content:"one", durable:true, source:"comind" },
   ];
-  assert.deepEqual(orderConversationEvents(events).map(x => x.eventId), ["a","b"]);
+  assert.deepEqual(orderConversationEvents(events, "a").map(x => x.eventId), ["a","b"]);
+  assert.deepEqual(orderConversationEvents(events, "b").map(x => x.eventId), ["other"]);
+  assert.deepEqual(orderConversationEvents(events, "missing"), []);
 });
 
 test("recovery status never implies durability when capture is pending", () => {
-  const event: ConversationEvent = { eventId:"x", sequence:1, role:"assistant", content:"x", durable:false, recovered:true, source:"provider" };
+  const event: ConversationEvent = { conversationId:"a", eventId:"x", sequence:1, role:"assistant", content:"x", durable:false, recovered:true, source:"provider" };
   assert.equal(recoveryLabel(event), "Pending durable capture");
 });
 
 test("reasoning label exists only for an actually exposed summary", () => {
-  const base: ConversationEvent = { eventId:"x", sequence:1, role:"assistant", content:"x", durable:true, source:"provider" };
+  const base: ConversationEvent = { conversationId:"a", eventId:"x", sequence:1, role:"assistant", content:"x", durable:true, source:"provider" };
   assert.equal(exposedReasoningLabel(base), null);
+  assert.equal(exposedReasoningLabel({ ...base, source:"comind", reasoningSummary:"Recovery note" }), null);
   assert.equal(exposedReasoningLabel({ ...base, reasoningSummary:"Provider summary" }), "Provider-exposed reasoning summary");
 });

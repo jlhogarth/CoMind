@@ -11,6 +11,7 @@ export type ConversationSummary = {
 };
 
 export type ConversationEvent = {
+  conversationId: string;
   eventId: string;
   sequence: number;
   role: "user" | "assistant" | "system";
@@ -27,8 +28,10 @@ export function filterConversations(rows: ConversationSummary[], query: string) 
   return rows.filter((row) => [row.title, row.model, row.health].some((value) => value.toLowerCase().includes(needle)));
 }
 
-export function orderConversationEvents(events: ConversationEvent[]) {
-  return [...events].sort((a, b) => a.sequence - b.sequence || a.eventId.localeCompare(b.eventId));
+export function orderConversationEvents(events: ConversationEvent[], conversationId: string) {
+  return events
+    .filter((event) => event.conversationId === conversationId)
+    .sort((a, b) => a.sequence - b.sequence || a.eventId.localeCompare(b.eventId));
 }
 
 export function recoveryLabel(event: ConversationEvent) {
@@ -38,5 +41,5 @@ export function recoveryLabel(event: ConversationEvent) {
 }
 
 export function exposedReasoningLabel(event: ConversationEvent) {
-  return event.reasoningSummary ? "Provider-exposed reasoning summary" : null;
+  return event.source === "provider" && event.reasoningSummary ? "Provider-exposed reasoning summary" : null;
 }

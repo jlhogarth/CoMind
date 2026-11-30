@@ -5,6 +5,8 @@ on:
     paths:
       - 'server/src/research-department/public-acquisition.mjs'
       - 'server/src/research-department/public-pagination.mjs'
+      - 'server/src/research-department/datacite-adapter.mjs'
+      - 'server/test/research-datacite-adapter.test.mjs'
       - 'server/scripts/rdep-hosted-proof.mjs'
       - 'server/scripts/rdep-consumer-verify.mjs'
       - 'server/scripts/rdep-hosted-context.mjs'
@@ -52,6 +54,9 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: server
+      - name: Verify disabled DataCite adapter boundary
+        working-directory: server
+        run: node --test test/research-datacite-adapter.test.mjs
       - name: Verify source-kind policy and denied authority expansion
         working-directory: server
         env:
@@ -163,3 +168,4 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-consumer-verify.mjs
+

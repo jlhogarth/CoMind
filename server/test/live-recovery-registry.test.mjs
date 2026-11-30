@@ -11,6 +11,13 @@ test('current live registry validates without claiming universal automation', ()
   assert.deepEqual(validateRegistry(registry), { routes: 16, provenScenarios: 5, automated: 0 });
 });
 
+test('GitHub source evidence survives branch deletion by pinning an immutable commit', () => {
+  const copy = clone();
+  const route = copy.routes.find(r => r.routeId === 'approval-runbook-isolated-process-proof');
+  route.evidenceUrls = ['https://github.com/jlhogarth/CoMind/blob/temporary-test-branch/docs/evidence/proof.jsonl'];
+  assert.throws(() => validateRegistry(copy), /must pin an immutable commit/);
+});
+
 test('unaccepted routes require a precise blocker, resolver and wake condition', () => {
   for (const field of ['ownerIssue', 'reason', 'wakeCondition']) {
     const copy = clone(); delete copy.routes[0].automationBlocker[field];

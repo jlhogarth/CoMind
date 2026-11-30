@@ -32,6 +32,12 @@ export function validateRegistry(registry) {
     assert.ok(sourceAccessStates.has(route.sourceAccess), `Missing source access classification: ${route.routeId}`);
     required(route.limitation, `${route.routeId}.limitation`);
     required(route.nextAction, `${route.routeId}.nextAction`);
+    for (const url of route.evidenceUrls ?? []) {
+      if (url.startsWith('https://github.com/jlhogarth/CoMind/blob/')) {
+        assert.match(url, /^https:\/\/github\.com\/jlhogarth\/CoMind\/blob\/[0-9a-f]{40}\/.+/,
+          `GitHub source evidence must pin an immutable commit: ${route.routeId}`);
+      }
+    }
     if (route.recoveryProofStatus === 'verified_scenario') {
       assert.ok(acceptedStates.has(route.routeState), `Proof without live route: ${route.routeId}`);
       for (const key of ['scenario', 'interruption', 'recovery', 'independentReceipt']) required(route[key], `${route.routeId}.${key}`);

@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   check:
-    if: vars.DRB_RUNBOOK_SCHEDULER == 'test'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.DRB_RUNBOOK_SCHEDULER == 'test')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -41,7 +41,7 @@ jobs:
           workload_identity_provider: projects/373198958202/locations/global/workloadIdentityPools/comind-drb-test/providers/github-runbook
           service_account: comind-drb-runbook-viewer@comind-513807.iam.gserviceaccount.com
           create_credentials_file: true
-      - name: Check one bound Test due slot
+      - name: Verify Test binding or record the scheduled slot
         working-directory: server
         env:
           DRB_RUNBOOK_SCHEDULER: test

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Pool } from 'pg';
-import { runLifecycleCheck, type LifecycleLedger } from './lifecycle.js';
+import { evaluateLifecycle, runLifecycleCheck, type LifecycleLedger } from './lifecycle.js';
 import { createLifecycleLedger } from './lifecycle-ledger.js';
 import { createGoogleRunBookAuth, createGoogleRunBookReader } from './lifecycle-google.js';
 
@@ -35,11 +35,29 @@ export async function runDueRunBookCheck(
   return runLifecycleCheck({ volumeId, scheduledFor }, ledger, readDocument);
 }
 
-export async function startRunBookLifecycleScheduler(
-  environment: NodeJS.ProcessEnv,
-  onError: () => void,
-  keepAlive = false,
+export async function runGitHubRunBookCheck(
+  event: 'schedule' | 'workflow_dispatch',
+  volumeId: string,
+  readDueSlot: () => Promise<string>,
+  ledger: LifecycleLedger,
+  readDocument: Parameters<typeof runLifecycleCheck>[2],
 ) {
+  const scheduledFor = await readDueSlot();
+  const slot = { volumeId, scheduledFor };
+  if (event === 'workflow_dispatch') {
+    // Exercise the scoped reader even when this slot has no receipt.
+    await ledger.find(slot);
+    const evaluation = evaluateLifecycle(slot, new Date().toISOString(), {
+      kind: 'received', ...await readDocument(),
+    });
+    return { event, scheduledFor, checkedAt: evaluation.checkedAt, size: evaluation.size, receiptId: null };
+  }
+  if (event !== 'schedule') throw new Error('Unsupported GitHub RunBook event');
+  const { eventId, evaluation } = await runLifecycleCheck(slot, ledger, readDocument);
+  return { event, scheduledFor, checkedAt: evaluation.checkedAt, size: evaluation.size, receiptId: eventId };
+}
+
+async function openRunBookScheduler(environment: NodeJS.ProcessEnv) {
   const config = getRunBookSchedulerConfig(environment);
   if (!config) return null;
   const credentials = JSON.parse(await readFile(config.credentialsFile, 'utf8')) as {
@@ -68,14 +86,38 @@ export async function startRunBookLifecycleScheduler(
   }
   const ledger = createLifecycleLedger(pool, 'scheduled');
   const readDocument = createGoogleRunBookReader(config.volumeId, createGoogleRunBookAuth(config.credentialsFile));
+  const readDueSlot = async () => {
+    const { rows } = await pool.query<{ due: Date }>('SELECT public.comind_runbook_lifecycle_due_at(now()) AS due');
+    if (!rows[0]?.due) throw new Error('RunBook due slot unavailable');
+    return rows[0].due.toISOString();
+  };
+  return { volumeId: config.volumeId, readDueSlot, ledger, readDocument, close: () => pool.end() };
+}
+
+export async function runGitHubRunBookOnce(environment: NodeJS.ProcessEnv) {
+  const event = environment.GITHUB_EVENT_NAME;
+  if (event !== 'schedule' && event !== 'workflow_dispatch') throw new Error('Unsupported GitHub RunBook event');
+  const binding = await openRunBookScheduler(environment);
+  if (!binding) throw new Error('RunBook Test binding is disabled');
+  try {
+    return await runGitHubRunBookCheck(event, binding.volumeId, binding.readDueSlot, binding.ledger, binding.readDocument);
+  } finally {
+    await binding.close();
+  }
+}
+
+export async function startRunBookLifecycleScheduler(
+  environment: NodeJS.ProcessEnv,
+  onError: () => void,
+  keepAlive = false,
+) {
+  const binding = await openRunBookScheduler(environment);
+  if (!binding) return null;
   let running: Promise<void> | undefined;
   const tick = () => {
     if (running) return;
-    running = runDueRunBookCheck(config.volumeId, async () => {
-      const { rows } = await pool.query<{ due: Date }>('SELECT public.comind_runbook_lifecycle_due_at(now()) AS due');
-      if (!rows[0]?.due) throw new Error('RunBook due slot unavailable');
-      return rows[0].due.toISOString();
-    }, ledger, readDocument).then(() => {}, onError).finally(() => { running = undefined; });
+    running = runDueRunBookCheck(binding.volumeId, binding.readDueSlot, binding.ledger, binding.readDocument)
+      .then(() => {}, onError).finally(() => { running = undefined; });
   };
   const timer = setInterval(tick, intervalMs);
   if (!keepAlive) timer.unref();
@@ -83,6 +125,6 @@ export async function startRunBookLifecycleScheduler(
   return async () => {
     clearInterval(timer);
     await running;
-    await pool.end();
+    await binding.close();
   };
 }

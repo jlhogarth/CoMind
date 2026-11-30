@@ -12,6 +12,7 @@ on:
       - 'db/migrations/20261130_002_ncap_test_settlement_recovery.sql'
       - 'db/migrations/verify_20261130_002_ncap_test_settlement_recovery.sql'
       - 'db/migrations/20261130_003_ncap_test_dispatch_recovery.sql'
+      - 'db/migrations/20261130_004_ncap_dispatch_approval_recheck.sql'
       - 'db/migrations/verify_20261130_003_ncap_test_dispatch_recovery.sql'
       - 'server/scripts/ncap-test-dispatch-race.mjs'
       - 'server/scripts/ncap-recover-test-settlements.mjs'

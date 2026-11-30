@@ -37,6 +37,12 @@ for _ in 1 2; do
   psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
     -f "${repository_root}/db/migrations/20261130_003_ncap_test_dispatch_recovery.sql"
 done
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261130_004_ncap_dispatch_approval_recheck.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261129_002_ncap_dispatch_claim_serialization.sql"
 
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
@@ -55,6 +61,7 @@ DECLARE
   v_decision uuid;
   v_case record;
   v_denied boolean;
+  v_dispatch record;
 BEGIN
   SELECT project_id,org_id INTO v_project,v_org FROM comind.cm_project
     WHERE project_code='CINT'::citext;
@@ -71,6 +78,7 @@ BEGIN
     RETURNING capability_id INTO v_capability;
   FOR v_case IN SELECT * FROM (VALUES
     ('race','synthetic-model','group',10.00,6.00,2),
+    ('dispatch-approval','synthetic-model','single',1.00,1.00,1),
     ('hosted-http','gpt-6-luna','single',0.01,0.01,1)
   ) AS cases(name,model,scope_kind,cap,request_cap,request_limit)
   LOOP
@@ -179,6 +187,31 @@ BEGIN
   IF EXISTS(SELECT 1 FROM comind.cm_ncap_test_claim WHERE proposal_id=v_proposal) THEN
     RAISE EXCEPTION 'Denied Test request persisted a claim';
   END IF;
+
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'dispatch-approval';
+  SELECT * INTO STRICT v_dispatch FROM comind.cm_ncap_admit_test_request(v_proposal,
+    'sha256:'||repeat('9',64),'responses.create','root','synthetic-model',
+    1,100,100,0,'synthetic-org','synthetic-project');
+  UPDATE comind.cm_org_member SET role='member' WHERE org_id=v_org AND actor_id=v_person;
+  IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Dispatch allowed after loss of approving owner membership';
+  END IF;
+  UPDATE comind.cm_org_member SET role='owner' WHERE org_id=v_org AND actor_id=v_person;
+
+  UPDATE comind.cm_paid_api_access_proposal SET approval_expires_at=approved_at+interval '1 microsecond'
+    WHERE proposal_id=v_proposal;
+  IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Dispatch allowed after the exact proposal approval expired';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM comind.cm_ncap_test_claim c
+    JOIN public.comind_cost_reservations r ON r.id=c.reservation_id
+    WHERE c.execution_id=v_dispatch.execution_id AND c.state='admitted'
+      AND c.dispatched_at IS NULL AND r.status='reserved'
+  ) THEN
+    RAISE EXCEPTION 'Denied dispatch changed claim state or released reserved exposure';
+  END IF;
+  RAISE NOTICE 'NCAP denied dispatch after owner loss or approval expiry and retained the reservation';
 END;
 $$;
 SQL

@@ -32,15 +32,32 @@ function oauthBrowserClient(): SupabaseClient {
   });
 }
 
-export async function beginGoogleSignIn(): Promise<void> {
-  const { error } = await oauthBrowserClient().auth.signInWithOAuth({
+export async function beginGoogleSignIn(
+  signedInAuth?: Pick<SupabaseClient["auth"], "signOut">,
+  oauthAuth: Pick<SupabaseClient["auth"], "signInWithOAuth"> = oauthBrowserClient().auth,
+): Promise<void> {
+  if (signedInAuth) {
+    const { error } = await signedInAuth.signOut({ scope: "local" });
+    if (error) throw error;
+  }
+  const { error } = await oauthAuth.signInWithOAuth({
     provider: "google",
     options: {
       redirectTo: testConsentUrl,
       scopes: "openid email profile",
+      queryParams: { prompt: "select_account" },
     },
   });
   if (error) throw error;
+}
+
+export function clearGoogleSignInError(url: URL): boolean {
+  const hash = new URLSearchParams(url.hash.slice(1));
+  const errorKeys = ["error", "error_code", "error_description"];
+  if (!errorKeys.some(key => url.searchParams.has(key) || hash.has(key))) return false;
+  for (const key of [...errorKeys, "code"]) url.searchParams.delete(key);
+  url.hash = "";
+  return true;
 }
 
 export async function exchangeGoogleSignIn(code: string, appClient: SupabaseClient): Promise<void> {

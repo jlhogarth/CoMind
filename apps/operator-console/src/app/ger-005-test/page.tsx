@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "../../lib/supabase/browser";
 import { tokenFromTestEmailLink, type TestEmailLinkType } from "../../lib/ger-005-test/verification-link";
 import { currentTestConsent, confirmTestConsentWrite, type TestConsentDecision } from "../../lib/ger-005-test/consent-readback";
-import { beginGoogleSignIn, exchangeGoogleSignIn, googleSignInEnabled, testConsentUrl } from "../../lib/ger-005-test/google-sign-in";
+import { beginGoogleSignIn, clearGoogleSignInError, exchangeGoogleSignIn, googleSignInEnabled, testConsentUrl } from "../../lib/ger-005-test/google-sign-in";
 import { EligibilityReadback } from "./eligibility-readback";
 import styles from "./sign-in.module.css";
 
@@ -37,10 +37,14 @@ export default function Ger005TestConsentPage() {
   useEffect(() => {
     setMounted(true);
     if (!available) return;
-    const client = getBrowserSupabaseClient();
     const controller = new AbortController();
     const url = new URL(window.location.href);
     const canUseGoogle = url.origin + url.pathname === testConsentUrl;
+    if (canUseGoogle && clearGoogleSignInError(url)) {
+      window.history.replaceState(window.history.state, "", url.href);
+      setMessage("Google sign-in did not complete. Choose an existing CoMind Test account to try again.");
+    }
+    const client = getBrowserSupabaseClient();
     if (canUseGoogle) {
       void googleSignInEnabled(controller.signal).then(setGoogleEnabled).catch(() => {});
       const code = url.searchParams.get("code");
@@ -94,12 +98,13 @@ export default function Ger005TestConsentPage() {
     };
   }, [available]);
 
-  async function startGoogleSignIn() {
+  async function startGoogleSignIn(switchAccount = false) {
+    ++refreshGeneration.current;
     setBusy(true); setMessage("");
     try {
-      await beginGoogleSignIn();
+      await beginGoogleSignIn(switchAccount ? getBrowserSupabaseClient().auth : undefined);
     } catch {
-      setMessage("Google sign-in could not start. Try again in Safari.");
+      setMessage("Google account selection could not start. Try again in Safari.");
       setBusy(false);
     }
   }
@@ -266,6 +271,7 @@ export default function Ger005TestConsentPage() {
       <button type="button" disabled={busy} onClick={() => void decide("allow")}>Allow fictional Test eligibility</button>{" "}
       <button type="button" disabled={busy} onClick={() => void decide("deny")}>Deny or revoke</button>
       {!busy && current && <EligibilityReadback key={`${signedSubject}:${current.event_id}`} decision={current} />}
+      {googleEnabled && <button type="button" disabled={busy} onClick={() => void startGoogleSignIn(true)}>Switch Google account</button>}
     </> : <>
       <h2>Sign in to CoMind Test</h2>
       {googleEnabled && <button type="button" disabled={busy} onClick={() => void startGoogleSignIn()}>Continue with Google</button>}

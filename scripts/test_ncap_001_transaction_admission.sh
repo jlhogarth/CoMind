@@ -78,8 +78,8 @@ BEGIN
     RETURNING capability_id INTO v_capability;
   FOR v_case IN SELECT * FROM (VALUES
     ('race','synthetic-model','group',10.00,6.00,2),
-    ('dispatch-approval','synthetic-model','single',1.00,1.00,1),
-    ('hosted-http','gpt-6-luna','single',0.01,0.01,1)
+    ('hosted-http','gpt-6-luna','single',0.01,0.01,1),
+    ('dispatch-approval','synthetic-model','single',1.00,1.00,1)
   ) AS cases(name,model,scope_kind,cap,request_cap,request_limit)
   LOOP
     INSERT INTO public.comind_workflow_cost_envelopes
@@ -117,7 +117,8 @@ BEGIN
     UPDATE comind.cm_paid_api_access_proposal SET
       proposal_status='approved',authorization_request_id=v_request,
       authorization_decision_id=v_decision,approved_at=clock_timestamp(),
-      approval_expires_at=clock_timestamp()+interval '1 hour',
+      approval_expires_at=clock_timestamp()+CASE WHEN v_case.name='dispatch-approval'
+        THEN interval '10 seconds' ELSE interval '1 hour' END,
       approval_source_system='synthetic_ci',approval_source_ref='ncap-ci'
       WHERE proposal_id=v_proposal;
     INSERT INTO comind.cm_ncap_test_control
@@ -198,8 +199,9 @@ BEGIN
   END IF;
   UPDATE comind.cm_org_member SET role='owner' WHERE org_id=v_org AND actor_id=v_person;
 
-  UPDATE comind.cm_paid_api_access_proposal SET approval_expires_at=approved_at+interval '1 microsecond'
-    WHERE proposal_id=v_proposal;
+  -- Wait for the fixture's real signed expiry; approved scope is immutable.
+  PERFORM pg_sleep_until((SELECT approval_expires_at FROM comind.cm_paid_api_access_proposal
+    WHERE proposal_id=v_proposal));
   IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'Dispatch allowed after the exact proposal approval expired';
   END IF;

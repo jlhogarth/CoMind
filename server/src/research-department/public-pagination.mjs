@@ -52,6 +52,21 @@ export function verifyPaginationCheckpoint(value) {
   return structuredClone(value);
 }
 
+// This is a conservative title-cue screen, not a scientific quality assessment.
+// A provider's successful search/transport must never imply research relevance.
+export function assessPaginationRelevance(value) {
+  const checkpoint=verifyPaginationCheckpoint(value);
+  const cues=/\b(?:workflows?|asynchronous|messag(?:e|es|ing)|distributed|checkpoints?|durable|persistent|autonomous|multi[- ]?agent|inter[- ]?agent|software agents?|AI agents?)\b/i;
+  const matches=new Set(),unmatched=new Set();
+  for(const p of checkpoint.pages)for(const item of JSON.parse(p.raw).items) {
+    (cues.test(item.title[0])?matches:unmatched).add(item.DOI);
+  }
+  return {policyVersion:1,method:'title_cue_screen_not_scientific_review',
+    checkpointDigests:checkpoint.pages.map(p=>p.digest),matchingDois:[...matches].sort(),nonMatchingDois:[...unmatched].sort(),
+    automaticIngestionAllowed:false,verifiedScientificClaims:0,
+    disposition:matches.size?'title_cues_require_further_review':'no_title_cues_do_not_ingest'};
+}
+
 async function readSession(queryFn) {
   const result=await queryFn(`SELECT s.id,s.status,s.projection_status,s.projection_ref,s.notes,
     EXISTS(SELECT 1 FROM comind_pm.pm_links l WHERE l.project_id=s.project_id

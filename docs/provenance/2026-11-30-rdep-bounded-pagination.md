@@ -72,3 +72,31 @@ Preserve original canonical source bindings and reuse existing sources rather
 than overwriting old session provenance. Full63/62/20 contract acceptance remains
 open. Roll back code to the predecessor; disable provider dispatch to stop new
 GETs; retain page/source/failure evidence and immutable capsule lineage.
+
+## Observed result and relevance recovery
+
+Run46395570031 at `e31e2973f9c0776093449e095e9be3406ec6f495` passed all six
+workflows. Producer141768851459 committed the first actual page, exited75 and
+resumed the second page with one provider request per phase. Separate consumer
+141769108757 independently acknowledged two pages/four unique metadata DOIs and
+both original digests. Native readback confirmed the exact stored pages.
+
+The four titles were medical recovery/sepsis papers unrelated to the intended
+agent/workflow research. No new canonical research reference was inserted.
+Technical pagination remains accepted; useful-topic/scientific acceptance does
+not follow. The exact frames remain preserved. Native session disposition marks
+the batch not eligible for ingestion, with usefulResearchAccepted=false.
+
+The response now receives an explicit conservative title-cue screen bound to the
+original page digests and current producer identity. Generic clinical recovery or
+drug-agent words do not count as workflow/messaging/AI-agent cues. Even a positive
+cue only nominates further review: automaticIngestionAllowed=false and zero
+verifiedScientificClaims always remain explicit. The separate consumer verifies
+the exact assessment/checkpoint binding. Two regressions cover off-topic medical
+titles and technical-title candidates without granting ingestion or scientific
+authority. This is a relevance screen, not full GER/evidence-quality acceptance.
+
+Current official Crossref documentation must govern any later query refinement.
+The older official GitHub README declares itself deprecated; no unverified
+query.title or sorting behavior is enabled by this increment. Preserve the
+off-topic result rather than reclassifying or deleting it to make a proof pass.

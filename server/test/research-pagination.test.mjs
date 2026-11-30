@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advancePublicPagination,readPublicPagination,verifyPaginationCheckpoint,publicPageUrl,PAGE_SESSION_KEY } from '../src/research-department/public-pagination.mjs';
+import { advancePublicPagination,readPublicPagination,verifyPaginationCheckpoint,assessPaginationRelevance,publicPageUrl,PAGE_SESSION_KEY } from '../src/research-department/public-pagination.mjs';
 import { PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
 
 // All identities, dates and provider content in this file are synthetic fixtures.
@@ -100,4 +100,24 @@ test('checkpoint compare-and-swap rejects a stale writer without reporting accep
   const f=fixture();f.race=true;
   await assert.rejects(advancePublicPagination({...f,now,execution,fetchFn:async()=>response(1)}),{code:'PAGE_CHECKPOINT_RACE'});
   assert.equal(f.row.notes.rdepPagination,undefined);
+});
+
+test('real observed off-topic title pattern cannot become useful research or automatic ingestion acceptance',async()=>{
+  const f=fixture();
+  const items=[{...work(1),title:['Interleukin 10 as an anti-inflammatory agent in sepsis']},
+    {...work(2),title:['Peripheral vascular recovery time after shock']}];
+  const r=await advancePublicPagination({...f,now,execution,fetchFn:async()=>({ok:true,json:async()=>({message:{items,'next-cursor':'SYNTHETIC_CURSOR'}})})});
+  const assessed=assessPaginationRelevance(r.checkpoint);
+  assert.equal(assessed.matchingDois.length,0);assert.equal(assessed.nonMatchingDois.length,2);
+  assert.equal(assessed.disposition,'no_title_cues_do_not_ingest');assert.equal(assessed.automaticIngestionAllowed,false);
+  assert.equal(assessed.verifiedScientificClaims,0);assert.deepEqual(assessed.checkpointDigests,r.checkpoint.pages.map(p=>p.digest));
+});
+
+test('technical title cues nominate review candidates without asserting scientific quality or ingestion authority',async()=>{
+  const f=fixture();const items=[{...work(1),title:['Durable workflows and asynchronous messaging']},
+    {...work(2),title:['A clinical recovery agent']}];
+  const r=await advancePublicPagination({...f,now,execution,fetchFn:async()=>({ok:true,json:async()=>({message:{items,'next-cursor':'SYNTHETIC_CURSOR'}})})});
+  const assessed=assessPaginationRelevance(r.checkpoint);
+  assert.deepEqual(assessed.matchingDois,[work(1).DOI]);assert.deepEqual(assessed.nonMatchingDois,[work(2).DOI]);
+  assert.equal(assessed.disposition,'title_cues_require_further_review');assert.equal(assessed.automaticIngestionAllowed,false);
 });

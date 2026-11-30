@@ -70,7 +70,7 @@ try {
   assert.equal(partialRead.rows[0].notes?.rdepPartialRecovered?.refId,partialRead.rows[0].ref_id);
   // Independently decode page bytes, lineage and metadata cardinality rather
   // than trusting producer summaries or invoking the producer's verifier.
-  const paged=await client.query(`SELECT status,projection_status,notes->'rdepPagination' AS checkpoint
+  const paged=await client.query(`SELECT status,projection_status,notes->'rdepPagination' AS checkpoint,notes->'rdepPaginationRelevance' AS relevance
     FROM comind_pm.pm_research_sessions WHERE project_id=$1::uuid AND session_key=$2`,
     ['ff0189b5-6733-4ef9-b6ed-e9729c3cd54f','RDEP-001-CROSSREF-PAGES-20261130']);
   assert.equal(paged.rows.length,1);
@@ -94,6 +94,12 @@ try {
     assert.equal(typeof frame.nextCursor,'string');expectedCursor=frame.nextCursor;
   }
   assert.equal(new Set(discovered).size,4);
+  const relevance=paged.rows[0].relevance;
+  assert.equal(relevance.policyVersion,1);assert.equal(relevance.method,'title_cue_screen_not_scientific_review');
+  assert.deepEqual(relevance.checkpointDigests,pages.pages.map(p=>p.digest));
+  assert.equal(relevance.automaticIngestionAllowed,false);assert.equal(relevance.verifiedScientificClaims,0);
+  assert.match(relevance.producer.head,/^[0-9a-f]{40}$/);assert.match(relevance.producer.runId,/^\d+$/);
+  assert.deepEqual([...relevance.matchingDois,...relevance.nonMatchingDois].sort(),[...new Set(discovered)].sort());
   assert.ok(paged.rows[0].status==='open'&&paged.rows[0].projection_status==='pending'
     ||paged.rows[0].status==='complete'&&paged.rows[0].projection_status==='synced');
   await client.query('COMMIT');
@@ -108,7 +114,9 @@ try {
     deliveryCount: 1, canonicalRefCount: 1, sessionStatus: received.status }) + '\n');
   process.stdout.write(JSON.stringify({receipt:'RDEP-001_PAGINATION_CONSUMER_ACK',pageCount:2,uniqueMetadataCount:4,
     originalProducer:pageFrames[0].producer,digests:pages.pages.map(p=>p.digest),
-    sessionStatus:paged.rows[0].status,projectionStatus:paged.rows[0].projection_status,sourceIngestionAccepted:false})+'\n');
+    sessionStatus:paged.rows[0].status,projectionStatus:paged.rows[0].projection_status,sourceIngestionAccepted:false,
+    matchingTitleCues:relevance.matchingDois.length,nonMatchingTitles:relevance.nonMatchingDois.length,
+    automaticIngestionAllowed:false,verifiedScientificClaims:0})+'\n');
 } catch (error) {
   await client.query('ROLLBACK');
   throw error;

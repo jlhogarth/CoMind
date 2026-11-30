@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { openRdepHostedTestContext } from './rdep-hosted-context.mjs';
-import { advancePublicPagination,readPublicPagination,PAGE_SESSION_KEY } from '../src/research-department/public-pagination.mjs';
+import { advancePublicPagination,readPublicPagination,assessPaginationRelevance,PAGE_SESSION_KEY } from '../src/research-department/public-pagination.mjs';
 
 const phase=process.argv[2];
 if(!['interrupt','resume'].includes(phase))throw new Error('PAGE_PHASE_DENIED');
@@ -23,6 +23,15 @@ try {
     assert.equal(result.checkpoint.complete,true);assert.equal(result.checkpoint.pages.length,2);
     const frames=result.checkpoint.pages.map(p=>JSON.parse(p.raw));
     assert.equal(new Set(frames.flatMap(f=>f.items.map(i=>i.DOI))).size,4);
+    const assessment={...assessPaginationRelevance(result.checkpoint),producer:execution};
+    await scopedQuery(`UPDATE comind_pm.pm_research_sessions SET notes=jsonb_set(notes,'{rdepPaginationRelevance}',$2::jsonb,true)
+      WHERE id=$1::uuid AND actor='RDEP-001' AND notes->'rdepPagination'=$3::jsonb`,
+      [result.session.id,JSON.stringify(assessment),JSON.stringify(result.checkpoint)]);
+    const checked=await readPublicPagination({queryFn:scopedQuery});
+    assert.deepEqual(checked.session.notes.rdepPaginationRelevance,assessment);
+    emit({proof:'RDEP-001_PAGINATION_RELEVANCE_SCREEN',matchingTitleCues:assessment.matchingDois.length,
+      nonMatchingTitles:assessment.nonMatchingDois.length,disposition:assessment.disposition,
+      automaticIngestionAllowed:false,verifiedScientificClaims:0,digests:assessment.checkpointDigests});
     emit({proof:'RDEP-001_TWO_PAGE_RESUME',sessionKey:PAGE_SESSION_KEY,
       mode:requests?'second_page_committed':'prior_pages_replayed',pageCount:2,uniqueMetadataCount:4,
       providerRequests:requests,digests:result.checkpoint.pages.map(p=>p.digest),

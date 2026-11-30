@@ -10,6 +10,7 @@ import {
 } from '../dist/browser-executor/chatgpt-handoff.js';
 
 const conversationUrl = 'https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc';
+const projectConversationUrl = conversationUrl.replace('/c/', `/g/g-p-${'a'.repeat(32)}-test-project/c/`);
 const policy = { maxTimeoutMs: 60_000, maxMessageChars: 8_000 };
 
 test('response evidence belongs to the recovery turn, including retries', () => {
@@ -79,8 +80,13 @@ test('normalizes only stable chatgpt.com conversation URLs', () => {
     normalizeChatgptConversationUrl(`${conversationUrl}?utm_source=test#fragment`),
     conversationUrl
   );
+  assert.equal(normalizeChatgptConversationUrl(projectConversationUrl), conversationUrl);
   assert.equal(normalizeChatgptConversationUrl('https://openai.com/c/123'), null);
   assert.equal(normalizeChatgptConversationUrl('http://chatgpt.com/c/123'), null);
+  assert.equal(normalizeChatgptConversationUrl('https://chatgpt.com:8443/c/123'), null);
+  assert.equal(normalizeChatgptConversationUrl('https://user@chatgpt.com/c/123'), null);
+  assert.equal(normalizeChatgptConversationUrl(projectConversationUrl.replace('g-p-', 'g-')), null);
+  assert.equal(normalizeChatgptConversationUrl(projectConversationUrl.replace(/\/c\/.+$/, '/c/private-id')), null);
   assert.equal(normalizeChatgptConversationUrl('https://chatgpt.com/'), null);
 });
 
@@ -134,7 +140,7 @@ test('rejects a stale canonical lease before constructing the browser driver', a
   assert.equal(factoryCalls, 0);
 });
 
-test('executes a verified bounded handoff without exposing URL or lease token in evidence', async () => {
+test('accepts exact project-route readback without exposing URL or lease token in evidence', async () => {
   const currentJob = job();
   const result = await executeChatgptHandoffJob(currentJob, policy, {
     leaseVerifier: async () => ({ valid: true }),
@@ -143,7 +149,7 @@ test('executes a verified bounded handoff without exposing URL or lease token in
         assert.equal(input.targetUrl, conversationUrl);
         assert.match(input.message, /Recovery ID: recovery-001/);
         return {
-          finalUrl: conversationUrl,
+          finalUrl: projectConversationUrl,
           posted: true,
           alreadyPresent: false,
           responseStarted: true,

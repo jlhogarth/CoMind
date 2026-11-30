@@ -10,6 +10,9 @@ WITH available AS MATERIALIZED (
 ), evidence AS (
   SELECT b.work_key, b.status,
     count(t.event_id) FILTER (WHERE t.event_type='recovery') AS recovery_events,
+    count(t.event_id) FILTER (WHERE t.details #>> '{aedStallEvidence,kind}'='origin_request'
+      AND t.event_type='human_update' AND t.source_system='chatgpt' AND t.actor_type='human'
+      AND NULLIF(btrim(t.actor),'') IS NOT NULL AND NULLIF(btrim(t.source_ref),'') IS NOT NULL) AS typed_origin_requests,
     count(t.event_id) FILTER (WHERE t.details #>> '{aedStallEvidence,kind}'='expected_progress') AS typed_deadlines,
     count(t.event_id) FILTER (WHERE t.details #>> '{aedStallEvidence,kind}'='verified_progress') AS typed_progress,
     count(t.event_id) FILTER (WHERE t.details #>> '{aedStallEvidence,kind}'='visible_thread_readback') AS typed_thread_reads,

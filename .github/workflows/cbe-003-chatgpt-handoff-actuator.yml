@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'server/src/browser-executor/chatgpt-handoff.ts'
+      - 'server/lib/chatgpt-conversation-identity.*'
       - 'server/src/browser-executor/chatgpt-handoff-runtime.ts'
       - 'server/src/browser-executor/chatgpt-handoff-cli.ts'
       - 'server/src/browser-executor/lease.ts'

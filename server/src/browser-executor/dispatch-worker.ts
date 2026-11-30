@@ -117,10 +117,23 @@ export async function runCbeDispatch(
               AND s.details #>> '{aedStallEvidence,data,state}'='ready_for_observer_review'
               AND s.details #>> '{aedStallEvidence,data,bindingEventId}'=$6
               AND s.details #>> '{aedStallEvidence,data,conversationId}'=$7
+              AND EXISTS (
+                SELECT 1 FROM comind_pm.v_runbook_timeline r
+                WHERE r.event_id::text=s.details #>> '{aedStallEvidence,data,originRequestEventId}'
+                  AND r.project_key=$1 AND r.work_key=$2 AND r.occurred_at<=s.occurred_at
+                  AND r.event_type='human_update' AND r.source_system='chatgpt' AND r.actor_type='human'
+                  AND NULLIF(btrim(r.actor),'') IS NOT NULL AND NULLIF(btrim(r.source_ref),'') IS NOT NULL
+                  AND r.details #>> '{aedStallEvidence,kind}'='origin_request'
+                  AND r.details #>> '{aedStallEvidence,data,workKey}'=$2
+                  AND r.details #>> '{aedStallEvidence,data,bindingEventId}'=$6
+                  AND r.details #>> '{aedStallEvidence,data,conversationId}'=$7
+                  AND NULLIF(btrim(r.details #>> '{aedStallEvidence,data,userMessageId}'),'')=
+                      s.details #>> '{aedStallEvidence,data,userMessageId}'
+              )
               AND NOT EXISTS (
                 SELECT 1 FROM comind_pm.v_runbook_timeline newer
                 WHERE newer.project_key=$1 AND newer.work_key=$2 AND newer.occurred_at>s.occurred_at
-                  AND (newer.details #>> '{aedStallEvidence,kind}' IN ('verified_progress','expected_progress')
+                  AND (newer.details #>> '{aedStallEvidence,kind}' IN ('verified_progress','expected_progress','origin_request')
                     OR (newer.details #>> '{aedStallEvidence,kind}'='visible_thread_readback'
                       AND newer.details #>> '{aedStallEvidence,data,conversationId}'=$7))
               )

@@ -77,6 +77,8 @@ test('current CLEAR without explicit observer approval holds before claiming or 
       assert.deepEqual(args, [row.project_key, input.workKey, 'cbe_observed_chatgpt_wake', input.eventId,
         180, binding.bindingEventId, binding.externalConversationId, digest, row.dispatch.details.authorityRef,
         row.dispatch.details.stallEvidenceId]);
+      assert.match(sql, /r\.event_id::text=s\.details #>> '\{aedStallEvidence,data,originRequestEventId\}'/);
+      assert.match(sql, /r\.details #>> '\{aedStallEvidence,data,userMessageId\}'/);
       return { rows: [{ allowed: false }] };
     },
     async transaction() { assert.fail('observer approval must precede claim'); },

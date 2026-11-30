@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { chromium, type BrowserContext } from 'playwright';
+import { normalizeChatgptConversationUrl } from '../../lib/chatgpt-conversation-identity.js';
 import type { BrowserLeaseVerifier } from './lease.js';
 import { redactEvidence, type BrowserLeaseRef } from './policy.js';
+
+export { normalizeChatgptConversationUrl };
 
 export type ChatgptRecoveryHandoff = {
   recoveryId: string;
@@ -69,8 +72,6 @@ export type ChatgptHandoffDependencies = {
   now?: () => Date;
 };
 
-const CHATGPT_HOST = 'chatgpt.com';
-const CHATGPT_CONVERSATION_PATH = /^\/c\/[A-Za-z0-9_-]+\/?$/;
 const MAX_FIELD_CHARS = 1000;
 
 class ChatgptHandoffError extends Error {
@@ -117,20 +118,6 @@ export function handoffResponseObserved(input: string | { recoveryMarker: string
     if (role === 'assistant' && messages[i].textContent?.trim()) return true;
   }
   return false;
-}
-
-export function normalizeChatgptConversationUrl(value: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'https:' || url.hostname !== CHATGPT_HOST) return null;
-  if (url.username || url.password) return null;
-  if (!CHATGPT_CONVERSATION_PATH.test(url.pathname)) return null;
-  const path = url.pathname.endsWith('/') ? url.pathname.slice(0, -1) : url.pathname;
-  return `https://${CHATGPT_HOST}${path}`;
 }
 
 function handoffFieldsValid(handoff: ChatgptRecoveryHandoff): boolean {

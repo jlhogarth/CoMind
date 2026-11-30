@@ -71,6 +71,7 @@ try {
       requests.push({ path, body: request.postDataJSON(), authorization: request.headers().authorization });
       if (path === "/auth/v1/verify") return route.fulfill({ contentType: "text/html", body: "<h1>Synthetic link verification</h1>" });
       if (path === "/auth/v1/otp") return route.fulfill({ json: {} });
+      if (path === "/auth/v1/logout") return route.fulfill({ status: 204 });
       if (path === "/auth/v1/user") return route.fulfill({ json: user });
       if (path === "/rest/v1/rpc/operator_agent_operations") {
         assert.equal(request.headers().authorization, `Bearer ${accessToken}`);
@@ -126,6 +127,8 @@ try {
 
   const accepted = await contextFor({ signedIn: true });
   await accepted.page.getByRole("heading", { name: "Approval inbox" }).waitFor();
+  await accepted.page.getByText("Authorized Test operator. Agent operations readback succeeded.", { exact: true }).waitFor();
+  await accepted.page.getByRole("button", { name: "Sign out" }).waitFor();
   await accepted.page.getByRole("heading", { name: "Brainstorming intake" }).waitFor();
   await accepted.page.getByText("healthy", { exact: true }).waitFor();
   await accepted.page.getByText(/needs review/).waitFor();
@@ -148,14 +151,20 @@ try {
   assert.ok(await accepted.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "Mobile layout overflows");
   await accepted.page.reload();
   await accepted.page.getByRole("heading", { name: "Approval inbox" }).waitFor();
+  await accepted.page.getByText("Authorized Test operator. Agent operations readback succeeded.", { exact: true }).waitFor();
+  await accepted.page.getByRole("button", { name: "Sign out" }).click();
+  await accepted.page.getByRole("button", { name: "Continue with Google" }).waitFor();
+  await accepted.page.getByRole("button", { name: "Send sign-in link" }).waitFor();
+  assert.equal(await accepted.page.getByRole("heading", { name: "Approval inbox" }).count(), 0);
   await accepted.context.close();
 
   const rejected = await contextFor({ signedIn: true, denied: true });
   await rejected.page.getByText("Agent operations requires an authorized Test operator.", { exact: true }).waitFor();
+  assert.equal(await rejected.page.getByText("Authorized Test operator. Agent operations readback succeeded.", { exact: true }).count(), 0);
   assert.equal(await rejected.page.getByRole("heading", { name: "Approval inbox" }).count(), 0);
   assert.equal(await rejected.page.getByRole("heading", { name: "Brainstorming intake" }).count(), 0);
   await rejected.context.close();
-  console.log("PASS synthetic browser contract: email request, signed-in panels, reload, denied identity, retry, disposition and mobile layout");
+  console.log("PASS synthetic browser contract: email request, authorized readback, reload, sign-out, denied identity, retry, disposition and mobile layout");
 } finally {
   await browser?.close();
   server.kill("SIGTERM");

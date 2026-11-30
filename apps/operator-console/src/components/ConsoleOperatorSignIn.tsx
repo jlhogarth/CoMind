@@ -41,9 +41,25 @@ export function ConsoleOperatorSignIn() {
     }
   }
 
+  async function signOut() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await getBrowserSupabaseClient().auth.signOut();
+      if (error) throw error;
+      window.sessionStorage.removeItem(CONSOLE_OAUTH_RETURN_KEY);
+      setSignedIn(false);
+    } catch {
+      setMessage("Could not sign out. Try again before switching accounts.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!testProject) return null;
   return <div className="console-operator-auth" aria-label="Console Test sign-in">
-    {signedIn ? <span>Supabase Test session active. Operator access is checked separately.</span> :
+    {signedIn ? <><span>Supabase Test session active. Operator access is checked separately.</span>{" "}
+      <button type="button" onClick={() => void signOut()} disabled={busy}>Sign out</button></> :
       <button type="button" onClick={() => void signIn()} disabled={busy}>Continue with Google</button>}
     {message && <span role="status">{message}</span>}
   </div>;

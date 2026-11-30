@@ -166,6 +166,7 @@ export function AgentOperations() {
         <button className="hud-refresh">Complete sign-in</button>
       </form>
     </details>}
+    {signedInUser && snapshot && <p role="status">Authorized Test operator. Agent operations readback succeeded.</p>}
     {snapshot && <>
       <p>Persistent Test worker {snapshot.worker ? <strong>{snapshot.worker.state}</strong> : "has no recorded heartbeat"}.
         {snapshot.worker && <> Last completed cycle {dateTime(snapshot.worker.completed_at)}.</>}</p>

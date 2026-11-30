@@ -374,7 +374,7 @@
       "independentReceipt": "Separate verifier process found five expected canonical verification events, one primary and one concurrent event, zero held-operation writes; local database stop and closed listener independently verified.",
       "evidenceUrls": [
         "https://github.com/jlhogarth/CoMind/issues/598",
-        "https://github.com/jlhogarth/CoMind/blob/issue-598-process-acceptance-closeout/docs/evidence/aed-approval-process-proof-20261130.jsonl"
+        "https://github.com/jlhogarth/CoMind/blob/d650e8d2a8a7dcd2a3263d9a4d8dd50e0af7f30a/docs/evidence/aed-approval-process-proof-20261130.jsonl"
       ],
       "verifiedAt": "2026-11-30",
       "lastObservedDate": "2026-11-30",

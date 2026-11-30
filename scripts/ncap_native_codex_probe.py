@@ -97,7 +97,10 @@ def main():
             fields = ("approvalPolicy", "approvalsReviewer", "sandbox", "cwd")
             evidence["settings_preserved"] = all(k in start and k in resumed and start[k] == resumed[k] for k in fields)
             evidence["stage"] = "checkpoint_readback"
-            page = rpc(p, 5, "thread/items/list", {"threadId": ident})
+            if mode == "legacy":
+                page = rpc(p, 5, "thread/read", {"threadId": ident, "includeTurns": True})
+            else:
+                page = rpc(p, 5, "thread/items/list", {"threadId": ident})
             evidence["checkpoint_visible_in_items_view"] = marker in json.dumps(page)
             evidence["checkpoint_retained_after_restart"] = marker in saved[0].read_text()
             # Raw injected context need not be a visible turn item. Ask a fresh

@@ -100,6 +100,9 @@ def main():
             forked = rpc(p, 6, "thread/fork", {"threadId": ident, "excludeTurns": True})
             fork_id = forked["thread"]["id"]
             evidence["independent_fork_identity"] = fork_id != ident
+            rpc(p, 7, "thread/inject_items", {"threadId": fork_id, "items": [
+                {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "NCAP-600-CONSUMER-FLUSH:" + fork_id}]}]})
             deadline = time.monotonic() + 5
             copies = []
             while time.monotonic() < deadline:

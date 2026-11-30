@@ -15,6 +15,7 @@ on:
       - 'db/migrations/verify_20261130_003_ncap_test_dispatch_recovery.sql'
       - 'server/scripts/ncap-test-dispatch-race.mjs'
       - 'server/scripts/ncap-recover-test-settlements.mjs'
+      - 'server/scripts/ncap-test-hosted-http.mjs'
       - 'scripts/test_ncap_001_transaction_admission.sh'
       - 'server/src/routes/assistant.ts'
       - 'server/test/assistant-routes.test.mjs'

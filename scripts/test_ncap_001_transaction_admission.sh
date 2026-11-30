@@ -53,9 +53,7 @@ DECLARE
   v_proposal uuid;
   v_request uuid;
   v_decision uuid;
-  v_execution uuid;
-  v_reservation bigint;
-  v_epoch bigint;
+  v_case record;
   v_denied boolean;
 BEGIN
   SELECT project_id,org_id INTO v_project,v_org FROM comind.cm_project
@@ -71,52 +69,59 @@ BEGIN
     VALUES ('ncap.test.cash.'||replace(gen_random_uuid()::text,'-',''),
       'Isolated Test cash approval','admit','paid_api_proposal','C2','moderate',true,'ncap.test')
     RETURNING capability_id INTO v_capability;
-  INSERT INTO public.comind_workflow_cost_envelopes
-    (objective,environment,soft_limit_amount,hard_limit_amount,
-     permitted_provider_codes,stop_conditions,status)
-    VALUES ('Synthetic NCAP concurrent Test scope','test',8,10,
-      '["openai"]'::jsonb,'["stop after two"]'::jsonb,'authorized')
-    RETURNING id INTO v_envelope;
-  INSERT INTO comind.cm_conversation (org_id,project_id,source,title)
-    VALUES(v_org,v_project,'synthetic_ncap_ci','Synthetic NCAP settlement conversation')
-    RETURNING conv_id INTO v_conversation;
-  SELECT comind.cm_bind_budget_authority_envelope(
-    v_envelope,'conversation',v_project,NULL,NULL,NULL,v_conversation) INTO v_binding;
-  INSERT INTO comind.cm_paid_api_access_proposal
-    (project_id,purpose,expected_benefit,success_criteria,provider_id,model_or_service,
-     pricing_source_url,pricing_verified_at,pricing_snapshot,expected_cost,max_spend,
-     max_requests,max_input_tokens,max_output_tokens,max_total_tokens,max_tool_calls,
-     max_retries,stop_conditions,proposal_status)
-    VALUES(v_project,'Synthetic NCAP Test','Verify shared admission',
-      '["one of two admitted"]'::jsonb,v_provider,'synthetic-model',
-      'https://example.invalid/ncap-fixture',clock_timestamp(),
-      '{"synthetic":true}'::jsonb,0,10,2,1000,1000,2000,0,0,
-      '["bounded Test"]'::jsonb,'draft')
-    RETURNING proposal_id INTO v_proposal;
-  INSERT INTO comind.cm_foundry_authorization_request
-    (requesting_actor_id,capability_id,project_id,authority_level,environment,
-     target_kind,target_ref,reason,status,expires_at)
-    VALUES(v_person,v_capability,v_project,'C2','isolated','paid_api_proposal',
-      v_proposal::text,'Synthetic Test only','approved',clock_timestamp()+interval '1 hour')
-    RETURNING authorization_request_id INTO v_request;
-  INSERT INTO comind.cm_foundry_authorization_decision
-    (authorization_request_id,decision,decided_by_actor_id,decision_basis,effective_until)
-    VALUES(v_request,'approved',v_person,'Synthetic bounded approval',clock_timestamp()+interval '1 hour')
-    RETURNING authorization_decision_id INTO v_decision;
-  UPDATE comind.cm_paid_api_access_proposal SET
-    proposal_status='approved',authorization_request_id=v_request,
-    authorization_decision_id=v_decision,approved_at=clock_timestamp(),
-    approval_expires_at=clock_timestamp()+interval '1 hour',
-    approval_source_system='synthetic_ci',approval_source_ref='ncap-ci'
-    WHERE proposal_id=v_proposal;
-  INSERT INTO comind.cm_ncap_test_control
-    (proposal_id,binding_id,authorization_decision_id,scope_kind,funding_kind,
-     api_organization_id,api_project_id,max_request_usd,max_parallel,
-     starts_at,expires_at)
-    VALUES(v_proposal,v_binding,v_decision,'group','cash',
-     'synthetic-org','synthetic-project',6,2,
-     clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes');
-  INSERT INTO public.ncap_ci_fixture VALUES('race',v_proposal);
+  FOR v_case IN SELECT * FROM (VALUES
+    ('race','synthetic-model','group',10.00,6.00,2),
+    ('hosted-http','gpt-6-luna','single',0.01,0.01,1)
+  ) AS cases(name,model,scope_kind,cap,request_cap,request_limit)
+  LOOP
+    INSERT INTO public.comind_workflow_cost_envelopes
+      (objective,environment,soft_limit_amount,hard_limit_amount,
+       permitted_provider_codes,stop_conditions,status)
+      VALUES ('Synthetic NCAP Test ' || v_case.name,'test',v_case.cap*0.8,v_case.cap,
+        '["openai"]'::jsonb,'["stop at Test scope limit"]'::jsonb,'authorized')
+      RETURNING id INTO v_envelope;
+    INSERT INTO comind.cm_conversation (org_id,project_id,source,title)
+      VALUES(v_org,v_project,'synthetic_ncap_ci','Synthetic NCAP Test ' || v_case.name)
+      RETURNING conv_id INTO v_conversation;
+    SELECT comind.cm_bind_budget_authority_envelope(
+      v_envelope,'conversation',v_project,NULL,NULL,NULL,v_conversation) INTO v_binding;
+    INSERT INTO comind.cm_paid_api_access_proposal
+      (project_id,purpose,expected_benefit,success_criteria,provider_id,model_or_service,
+       pricing_source_url,pricing_verified_at,pricing_snapshot,expected_cost,max_spend,
+       max_requests,max_input_tokens,max_output_tokens,max_total_tokens,max_tool_calls,
+       max_retries,stop_conditions,proposal_status)
+      VALUES(v_project,'Synthetic NCAP Test','Verify scoped admission',
+        '["verify the exact synthetic scope"]'::jsonb,v_provider,v_case.model,
+        'https://example.invalid/ncap-fixture',clock_timestamp(),
+        '{"synthetic":true}'::jsonb,0,v_case.cap,v_case.request_limit,1000,1000,2000,0,0,
+        '["bounded Test"]'::jsonb,'draft')
+      RETURNING proposal_id INTO v_proposal;
+    INSERT INTO comind.cm_foundry_authorization_request
+      (requesting_actor_id,capability_id,project_id,authority_level,environment,
+       target_kind,target_ref,reason,status,expires_at)
+      VALUES(v_person,v_capability,v_project,'C2','isolated','paid_api_proposal',
+        v_proposal::text,'Synthetic Test only','approved',clock_timestamp()+interval '1 hour')
+      RETURNING authorization_request_id INTO v_request;
+    INSERT INTO comind.cm_foundry_authorization_decision
+      (authorization_request_id,decision,decided_by_actor_id,decision_basis,effective_until)
+      VALUES(v_request,'approved',v_person,'Synthetic bounded approval',clock_timestamp()+interval '1 hour')
+      RETURNING authorization_decision_id INTO v_decision;
+    UPDATE comind.cm_paid_api_access_proposal SET
+      proposal_status='approved',authorization_request_id=v_request,
+      authorization_decision_id=v_decision,approved_at=clock_timestamp(),
+      approval_expires_at=clock_timestamp()+interval '1 hour',
+      approval_source_system='synthetic_ci',approval_source_ref='ncap-ci'
+      WHERE proposal_id=v_proposal;
+    INSERT INTO comind.cm_ncap_test_control
+      (proposal_id,binding_id,authorization_decision_id,scope_kind,funding_kind,
+       api_organization_id,api_project_id,max_request_usd,max_parallel,
+       starts_at,expires_at)
+      VALUES(v_proposal,v_binding,v_decision,v_case.scope_kind,'cash',
+       'synthetic-org','synthetic-project',v_case.request_cap,v_case.request_limit,
+       clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes');
+    INSERT INTO public.ncap_ci_fixture VALUES(v_case.name,v_proposal);
+  END LOOP;
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'race';
 
   -- Denials must leave no paid reservation, execution or claim.
   v_denied := false;
@@ -276,3 +281,4 @@ BEGIN
 END;
 $$;
 SQL
+node "${repository_root}/server/scripts/ncap-test-hosted-http.mjs"

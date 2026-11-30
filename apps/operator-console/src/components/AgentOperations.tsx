@@ -153,6 +153,7 @@ export function AgentOperations() {
   return <section aria-labelledby="agent-operations">
     <h2 id="agent-operations">Agent operations</h2>
     {message && <p role="status">{message}</p>}
+    {!signedInUser && <p>Use Continue with Google above. Email sign-in remains available if Google is unavailable.</p>}
     {!signedInUser && <form onSubmit={signIn}>
       <label>Test operator email <input type="email" name="email" required /></label>{" "}
       <button className="hud-refresh" disabled={sending}>Send sign-in link</button>

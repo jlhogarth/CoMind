@@ -128,6 +128,10 @@ try {
   const accepted = await contextFor({ signedIn: true });
   await accepted.page.getByRole("heading", { name: "Approval inbox" }).waitFor();
   await accepted.page.getByText("Authorized Test operator. Agent operations readback succeeded.", { exact: true }).waitFor();
+  assert.ok(await accepted.page.getByRole("heading", { name: "Agent operations" }).evaluate(element => {
+    const history = [...document.querySelectorAll("h2")].find(item => item.textContent?.includes("scout"));
+    return Boolean(history && (element.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING));
+  }), "Operator status must precede the execution-history cards on mobile");
   await accepted.page.getByRole("button", { name: "Sign out" }).waitFor();
   await accepted.page.getByRole("heading", { name: "Brainstorming intake" }).waitFor();
   await accepted.page.getByText("healthy", { exact: true }).waitFor();

@@ -49,6 +49,7 @@ export default function AgentWorkPage() {
         <p>Where specialists worked, their latest recorded phase, and which claims need review.</p></div>
         <button className="hud-refresh" onClick={() => setRefresh(value => value + 1)}>Refresh</button></div>
       <div className="hud-data-note" role="status">Specialist execution history covers bounded Supabase Test runs.</div>
+      <AgentOperations />
       {error && <div className="hud-read-error" role="alert">{error}</div>}
       {snapshot && <div className="hud-data-note">Latest {snapshot.coverage_limit}. Snapshot {timestamp(snapshot.generated_at)}. Source: Foundry lease and AGCOL evidence.</div>}
       {snapshot?.work.length === 0 && <p>No AGCOL Test runs were recorded within this source coverage.</p>}
@@ -83,7 +84,6 @@ export default function AgentWorkPage() {
           </details>
         </article>)}
       </div>
-      <AgentOperations />
     </section>
   </main>;
 }

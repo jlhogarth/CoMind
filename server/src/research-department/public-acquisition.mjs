@@ -79,7 +79,7 @@ export function minimizePublicMetadataResponse(body, maxItems = 3) {
   }) } };
 }
 
-export async function readPublicMetadataResponse(response, maxItems = 3) {
+export async function readBoundedProviderJSON(response) {
   let body;
   try {
     const declared = response.headers?.get?.('content-length');
@@ -113,7 +113,11 @@ export async function readPublicMetadataResponse(response, maxItems = 3) {
     if (['TimeoutError','AbortError'].includes(error?.name)) throw new ResearchGateError('PROVIDER_TIMEOUT');
     throw new ResearchGateError('INVALID_PROVIDER_RESPONSE');
   }
-  return minimizePublicMetadataResponse(body, maxItems);
+  return body;
+}
+
+export async function readPublicMetadataResponse(response, maxItems = 3) {
+  return minimizePublicMetadataResponse(await readBoundedProviderJSON(response), maxItems);
 }
 
 export function verifyPublicMetadataCache(raw, expectedDigest, expectedUrl, now = new Date()) {

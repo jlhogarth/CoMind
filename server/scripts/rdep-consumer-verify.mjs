@@ -68,6 +68,34 @@ try {
   assert.equal(partialRead.rows[0].notes?.rdepPartialRecovery?.concurrentAcceptance,false);
   assert.equal(partialRead.rows[0].notes?.rdepPartialRecovered?.originalConcurrencyAccepted,false);
   assert.equal(partialRead.rows[0].notes?.rdepPartialRecovered?.refId,partialRead.rows[0].ref_id);
+  // Independently decode page bytes, lineage and metadata cardinality rather
+  // than trusting producer summaries or invoking the producer's verifier.
+  const paged=await client.query(`SELECT status,projection_status,notes->'rdepPagination' AS checkpoint
+    FROM comind_pm.pm_research_sessions WHERE project_id=$1::uuid AND session_key=$2`,
+    ['ff0189b5-6733-4ef9-b6ed-e9729c3cd54f','RDEP-001-CROSSREF-PAGES-20261130']);
+  assert.equal(paged.rows.length,1);
+  const pages=paged.rows[0].checkpoint;
+  assert.equal(pages.version,1);assert.equal(pages.complete,true);assert.equal(pages.sourceIngestionAccepted,false);
+  assert.equal(pages.pages.length,2);
+  let expectedCursor='*';const discovered=[];const pageFrames=[];
+  for(const [ordinal,p]of pages.pages.entries()) {
+    assert.equal(createHash('sha256').update(p.raw).digest('hex'),p.digest);
+    const frame=JSON.parse(p.raw);pageFrames.push(frame);
+    assert.equal(frame.ordinal,ordinal);assert.equal(frame.requestCursor,expectedCursor);
+    const url=new URL(frame.url);assert.equal(url.origin+url.pathname,'https://api.crossref.org/works');
+    assert.equal(url.searchParams.get('query'),'durable workflows interruption recovery asynchronous agent messaging');
+    assert.equal(url.searchParams.get('rows'),'2');assert.equal(url.searchParams.get('select'),'DOI,title,publisher,type');
+    assert.equal(url.searchParams.get('filter'),'type:journal-article');
+    assert.equal(url.searchParams.get('cursor'),expectedCursor);
+    assert.equal(frame.rights,'unknown_metadata_only');assert.equal(frame.items.length,2);
+    for(const item of frame.items){assert.deepEqual(Object.keys(item).sort(),['DOI','publisher','title','type']);
+      assert.match(item.DOI,/^10\.\d{4,9}\//);assert.ok(Array.isArray(item.title)&&typeof item.title[0]==='string');
+      assert.ok(['standard','journal-article','proceedings-article'].includes(item.type));discovered.push(item.DOI);}
+    assert.equal(typeof frame.nextCursor,'string');expectedCursor=frame.nextCursor;
+  }
+  assert.equal(new Set(discovered).size,4);
+  assert.ok(paged.rows[0].status==='open'&&paged.rows[0].projection_status==='pending'
+    ||paged.rows[0].status==='complete'&&paged.rows[0].projection_status==='synced');
   await client.query('COMMIT');
   process.stdout.write(JSON.stringify({
     receipt: 'RDEP-001_PM_CONSUMER_ACK',
@@ -78,6 +106,9 @@ try {
     doi: received.document_identifier, refId: received.ref_id, consumerLinkId: received.link_id,
     sourceProofRunId: received.proof.runId, sourceProofHead: received.proof.head,
     deliveryCount: 1, canonicalRefCount: 1, sessionStatus: received.status }) + '\n');
+  process.stdout.write(JSON.stringify({receipt:'RDEP-001_PAGINATION_CONSUMER_ACK',pageCount:2,uniqueMetadataCount:4,
+    originalProducer:pageFrames[0].producer,digests:pages.pages.map(p=>p.digest),
+    sessionStatus:paged.rows[0].status,projectionStatus:paged.rows[0].projection_status,sourceIngestionAccepted:false})+'\n');
 } catch (error) {
   await client.query('ROLLBACK');
   throw error;

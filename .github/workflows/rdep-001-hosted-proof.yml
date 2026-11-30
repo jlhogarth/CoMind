@@ -4,11 +4,13 @@ on:
     branches: [main]
     paths:
       - 'server/src/research-department/public-acquisition.mjs'
+      - 'server/src/research-department/public-pagination.mjs'
       - 'server/scripts/rdep-hosted-proof.mjs'
       - 'server/scripts/rdep-consumer-verify.mjs'
       - 'server/scripts/rdep-hosted-context.mjs'
       - 'server/scripts/rdep-new-source-proof.mjs'
       - 'server/scripts/rdep-adversarial-proof.mjs'
+      - 'server/scripts/rdep-pagination-proof.mjs'
       - '.github/workflows/rdep-001-hosted-proof.yml'
       - 'db/migrations/20261129_001_rdep_001_provider_registry_doi_identity.sql'
       - 'db/migrations/20261129_002_rdep_001_pm_delivery_identity.sql'
@@ -95,6 +97,21 @@ jobs:
           node scripts/rdep-hosted-proof.mjs interrupt
           result=$?
           test "$result" -eq 75
+      - name: Require durable first-page interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-pagination-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume next page from canonical cursor checkpoint
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-pagination-proof.mjs resume
       - name: Resume from canonical Test state
         working-directory: server
         env:

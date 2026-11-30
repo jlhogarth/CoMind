@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "../../lib/supabase/browser";
 import { tokenFromTestEmailLink, type TestEmailLinkType } from "../../lib/ger-005-test/verification-link";
 import { currentTestConsent, confirmTestConsentWrite, type TestConsentDecision } from "../../lib/ger-005-test/consent-readback";
+import styles from "./sign-in.module.css";
 
 const TEST_PROJECT_URL = "https://sbgfuanxiqepcoboxzcl.supabase.co";
 const PURPOSE = "digital-twin-synthetic-test";
@@ -23,11 +24,13 @@ export default function Ger005TestConsentPage() {
   const [current, setCurrent] = useState<TestConsentDecision | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const refreshGeneration = useRef(0);
   const available = process.env.NEXT_PUBLIC_SUPABASE_URL === TEST_PROJECT_URL;
   const canResetPassword = recoverySubject !== null && signedSubject === recoverySubject;
 
   useEffect(() => {
+    setMounted(true);
     if (!available) return;
     const client = getBrowserSupabaseClient();
     async function refresh() {
@@ -78,20 +81,23 @@ export default function Ger005TestConsentPage() {
           emailRedirectTo: consentReturnUrl(),
         },
       });
-      setMessage(result.error?.message ?? "Check your email for the sign-in link, then return here.");
+      setMessage(result.error
+        ? result.error.status === 429
+          ? "The Test email limit was reached. Use the newest email already received or wait before requesting another."
+          : "The Test sign-in email could not be sent."
+        : "Check your email for the newest CoMind Test sign-in link.");
     } catch { setSignedSubject(null); setCurrent(null); setMessage("Test request could not be verified. Refresh before trying again."); }
     finally { setBusy(false); }
   }
 
-  async function signInWithPassword() {
+  async function signInWithPassword(accountEmail: string, secret: string) {
     ++refreshGeneration.current;
     setBusy(true); setMessage("");
     setSignedSubject(null); setCurrent(null);
-    const secret = password;
     setPassword("");
     try {
       const client = getBrowserSupabaseClient();
-      const result = await client.auth.signInWithPassword({ email: email.trim(), password: secret });
+      const result = await client.auth.signInWithPassword({ email: accountEmail, password: secret });
       if (result.error) {
         setMessage(result.error.code === "invalid_credentials"
           ? "CoMind Test could not sign in with those details. You can use an email link or reset the Test password below."
@@ -208,16 +214,19 @@ export default function Ger005TestConsentPage() {
     finally { setBusy(false); }
   }
 
-  return <main style={{ maxWidth: 640, margin: "2rem auto", padding: "1rem" }}>
+  return <main className={styles.page}>
     <h1>GER-005 fictional Test consent</h1>
     <p>This decision covers only the purpose <strong>{PURPOSE}</strong> for the synthetic Test actor bound to your signed-in account. It does not authorize real personal data, Production, or inferred identity claims.</p>
     {!available ? <p>Unavailable outside the verified CoMind Test project.</p> : recoverySubject ? <>
       <h2>Reset your CoMind Test password</h2>
-      {!canResetPassword ? <p role="status">Checking the signed Test account.</p> : <>
+      {!canResetPassword ? <p role="status">Checking the signed Test account.</p> : <form method="post" className={styles.form} onSubmit={event => {
+        event.preventDefault();
+        if (!busy && newPassword) void updatePassword();
+      }}>
         <label htmlFor="ger005-new-password">New Test password</label>{" "}
-        <input id="ger005-new-password" type="password" autoComplete="new-password" value={newPassword} onChange={event => setNewPassword(event.target.value)} />{" "}
-        <button type="button" disabled={busy || !newPassword} onClick={() => void updatePassword()}>Save new Test password</button>
-      </>}
+        <input id="ger005-new-password" name="new-password" type="password" autoComplete="new-password" enterKeyHint="done" required value={newPassword} onChange={event => setNewPassword(event.target.value)} />
+        <button type="submit" disabled={busy}>Save new Test password</button>
+      </form>}
     </> : signedSubject ? <>
       <p>Current decision: <strong>{current?.decision ?? "none"}</strong></p>
       {current && <p>Recorded {new Date(current.decided_at).toLocaleString()}. Evidence event: {current.event_id}</p>}
@@ -225,12 +234,23 @@ export default function Ger005TestConsentPage() {
       <button type="button" disabled={busy} onClick={() => void decide("deny")}>Deny or revoke</button>
     </> : <>
       <h2>Sign in to the Test account</h2>
-      <label htmlFor="ger005-email">Existing Test account email</label>{" "}
-      <input id="ger005-email" type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} />{" "}
-      <p>Use the password created for this CoMind Test account.</p>
-      <label htmlFor="ger005-password">Test account password</label>{" "}
-      <input id="ger005-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} />{" "}
-      <button type="button" disabled={busy || !email.trim() || !password} onClick={() => void signInWithPassword()}>Sign in with password</button>
+      <form method="post" className={styles.form} onSubmit={event => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        const accountEmail = fields.get("username");
+        const secret = fields.get("password");
+        if (!busy && typeof accountEmail === "string" && accountEmail.trim() && typeof secret === "string" && secret) {
+          setEmail(accountEmail.trim());
+          event.currentTarget.reset();
+          void signInWithPassword(accountEmail.trim(), secret);
+        }
+      }}>
+        <label htmlFor="ger005-email">Existing Test account email</label>
+        <input id="ger005-email" name="username" type="email" autoComplete="username" inputMode="email" autoCapitalize="none" spellCheck={false} enterKeyHint="next" required disabled={!mounted} value={email} onChange={event => setEmail(event.target.value)} />
+        <label htmlFor="ger005-password">CoMind Test password</label>
+        <input id="ger005-password" name="password" type="password" autoComplete="current-password" enterKeyHint="go" required disabled={!mounted} value={password} onChange={event => setPassword(event.target.value)} />
+        <button type="submit" disabled={!mounted || busy}>Sign in with password</button>
+      </form>
       <details>
         <summary>Email sign-in or reset password</summary>
         <p>Request one link, then open the newest email once on this device. Older links cannot be reused. The Test email sender allows only two messages per hour across the project.</p>
@@ -238,9 +258,14 @@ export default function Ger005TestConsentPage() {
         <button type="button" disabled={busy || !email.trim()} onClick={() => void requestPasswordReset()}>Send password reset link</button>
         <p>If your email opens a different browser, copy the newest link without opening it and paste it here.</p>
         <label><input type="checkbox" checked={usingRecoveryLink} onChange={event => setUsingRecoveryLink(event.target.checked)} /> This is a password reset link</label>
-        <label htmlFor="ger005-verification">Unopened CoMind Test email link</label>{" "}
-        <input id="ger005-verification" type="password" autoComplete="off" value={verificationLink} onChange={event => setVerificationLink(event.target.value)} />{" "}
-        <button type="button" disabled={busy || !verificationLink.trim()} onClick={() => void completeEmailLink()}>Verify unopened link</button>
+        <form method="post" className={styles.form} onSubmit={event => {
+          event.preventDefault();
+          if (!busy && verificationLink.trim()) void completeEmailLink();
+        }}>
+          <label htmlFor="ger005-verification">Unopened CoMind Test email link</label>
+          <input id="ger005-verification" name="verification-link" type="password" autoComplete="off" inputMode="url" enterKeyHint="go" required disabled={!mounted} value={verificationLink} onChange={event => setVerificationLink(event.target.value)} />
+          <button type="submit" disabled={!mounted || busy}>Verify unopened link</button>
+        </form>
       </details>
     </>}
     {message && <p role="status">{message}</p>}

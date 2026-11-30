@@ -59,6 +59,9 @@ class LivingProof(unittest.TestCase):
                         ("strategic", "technical", "public")]
             for item in rendered:
                 self.assertIn(MANIFEST["sources"][0]["approved_excerpt"], item["content"])
+                self.assertIn(MANIFEST["audience_copy"][item["audience"]], item["content"])
+                self.assertTrue(all(copy not in item["content"] for audience, copy in MANIFEST["audience_copy"].items()
+                                    if audience != item["audience"]))
                 self.assertEqual(item["mode"], "L1")
                 self.assertEqual(item["verification"], "deterministic_source_excerpt")
             self.assertTrue(doc.render(PUBLIC, "public", depth=2)["cache_hit"])
@@ -100,6 +103,14 @@ class LivingProof(unittest.TestCase):
         self.assertNotEqual(first["cache_key"], LivingDocument(changed, ROOT).render(PUBLIC, "technical")["cache_key"])
         with self.assertRaises(ValueError):
             doc.render(PUBLIC, "technical", language="fr")
+
+    def test_source_class_denial_before_read_for_internal_audience(self):
+        manifest = copy.deepcopy(MANIFEST)
+        manifest["sources"][0]["classification"] = "restricted"
+        doc = LivingDocument(manifest, ROOT)
+        with patch.object(doc, "_read", side_effect=AssertionError("retrieval occurred")):
+            with self.assertRaises(PermissionError):
+                doc.render(PUBLIC, "technical")
 
 
 if __name__ == "__main__":

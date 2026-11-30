@@ -17,6 +17,11 @@
     "technical",
     "public"
   ],
+  "audience_copy": {
+    "strategic": "CoMind is designed to help people build on prior thinking over time. Memory and conversation history support continuity, while governance and provenance help teams understand the basis for decisions. The platform also supports exploration of human-centered digital twins.",
+    "technical": "CoMind brings memory, conversation history, provenance, and governed reasoning into one platform. Memory and conversation history provide prior context. Provenance records where information came from. These capabilities support persistent cognition and human-centered digital twin development.",
+    "public": "CoMind is an AI platform designed to help people pick up where they left off. It uses conversation history and memory to keep earlier ideas in view and makes their sources easier to trace. It also supports work on digital models centered on people."
+  },
   "classification": "public",
   "disclosure": {
     "public_safe_only": true,
@@ -24,11 +29,12 @@
   },
   "structure": [
     "title",
+    "audience copy",
     "approved excerpt",
     "optional source inspection"
   ],
   "style_version": "CoMind Recursive Elegance v1.0.2",
-  "template_version": "living-documents-L1-v1",
+  "template_version": "living-documents-L1-v2",
   "policy_version": "GAM-001-v1",
   "renderers": [
     "L0",

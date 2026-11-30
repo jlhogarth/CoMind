@@ -47,13 +47,19 @@ class LivingDocument:
             raise ValueError("invalid_audience")
         if "L1" not in manifest["renderers"]:
             raise ValueError("no_deterministic_renderer")
+        if "audience_copy" in manifest:
+            editions = manifest["audience_copy"]
+            if (not isinstance(editions, dict) or set(editions) != set(manifest["audiences"]) or
+                    any(not isinstance(copy, str) or not copy.strip() for copy in editions.values())):
+                raise ValueError("invalid_audience_copy")
 
     def _authorize(self, reader: Reader, audience: str) -> None:
         m = self.manifest
         if (not reader.subject or not reader.scope_revision or
                 audience not in m["audiences"] or
                 m["classification"] not in reader.allowed_classes or
-                any(s["id"] not in reader.allowed_sources for s in m["sources"]) or
+                any(s["id"] not in reader.allowed_sources or s["classification"] not in reader.allowed_classes
+                    for s in m["sources"]) or
                 (audience == "public" and
                  (m["classification"] != "public" or
                   any(s["classification"] != "public" for s in m["sources"])))):
@@ -95,15 +101,17 @@ class LivingDocument:
         if key in self.cache:
             self.events.append({"event": "cache_hit", "key": key, "avoided_generation_usd": 0})
             return {**deepcopy(self.cache[key]), "cache_hit": True}
-        # Public manifests contain only separately reviewed public-safe sources. The L1
-        # proof renders one approved passage without sending source bytes to a provider.
+        # Audience copy comes from the versioned manifest. Keep the approved source
+        # excerpt visible so each edition can be checked against the same facts.
         passage = sources[0]["content"].split("\n\n", 1)[0].strip()
         headings = {"strategic": "Strategic and Intellectual",
                     "technical": "Technical and Operational",
                     "public": "Public and Informational"}
         detail = "\n\n## Source inspection\n" + "\n".join(
             f"- {s['id']} @ {s['revision']} (SHA-256: {s['sha256']})" for s in sources) if depth >= 2 else ""
-        text = f"# {m['family']} | {headings[audience]}\n\n{passage}{detail}\n"
+        copy = m.get("audience_copy", {}).get(audience)
+        body = f"{copy}\n\n## Approved source excerpt\n\n{passage}" if copy else passage
+        text = f"# {m['family']} | {headings[audience]}\n\n{body}{detail}\n"
         result = {"document_id": m["document_id"], "audience": audience, "mode": "L1",
                   "manifest_sha256": digest(canonical(m)),
                   "content": text, "sha256": digest(text.encode()), "source_revisions":

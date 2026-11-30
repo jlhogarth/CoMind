@@ -8,7 +8,7 @@ CoMind's custom builds are the default for presentations. Living Documents manag
 
 The stable identity `comind.public.platform-overview` belongs to CoMind, independent of renderer. Its source is the public repository README at the recorded revision and SHA-256; only the explicitly approved platform overview sentence is rendered. The manifest contains classification, audiences, disclosure, source revision, structure, style and template versions, renderers, approval and verification, cache, freshness, and snapshot policies. The local engine checks caller-supplied reader permissions before it reads bytes, verifies the source digest on every request, partitions cache by reader and scope revision, and keeps immutable snapshots separate from cache. Authenticated production identity and authorization resolution must be supplied by CoMind's existing auth service before this engine is ever hosted. A caller-controlled `Reader` is not proof of authentication.
 
-The local passage is identical across audiences by design; headings and optional source inspection provide the first progressive depth level. This establishes factual consistency without claiming tailored AI composition. The `L0` manifest permission names reuse as an architectural mode; this implementation runs `L1` only. L2 provider composition, streaming, section regeneration, translation, export through DocuForge, signed record retention, and L3 Gamma are unbound. Do not expose this demonstration as a live Reading Room feature.
+The Test manifest now contains distinct strategic, technical and public copy. Each edition retains the same approved source excerpt, with optional source inspection at greater depth. The copy is curated in the manifest and rendered locally. The `L0` manifest permission names reuse as an architectural mode; this implementation runs `L1` only. L2 provider composition, streaming, section regeneration, translation, export through DocuForge, signed record retention, and L3 Gamma are unbound. Do not expose this demonstration as a live Reading Room feature.
 
 ## Capability and cost reconciliation
 
@@ -49,3 +49,7 @@ Five local deterministic tests passed. New adversarial cases mutate the first re
 Each representation and snapshot receipt also carries the manifest digest. Snapshot creation rejects a representation from a superseded manifest even when source bytes have not changed, preventing an old rendering from acquiring new policy or style provenance.
 
 This remains a local L1 proof. Live identity, Gamma ACL verification, genuinely different audience content, L2 explanation, settlement and hosted acceptance remain open. No Gamma request or credit consumption occurred in this slice. Reversal is a source revert; no published document or snapshot was changed.
+
+## Native audience editions
+
+One Test manifest renders a strategic continuity and governance summary, a technical platform summary, and a public explanation. Each edition retains the same approved source excerpt and its own content hash. The reader must be allowed to read every source classification before retrieval. Six local tests passed, including mixed classification denial, audience separation, snapshot digest readback, and source and manifest drift. Hosted identity, mobile reading, and the archive workflow remain distinct acceptance steps. Rollback is a source revert.

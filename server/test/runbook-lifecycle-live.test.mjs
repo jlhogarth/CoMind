@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGoogleRunBookReader } from '../dist/runbook/lifecycle-google.js';
 import { evaluateLifecycle } from '../dist/runbook/lifecycle.js';
-import { getRunBookSchedulerConfig, runDueRunBookCheck } from '../dist/runbook/lifecycle-scheduler.js';
+import { getRunBookSchedulerConfig, runDueRunBookCheck, runGitHubRunBookCheck } from '../dist/runbook/lifecycle-scheduler.js';
 
 const due = '2026-11-09T14:00:00.000Z';
 const volumeId = 'synthetic-runbook';
@@ -66,4 +66,39 @@ test('a scheduler tick records provider failure once and retries reuse the due-s
   assert.equal(first.evaluation.size, 'unavailable');
   assert.deepEqual(await execute(), first);
   assert.equal(tokenRequests, 1);
+});
+
+test('manual dispatch checks the binding without consuming the automatic due slot', async () => {
+  let stored;
+  let receiptReads = 0;
+  let writes = 0;
+  const ledger = {
+    find: async () => {
+      receiptReads += 1;
+      return stored ?? null;
+    },
+    record: async (evaluation) => {
+      writes += 1;
+      return (stored = { eventId: 'synthetic-receipt', evaluation });
+    },
+  };
+  const readDocument = async () => ({
+    snapshot: { documentId: volumeId, tabs: [{ tabId: 't.0', body: { content: [{ endIndex: 300001 }] } }] },
+  });
+  const execute = (event, read = readDocument) =>
+    runGitHubRunBookCheck(event, volumeId, async () => due, ledger, read);
+
+  const preflight = await execute('workflow_dispatch');
+  assert.equal(preflight.size, 'review');
+  assert.equal(preflight.receiptId, null);
+  assert.equal(receiptReads, 1);
+  const deniedRead = async () => { throw new Error('synthetic Viewer denial'); };
+  await assert.rejects(execute('workflow_dispatch', deniedRead), /synthetic Viewer denial/);
+  assert.equal(writes, 0);
+
+  const scheduled = await execute('schedule');
+  assert.equal(scheduled.event, 'schedule');
+  assert.equal(scheduled.receiptId, 'synthetic-receipt');
+  assert.deepEqual(await execute('schedule', deniedRead), scheduled);
+  assert.equal(writes, 1);
 });

@@ -5,7 +5,8 @@ import { mkdtemp, readdir, readFile, writeFile, rm, access } from 'node:fs/promi
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openRdepHostedTestContext } from './rdep-hosted-context.mjs';
-import { acquirePublicMetadata, authorizePublicDispatch, reuseCapturedResearchMetadata, PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
+import { acquirePublicMetadata, authorizePublicDispatch, reuseCapturedResearchMetadata, PUBLIC_QUESTION,
+  readPublicMetadataResponse, verifyPublicMetadataCache } from '../src/research-department/public-acquisition.mjs';
 
 const sessionKey = 'RDEP-001-CROSSREF-20261130-NEW-SOURCE-CACHED';
 const doi = '10.62973/24-032r1';
@@ -32,15 +33,8 @@ async function cacheLiveResponse(dir) {
     await new Promise(resolve=>setTimeout(resolve,Math.max(delay,1000)));
   }
   if(!response.ok)throw new Error('PROVIDER_UNAVAILABLE');
-  const received=await response.json();
-  if(received?.message?.items?.[2]?.DOI?.toLowerCase()!==doi)throw new Error('PROVIDER_RESULT_CHANGED');
-  // Retain only the approved bibliographic fields, even if a provider ignores select.
-  const body={message:{items:received.message.items.slice(0,3).map(item=>{
-    if(typeof item.DOI!=='string'||item.DOI.length>300||typeof item.title?.[0]!=='string'
-        ||item.title[0].length>500||typeof item.publisher!=='string'||item.publisher.length>500)
-      throw new Error('INVALID_PROVIDER_METADATA');
-    return {DOI:item.DOI,title:[item.title[0]],publisher:item.publisher,type:item.type};
-  })}};
+  const body=await readPublicMetadataResponse(response,3);
+  if(body.message.items[2]?.DOI!==doi)throw new Error('PROVIDER_RESULT_CHANGED');
   const raw=JSON.stringify({url:url.href,observedAt:new Date().toISOString(),body});
   const digest=createHash('sha256').update(raw).digest('hex');
   await writeFile(join(dir,'provider.json'),raw,{mode:0o600});
@@ -83,11 +77,8 @@ try {
     const temp = resolve(process.env.RUNNER_TEMP ?? '');
     if (!dir.startsWith(temp + sep) || !process.env.RUNNER_TEMP) throw new Error('BARRIER_PATH_DENIED');
     const raw=await readFile(join(dir,'provider.json'),'utf8');
-    const digest=createHash('sha256').update(raw).digest('hex');
-    assert.equal(digest,process.env.RDEP_TEST_CACHE_DIGEST);
-    const cache=JSON.parse(raw);
-    assert.ok(Date.parse(cache.observedAt)<=Date.now() && Date.now()-Date.parse(cache.observedAt)<300000);
-    const cachedFetch=async url=>{assert.equal(url.href,cache.url);return {ok:true,json:async()=>structuredClone(cache.body)};};
+    const digest=process.env.RDEP_TEST_CACHE_DIGEST;
+    const cachedFetch=async url=>({ok:true,json:async()=>verifyPublicMetadataCache(raw,digest,url)});
     let initialRead = false;
     const query = async (sql, params) => {
       const result = await scopedQuery(sql, params);

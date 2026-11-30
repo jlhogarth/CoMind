@@ -8,6 +8,7 @@ on:
       - 'server/scripts/rdep-consumer-verify.mjs'
       - 'server/scripts/rdep-hosted-context.mjs'
       - 'server/scripts/rdep-new-source-proof.mjs'
+      - 'server/scripts/rdep-adversarial-proof.mjs'
       - '.github/workflows/rdep-001-hosted-proof.yml'
       - 'db/migrations/20261129_001_rdep_001_provider_registry_doi_identity.sql'
       - 'db/migrations/20261129_002_rdep_001_pm_delivery_identity.sql'
@@ -79,6 +80,11 @@ jobs:
           actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
           test "$actual" = "$expected"
           echo "NODE_EXTRA_CA_CERTS=$ca_path" >> "$GITHUB_ENV"
+      - name: Controlled adversarial fixtures through read-only Test role
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-adversarial-proof.mjs
       - name: Require expected interruption
         working-directory: server
         env:

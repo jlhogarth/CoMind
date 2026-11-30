@@ -93,9 +93,25 @@ def main():
             evidence["settings_preserved"] = all(k in start and k in resumed and start[k] == resumed[k] for k in fields)
             evidence["stage"] = "checkpoint_readback"
             page = rpc(p, 5, "thread/items/list", {"threadId": ident})
-            evidence["checkpoint_readback"] = marker in json.dumps(page)
+            evidence["checkpoint_visible_in_items_view"] = marker in json.dumps(page)
+            evidence["checkpoint_retained_after_restart"] = marker in saved[0].read_text()
+            # Raw injected context need not be a visible turn item. Ask a fresh
+            # native consumer to fork the resumed history, then read its rollout.
+            forked = rpc(p, 6, "thread/fork", {"threadId": ident, "excludeTurns": True})
+            fork_id = forked["thread"]["id"]
+            evidence["independent_fork_identity"] = fork_id != ident
+            deadline = time.monotonic() + 5
+            copies = []
+            while time.monotonic() < deadline:
+                copies = [f for f in home.rglob("*.jsonl")
+                          if fork_id in f.name and marker in f.read_text()]
+                if copies:
+                    break
+                time.sleep(0.05)
+            evidence["checkpoint_fork_readback"] = len(copies) == 1
             evidence["status"] = "passed" if all(evidence[k] for k in (
-                "same_thread", "settings_preserved", "checkpoint_readback", "producer_process_stopped")) else "failed"
+                "same_thread", "settings_preserved", "checkpoint_retained_after_restart",
+                "checkpoint_fork_readback", "independent_fork_identity", "producer_process_stopped")) else "failed"
         except Exception as exc:
             evidence.update(status="blocked", error=str(exc))
         finally:

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { formatChatgptRecoveryHandoff } from '../dist/browser-executor/chatgpt-handoff.js';
 import { runCbeDispatch } from '../dist/browser-executor/dispatch-worker.js';
 
 function fixture() {
@@ -59,4 +60,59 @@ test('an existing durable receipt short-circuits claim and browser creation', as
     driverFactory() { assert.fail('a recorded dispatch must not construct a browser'); },
   });
   assert.deepEqual(result, { status: 'ALREADY_RECORDED', receiptId });
+});
+
+test('current CLEAR without explicit observer approval holds before claiming or opening a browser', async () => {
+  const { input, row, binding } = fixture();
+  let observerChecks = 0;
+  const result = await runCbeDispatch(input, {
+    async query(sql, args) {
+      if (sql.includes("event_type='recovery'")) return { rows: [row] };
+      if (sql.includes("event_type='verification'")) return { rows: [] };
+      if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
+      if (args[2] === 'cbe_chatgpt_return') return { rows: [{ allowed: true }] };
+      observerChecks += 1;
+      const digest = createHash('sha256').update(formatChatgptRecoveryHandoff(row.dispatch.details.handoff)).digest('hex');
+      assert.deepEqual(args, [row.project_key, input.workKey, 'cbe_observed_chatgpt_wake', input.eventId,
+        180, binding.bindingEventId, binding.externalConversationId, digest, row.dispatch.details.authorityRef]);
+      return { rows: [{ allowed: false }] };
+    },
+    async transaction() { assert.fail('observer approval must precede claim'); },
+    driverFactory() { assert.fail('observer approval must precede the browser'); },
+  });
+  assert.equal(observerChecks, 1);
+  assert.deepEqual(result, { status: 'BLOCKED', reason: 'observer_approval_not_current' });
+});
+
+test('observer approval that becomes unavailable after claim prevents browser creation and finalizes the lease', async () => {
+  const { input, row, binding } = fixture();
+  const leaseToken = randomUUID();
+  const receiptId = randomUUID();
+  let observerChecks = 0;
+  const result = await runCbeDispatch(input, {
+    async query(sql, args) {
+      if (sql.includes("event_type='recovery'")) return { rows: [row] };
+      if (sql.includes("event_type='verification'")) return { rows: [] };
+      if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
+      if (args[2] === 'cbe_chatgpt_return') return { rows: [{ allowed: true }] };
+      assert.equal(args[2], 'cbe_observed_chatgpt_wake');
+      return { rows: [{ allowed: ++observerChecks === 1 }] };
+    },
+    async transaction(run) {
+      return run(async (sql, args) => {
+        if (sql.includes('FOR UPDATE OF l')) return { rows: [{ task_id: input.eventId }] };
+        if (sql.includes('cm_cbe_claim_return_work')) return { rows: [{ task_id: input.eventId, lease_token: leaseToken, fencing_epoch: '1' }] };
+        if (sql.includes('cm_foundry_finish_work')) {
+          assert.deepEqual(args, [input.eventId, input.workerId, leaseToken, 1, false]);
+          return { rows: [{ finished: true }] };
+        }
+        assert.match(sql, /record_runbook_event/);
+        assert.equal(JSON.parse(args[6]).returnReason, 'observer_approval_not_current');
+        return { rows: [{ receipt_id: receiptId }] };
+      });
+    },
+    driverFactory() { assert.fail('a revoked approval must never construct the browser'); },
+  });
+  assert.equal(observerChecks, 2);
+  assert.deepEqual(result, { status: 'RETURN_UNAVAILABLE', reason: 'observer_approval_not_current', receiptId });
 });

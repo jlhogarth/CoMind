@@ -40,6 +40,19 @@ export function verifyTopicalReceipt(receipt) {
   return structuredClone(receipt);
 }
 
+function verifyAttempt(attempt) {
+  if(attempt==null)return null;
+  if(attempt.version!==1||attempt.state!=='DISPATCH_PREPARED'||attempt.url!==topicalQueryUrl().href
+      ||attempt.questionHash!==sha(PUBLIC_QUESTION)||!/^\d{1,24}$/.test(attempt.producer?.runId??'')
+      ||!/^[0-9a-f]{40}$/.test(attempt.producer?.head??'')
+      ||Object.keys(attempt.producer).some(k=>!['runId','head'].includes(k))
+      ||!Number.isFinite(Date.parse(attempt.observedAt??''))
+      ||Object.keys(attempt).some(k=>!['version','state','url','questionHash','producer','observedAt'].includes(k))) {
+    throw new ResearchGateError('TOPIC_ATTEMPT_INVALID');
+  }
+  return structuredClone(attempt);
+}
+
 export function assessTopicalReceipt(receipt) {
   verifyTopicalReceipt(receipt);
   const titles=JSON.parse(receipt.raw).message.items;
@@ -67,8 +80,10 @@ async function readSession(queryFn) {
     throw new ResearchGateError('TOPIC_CAPTURE_UNVERIFIED');
   }
   const receipt=verifyTopicalReceipt(s.notes.rdepTopicReceipt);
+  const attempt=verifyAttempt(s.notes.rdepTopicAttempt);
+  if(receipt&&attempt&&!isDeepStrictEqual(receipt.producer,attempt.producer))throw new ResearchGateError('TOPIC_ATTEMPT_CONFLICT');
   if(!receipt&&s.projection_status!=='synced')throw new ResearchGateError('TOPIC_CAPTURE_UNVERIFIED');
-  return {session:s,receipt};
+  return {session:s,receipt,attempt};
 }
 
 export async function readTopicalReceipt({queryFn}) {
@@ -79,6 +94,9 @@ export async function readTopicalReceipt({queryFn}) {
 export async function advanceTopicalQuery({queryFn,fetchFn=fetch,now=new Date(),execution}) {
   const before=await readTopicalReceipt({queryFn});
   if(before.receipt)return {...before,replayed:true,providerRequests:0};
+  // A prepared GET may have left the process before its response was known.
+  // Never refetch that uncertain attempt on a replacement process.
+  if(before.attempt)throw new ResearchGateError('TOPIC_ATTEMPT_UNCERTAIN');
   if(before.session.status!=='open'||!/^\d{1,24}$/.test(execution?.runId??'')||!/^[0-9a-f]{40}$/.test(execution?.head??''))
     throw new ResearchGateError('TOPIC_EXECUTION_UNVERIFIED');
   let providers;
@@ -87,6 +105,17 @@ export async function advanceTopicalQuery({queryFn,fetchFn=fetch,now=new Date(),
   if(providers.rows.length!==1)throw new ResearchGateError('PROVIDER_UNAUTHORIZED');
   authorizePublicDispatch({classification:'public',question:PUBLIC_QUESTION},providers.rows[0],now,2);
   const url=topicalQueryUrl();
+  const attempt={version:1,state:'DISPATCH_PREPARED',url:url.href,questionHash:sha(PUBLIC_QUESTION),
+    producer:{runId:execution.runId,head:execution.head},observedAt:now.toISOString()};
+  let prepared;
+  try{prepared=await queryFn(`UPDATE comind_pm.pm_research_sessions SET notes=jsonb_set(notes,'{rdepTopicAttempt}',$2::jsonb,true)
+    WHERE id=$1::uuid AND project_id=$3::uuid AND actor='RDEP-001' AND status='open'
+    AND notes->'rdepTopicAttempt' IS NULL AND notes->'rdepTopicReceipt' IS NULL RETURNING id`,
+    [before.session.id,JSON.stringify(attempt),project]);}
+  catch{throw new ResearchGateError('EVIDENCE_STORE_UNAVAILABLE');}
+  if(prepared.rows.length!==1)throw new ResearchGateError('TOPIC_CHECKPOINT_RACE');
+  const confirmed=await readTopicalReceipt({queryFn});
+  if(!isDeepStrictEqual(confirmed.attempt,attempt)||confirmed.receipt)throw new ResearchGateError('TOPIC_ATTEMPT_READBACK_MISMATCH');
   let response;
   try{response=await fetchFn(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(8000)});}
   catch(e){throw new ResearchGateError(['TimeoutError','AbortError'].includes(e?.name)?'PROVIDER_TIMEOUT':'PROVIDER_UNAVAILABLE');}
@@ -101,7 +130,8 @@ export async function advanceTopicalQuery({queryFn,fetchFn=fetch,now=new Date(),
   let update;
   try{update=await queryFn(`UPDATE comind_pm.pm_research_sessions SET notes=jsonb_set(notes,'{rdepTopicReceipt}',$2::jsonb,true),
     projection_status='pending' WHERE id=$1::uuid AND project_id=$3::uuid AND actor='RDEP-001' AND status='open'
-    AND notes->'rdepTopicReceipt' IS NULL RETURNING id`,[before.session.id,JSON.stringify(receipt),project]);}
+    AND notes->'rdepTopicReceipt' IS NULL AND notes->'rdepTopicAttempt'=$4::jsonb RETURNING id`,
+    [before.session.id,JSON.stringify(receipt),project,JSON.stringify(attempt)]);}
   catch{throw new ResearchGateError('EVIDENCE_STORE_UNAVAILABLE');}
   if(update.rows.length!==1)throw new ResearchGateError('TOPIC_CHECKPOINT_RACE');
   const after=await readTopicalReceipt({queryFn});

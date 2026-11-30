@@ -18,12 +18,19 @@ function fixture(){
     projection_ref:'https://docs.google.com/document/d/1WmqICtYFI06mEza5iaUUHT_o-CpeQM4gSl6v4FndksA/edit#'+TOPIC_SESSION_KEY,
     notes:{rdepTopicAuthority:{version:1,provider:'crossref',question:PUBLIC_QUESTION,queryMethod:'query.bibliographic',maxNewProviderGETs:1,
       automaticIngestionAllowed:false,sourcePreparationVerified:true,initialProjectionVerifiedAt:now.toISOString()}}};
-  const f={row,provider:structuredClone(provider),writes:0};
+  const f={row,provider:structuredClone(provider),writes:0,loseAttemptWriteResponse:false};
   f.queryFn=async(sql,args)=>{
     if(sql.includes('FROM comind.cm_research_providers'))return{rows:[structuredClone(f.provider)]};
     if(sql.startsWith('UPDATE')){
       f.writes++;assert.equal(args[0],row.id);
+      if(sql.includes("'{rdepTopicAttempt}'")){
+        if(row.notes.rdepTopicAttempt)return{rows:[]};
+        row.notes.rdepTopicAttempt=JSON.parse(args[1]);
+        if(f.loseAttemptWriteResponse){f.loseAttemptWriteResponse=false;throw Error('Synthetic lost committed attempt response');}
+        return{rows:[{id:row.id}]};
+      }
       if(row.notes.rdepTopicReceipt)return{rows:[]};
+      assert.deepEqual(JSON.parse(args[3]),row.notes.rdepTopicAttempt);
       row.notes.rdepTopicReceipt=JSON.parse(args[1]);row.projection_status='pending';return{rows:[{id:row.id}]};
     }
     assert.ok(sql.startsWith('SELECT'));return{rows:[structuredClone(row)]};
@@ -36,7 +43,7 @@ test('fixed bibliographic query, one durable metadata projection and zero-call r
     assert.equal(url.searchParams.get('query.bibliographic'),PUBLIC_QUESTION);assert.equal(url.searchParams.get('filter'),'type:journal-article');
     assert.equal(options.redirect,'error');return{ok:true,json:async()=>body};};
   const first=await advanceTopicalQuery({...f,fetchFn,now,execution});assert.equal(first.providerRequests,1);
-  assert.equal(first.session.projection_status,'pending');assert.equal(f.writes,1);
+  assert.equal(first.session.projection_status,'pending');assert.equal(f.writes,2);
   assert.ok(!first.receipt.raw.includes('SYNTHETIC restricted content'));
   const assessment=assessTopicalReceipt(first.receipt);
   assert.deepEqual(assessment.matchingDois,['10.1000/synthetic-topic-1','10.1000/synthetic-topic-3']);
@@ -44,7 +51,7 @@ test('fixed bibliographic query, one durable metadata projection and zero-call r
   assert.equal(assessment.automaticIngestionAllowed,false);assert.equal(assessment.verifiedScientificClaims,0);
   f.provider.authorization_state='suspended';
   const replay=await advanceTopicalQuery({...f,fetchFn:async()=>{throw Error('Unexpected synthetic fetch');},now,execution});
-  assert.equal(replay.replayed,true);assert.equal(replay.providerRequests,0);assert.equal(calls,1);assert.equal(f.writes,1);
+  assert.equal(replay.replayed,true);assert.equal(replay.providerRequests,0);assert.equal(calls,1);assert.equal(f.writes,2);
 });
 
 test('missing source capture and suspended provider block before dispatch',async()=>{
@@ -64,7 +71,10 @@ test('rate limit, timeout and malformed response never claim a checkpoint',async
     [async()=>{const e=Error('SYNTHETIC timeout');e.name='AbortError';throw e;},'PROVIDER_TIMEOUT'],
     [async()=>({ok:true,json:async()=>({message:{items:[]}})}),'INVALID_PROVIDER_RESPONSE']]){
     const f=fixture();await assert.rejects(advanceTopicalQuery({...f,fetchFn,now,execution}),{code});
-    assert.equal(f.writes,0);assert.equal((await readTopicalReceipt(f)).receipt,null);
+    assert.equal(f.writes,1);assert.equal((await readTopicalReceipt(f)).receipt,null);
+    let retryCalls=0;
+    await assert.rejects(advanceTopicalQuery({...f,fetchFn:async()=>{retryCalls++;},now,execution}),{code:'TOPIC_ATTEMPT_UNCERTAIN'});
+    assert.equal(retryCalls,0);
   }
 });
 
@@ -76,5 +86,16 @@ test('tampered digest, changed destination and duplicate DOI cannot be replayed'
   }
   const g=fixture();const duplicate={message:{items:[item(1,'Durable workflow'),item(1,'Durable workflow')]}};
   await assert.rejects(advanceTopicalQuery({...g,now,execution,fetchFn:async()=>({ok:true,json:async()=>duplicate})}),{code:'DUPLICATE_PROVIDER_IDENTITY'});
-  assert.equal(g.writes,0);
+  assert.equal(g.writes,1);
+});
+
+test('lost committed attempt response is uncertain and replacement never refetches',async()=>{
+  const f=fixture();f.loseAttemptWriteResponse=true;let calls=0;
+  await assert.rejects(advanceTopicalQuery({...f,now,execution,fetchFn:async()=>{calls++;}}),{code:'EVIDENCE_STORE_UNAVAILABLE'});
+  assert.equal(f.writes,1);assert.equal(calls,0);
+  assert.ok((await readTopicalReceipt(f)).attempt);
+  await assert.rejects(advanceTopicalQuery({...f,now,execution,fetchFn:async()=>{calls++;}}),{code:'TOPIC_ATTEMPT_UNCERTAIN'});
+  assert.equal(calls,0);
+  f.row.notes.rdepTopicAttempt.url='https://synthetic.invalid/egress';
+  await assert.rejects(readTopicalReceipt(f),{code:'TOPIC_ATTEMPT_INVALID'});
 });

@@ -5,6 +5,7 @@ import { getBrowserSupabaseClient } from "../../lib/supabase/browser";
 import { tokenFromTestEmailLink, type TestEmailLinkType } from "../../lib/ger-005-test/verification-link";
 import { currentTestConsent, confirmTestConsentWrite, type TestConsentDecision } from "../../lib/ger-005-test/consent-readback";
 import { beginGoogleSignIn, exchangeGoogleSignIn, googleSignInEnabled, testConsentUrl } from "../../lib/ger-005-test/google-sign-in";
+import { EligibilityReadback } from "./eligibility-readback";
 import styles from "./sign-in.module.css";
 
 const TEST_PROJECT_URL = "https://sbgfuanxiqepcoboxzcl.supabase.co";
@@ -264,6 +265,7 @@ export default function Ger005TestConsentPage() {
       {current && <p>Recorded {new Date(current.decided_at).toLocaleString()}. Evidence event: {current.event_id}</p>}
       <button type="button" disabled={busy} onClick={() => void decide("allow")}>Allow fictional Test eligibility</button>{" "}
       <button type="button" disabled={busy} onClick={() => void decide("deny")}>Deny or revoke</button>
+      {!busy && current && <EligibilityReadback key={`${signedSubject}:${current.event_id}`} decision={current} />}
     </> : <>
       <h2>Sign in to CoMind Test</h2>
       {googleEnabled && <button type="button" disabled={busy} onClick={() => void startGoogleSignIn()}>Continue with Google</button>}

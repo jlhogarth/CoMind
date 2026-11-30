@@ -27,3 +27,15 @@ export function confirmTestConsentWrite(written: unknown, readback: unknown, exp
   }
   return current;
 }
+
+export function confirmTestEligibility(value: unknown, expected: TestConsentDecision) {
+  confirmTestConsentWrite([expected], value, expected.decision);
+  const [{ item_value, source_ref }] = value as [{ item_value: unknown; source_ref: unknown }];
+  if (item_value === null && source_ref === null) return null;
+  if (expected.decision !== "allow" || typeof item_value !== "string"
+    || !/^\d{4}-\d{2}-\d{2}$/.test(item_value)
+    || typeof source_ref !== "string" || source_ref.trim() === "") {
+    throw new Error("Invalid Test eligibility readback.");
+  }
+  return { itemValue: item_value, sourceRef: source_ref };
+}

@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "observedDate": "2026-11-29",
+  "authority": "CoMind L4A Development/Test; no Production or paid activation",
+  "routes": [
+    {
+      "routeId": "rdep-github-crossref-supabase-pm-consumer",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/592",
+      "routeState": "live_test_one_shot",
+      "recoveryProofStatus": "verified_scenario",
+      "automated": false,
+      "scenario": "GitHub Actions Test job fetches public Crossref metadata, reads/writes scoped Supabase Test, exits 75 after canonical readback, then a fresh process resumes and a separate runner verifies PM consumer delivery.",
+      "interruption": "Intentional process exit 75 after canonical readback",
+      "recovery": "Fresh process resumes from canonical Test state; duplicate delivery count remains one",
+      "independentReceipt": "Separate consumer-readback job RDEP-001_PM_CONSUMER_ACK; independent Supabase SQL readback reports DOI 10.23939/acps2022.02.083, complete/synced and delivery_count=1",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/actions/runs/46236016854",
+        "https://github.com/jlhogarth/CoMind/pull/593"
+      ],
+      "verifiedAt": "2026-11-29",
+      "limitation": "One-shot PR proof is not a persistent unattended research worker or complete 62-test contract acceptance",
+      "nextAction": "RDEP owner completes contract acceptance and persistent scheduling separately"
+    },
+    {
+      "routeId": "drive-development-runbook-append",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
+      "routeState": "live_manual_trigger",
+      "recoveryProofStatus": "verified_scenario",
+      "automated": false,
+      "scenario": "Append one uniquely identified Test proof entry to canonical Google Doc and deliberately discard the client-side write acknowledgment",
+      "interruption": "Injected loss of client acknowledgment after provider write; not a real network failure or service restart",
+      "recovery": "Separate document readback before any replay found exactly one proof-entry paragraph beginning AED-APP-002-DRIVE-20261129-01 | Controlled Google Docs recovery proof; later RunBook notes may cite the marker",
+      "independentReceipt": "Google Docs document readback, revision AHj4eMQMECJxsy0NVFPN2CY2bhPYNOsaeiyHV5wEOAExZq4D9CXLjSyy3tQa7jJKM-mkslbYe9XhwHlvGttS2B1zijFEWgE9a3JQ2l-Ww3M",
+      "evidenceUrls": [
+        "https://docs.google.com/document/d/1FSDEuwFWxPIVE3i8M0rERBxOVD21wSGIsam1gR774Xk/edit"
+      ],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Only the lost-ack/no-replay case was exercised; unattended scheduler and real service restart are unproved",
+      "nextAction": "DRB-004 owner proves actual scheduled delivery and restart-safe readback"
+    },
+    {
+      "routeId": "railway-aed-crp-return-test",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/491",
+      "routeState": "live_service",
+      "recoveryProofStatus": "verified_scenario",
+      "automated": false,
+      "scenario": "Two isolated owner-bound returns staged in Railway Test, producer exited75; confirmed API instance replacement; independent HTTPS consumers and separate DB client reconciled receipts",
+      "interruption": "Producer exit75 after durable staging; expired credentials caused401; API instance replaced by credential rotation deployment",
+      "recovery": "Rotated existing Test principals with same owners/COMIND scope and30-minute TTL; original records survived instance replacement; correct owner retrieval/digest passed; each receipt submitted twice",
+      "independentReceipt": "Separate database process verified both ACKNOWLEDGED records and exactly one recipient_acknowledged event each, operation AED-APP-002-RAILWAY-RECOVERY-20261129-01",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/598#issuecomment-7264662578",
+        "https://github.com/jlhogarth/CoMind/issues/602#issuecomment-7266471495",
+        "https://github.com/jlhogarth/CoMind/pull/603"
+      ],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Manual-triggered fallback API recovery only. Consumer ChatGPT wake, persistent worker, live canonical CLEAR resolver and autonomous credential renewal unproved. Short Test credentials expire2026-11-30T02:18:32.360Z; no continuously usable authenticated service claimed",
+      "nextAction": "Owner implements verified bounded credential renewal and unattended dispatch; separately prove consumer ChatGPT wake. Readiness repair deployed at1376f5bba2220055a48d5c83bafb29b72777cf13; latest deployment5779b92d-3100-4b09-bb8b-42f85751db68 SUCCESS"
+    },
+    {
+      "routeId": "railway-aed-postgres",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/569",
+      "routeState": "live_dependency",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Railway reports online Postgres with volume; database crash/restart and Foundry worker replay were not tested here",
+      "nextAction": "Foundry owner proves persistent worker and database interruption recovery without changing the CRP owner's service"
+    },
+    {
+      "routeId": "railway-runbook-scheduler",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/555",
+      "routeState": "staged_not_deployed",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Railway acceptance environment service has staged changes and no deployment; a manual probe cannot prove a scheduled run",
+      "nextAction": "DRB-004 owner verifies no-cost Test activation boundary, deploys if authorized, then proves missed-slot/restart recovery and Console receipt"
+    },
+    {
+      "routeId": "railway-cbe-execution-acceptance",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/489",
+      "routeState": "staged_not_deployed",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Only staged resource, no deployment or authenticated persistent profile readback",
+      "nextAction": "CBE owner proves a governed authenticated host, exact origin isolation, interruption and consumer ChatGPT receipt"
+    },
+    {
+      "routeId": "vercel-activity-hud-ger-test-preview",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/584",
+      "routeState": "ready_preview_unverified",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Vercel lists READY preview deployment dpl_2UbrYJj5ikb5dmskB1fsReEzECzD from November 24; current endpoint health and signed Test consent recovery were not exercised. Issue #584 is a T3 security-control lane and requires its own subject/owner acceptance",
+      "nextAction": "GER-005B owner verifies protected Test preview, signed subject consent and controlled interruption with authoritative eligibility readback"
+    },
+    {
+      "routeId": "cloudflare-worker-routes",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/542",
+      "routeState": "unknown_access_blocked",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-11-29",
+      "limitation": "Cloudflare connector returned reauthentication required; Founder reports reconnect did not work. Live inventory and mutation route cannot be verified through this connector",
+      "nextAction": "Retry a supported authenticated route when available; continue other acceptance lanes without inferring Cloudflare state"
+    }
+  ]
+}

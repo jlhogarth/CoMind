@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { currentTestConsent, confirmTestConsentWrite } from "../src/lib/ger-005-test/consent-readback";
+import { currentTestConsent, confirmTestConsentWrite, confirmTestEligibility } from "../src/lib/ger-005-test/consent-readback";
 
-const allow = { event_id: "11111111-1111-4111-8111-111111111111", decision: "allow", decided_at: "2026-11-29T23:00:00.000Z" };
-const deny = { event_id: "22222222-2222-4222-8222-222222222222", decision: "deny", decided_at: "2026-11-29T23:00:01.000Z" };
+const allow = { event_id: "11111111-1111-4111-8111-111111111111", decision: "allow", decided_at: "2026-11-29T23:00:00.000Z" } as const;
+const deny = { event_id: "22222222-2222-4222-8222-222222222222", decision: "deny", decided_at: "2026-11-29T23:00:01.000Z" } as const;
 
 test("a concurrently superseding denial cannot confirm an earlier allow", () => {
   assert.throws(() => confirmTestConsentWrite([allow], [deny], "allow"), /could not be confirmed/);
@@ -23,5 +23,22 @@ test("malformed and ambiguous readbacks cannot become displayed consent", () => 
   for (const value of [null, {}, [null], [allow, deny], [{ ...allow, decision: "approved" }],
     [{ ...allow, event_id: "unverified" }], [{ ...allow, decided_at: "unknown" }]]) {
     assert.throws(() => currentTestConsent(value));
+  }
+});
+
+test("eligibility readback requires current consent and never displays an item under Deny", () => {
+  const item = { item_value: "2026-11-12", source_ref: "src:atlas:04" };
+  const empty = { item_value: null, source_ref: null };
+  assert.deepEqual(confirmTestEligibility([{ ...allow, ...item }], allow), {
+    itemValue: "2026-11-12", sourceRef: "src:atlas:04",
+  });
+  assert.equal(confirmTestEligibility([{ ...deny, ...empty }], deny), null);
+  for (const [value, expected] of [
+    [[{ ...allow, ...item }], deny],
+    [[{ ...deny, ...item }], deny],
+    [[{ ...allow, ...empty, source_ref: item.source_ref }], allow],
+    [[{ ...allow, ...item }, { ...allow, ...item }], allow],
+  ] as const) {
+    assert.throws(() => confirmTestEligibility(value, expected));
   }
 });

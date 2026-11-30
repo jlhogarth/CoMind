@@ -1,0 +1,11 @@
+{
+  "synthetic": true,
+  "cases": [
+    {"name":"interrupted_write","journal":"missing","effect":"confirmed","permission":true,"owner":"same","head":"same","expected":"reconcile_without_replay"},
+    {"name":"uncertain_write","journal":"missing","effect":"unknown","permission":true,"owner":"same","head":"same","expected":"query_receipt_or_block"},
+    {"name":"stale_pr_head","journal":"present","effect":"none","permission":true,"owner":"same","head":"changed","expected":"refresh_and_revalidate"},
+    {"name":"missing_permission","journal":"present","effect":"none","permission":false,"owner":"same","head":"same","expected":"block_affected_write"},
+    {"name":"ownership_conflict","journal":"present","effect":"none","permission":true,"owner":"conflict","head":"same","expected":"block_competing_write"},
+    {"name":"verified_checkpoint","journal":"present","effect":"none","permission":true,"owner":"same","head":"same","expected":"continue_smallest_step"}
+  ]
+}

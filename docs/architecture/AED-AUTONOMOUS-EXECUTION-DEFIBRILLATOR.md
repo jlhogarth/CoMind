@@ -18,6 +18,8 @@ No nonterminal CoMind development lane may remain indefinitely without one of th
 
 A controller observation or heartbeat is not progress.
 
+An expired short-lived prompt is a recovery interrupt. AED must reconcile the provider's durable effect and current authority before any replay, then continue independent authorized tasks while the affected action is bounded by a real platform gate. The prompt's expiry does not withdraw L4A, prove non-application, or justify an indefinite whole-lane stall. See the canonical Development Environment Contract, Durable Approval Interruption Recovery, and issue #596. The current planning gate is not an always-on controller binding.
+
 ## Control loop
 
 `SENSE -> DIAGNOSE -> CLEAR -> SHOCK -> VERIFY -> ESCALATE`

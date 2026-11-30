@@ -28,8 +28,8 @@ immediately in the private Research Source RunBook and PM source ledger.
 Independent database preflight returned zero canonical refs and zero RDEP delivery
 links for the candidate before preparation. The operator then created one governed
 source/consumer link and read back the Source RunBook projection. Session key is
-`RDEP-001-CROSSREF-20261130-NEW-SOURCE-CACHED`; the session remains open pending hosted
-acceptance. This is an operator-prepared capture context, not fully unattended intake.
+`RDEP-001-CROSSREF-20261130-NEW-SOURCE-CACHED`; the session was open before hosted
+acceptance and is now independently verified complete/synced. This is an operator-prepared capture context, not fully unattended intake.
 
 ## Implementation and intended proof
 
@@ -60,10 +60,9 @@ is deleted to manufacture another first-insert result. Each worker is bounded to
 ## Verification and remaining acceptance
 
 Local TypeScript build and17 focused research tests passed before hosted execution.
-Syntax, full no-placeholder scan and diff checks passed. Hosted results must be
-retrieved from actual run/job logs and independent database readback before any
-live-acceptance claim. This file describes implemented assertions, not a prediction
-that they pass. Preserve failures and recovery in the canonical journal.
+Syntax, full no-placeholder scan and diff checks passed. Hosted results were
+retrieved from actual completed job logs and independently checked against native
+Test database state. The accepted scope and preserved failure are recorded below.
 
 The source/consumer link and human-readable projection are prepared by the operator.
 This proof does not establish autonomous source projection, downstream reasoning,
@@ -79,3 +78,33 @@ Run46381512155 at9306f2b59f586696a2334bd5e8294268eb8fe1ec failed the new-source 
 ## Explicit source-kind policy
 
 Crossref reported standard for the new candidate and journal-article for the two earlier candidates. The module now requests the type field, maps only known article types to paper and standard to the existing standard category, and rejects unsupported types. It never derives official authority from source format or publisher. Migration005 changes only the scoped Test insert predicate: same operator/provider/rights/lifecycle/authority, matching provider type required. The migration and its verification passed twice on isolated PostgreSQL17.12, allowing two valid fixtures and rejecting five type/authority/rights/provider mismatches. Database shutdown and listener closure were verified. Native Test apply and separate pg_policies/role verification then passed. A companion rollback restores the prior paper-only predicate without deleting sources. Existing security/health advisors, logs and policy were inspected; no unrelated grants/policies changed. This is T2 bounded public metadata policy, not a new login or broad delegated access.
+
+## Observed hosted acceptance
+
+Tested head `84a4e50c5024a19e50323ff9de0668041c963876`, tree
+`3b6c34a81e134ee5f0f4748c1c56e36889c64998`. All six exact-head workflows passed.
+[Run46383565010](https://github.com/jlhogarth/CoMind/actions/runs/46383565010)
+completed successfully. Policy job141728239901 allowed two and rejected five
+isolated PostgreSQL17 policy fixtures. Producer job141728458077 used one actual
+public Crossref metadata request and two distinct module workers. Both read the
+new DOI absent before the barrier release; one inserted and one replayed. Durable
+checkpoint readback preceded expected exit75. Replacement canonical reuse used
+zero provider calls and completed the captured session. It also recovered the
+prior rate-limited source while preserving its original concurrency failure.
+
+Separate read-only consumer job141728711950 verified exact DOI, source and PM link,
+one canonical source/delivery, complete/synced session and independently recomputed
+the live metadata cache digest. Native Test SQL independently confirmed all three
+captured RDEP sources complete/synced with one reference and delivery per DOI.
+New reference is `a42c28cb-befb-4465-b034-4afc873cf856`; consumer/source link is
+`c6591fc8-b8f5-4076-b7b7-4f5a9e0afc9b`. Cache SHA-256 is
+`ccdaadffcda5bf6bf20ff47040fe4ee346180cfac65bf10108e73ef6e889f95c`.
+The accompanying JSONL contains actual extracted job receipts, not predicted output.
+
+The private canonical acceptance register was created and independently read back:
+all63 section headings,62 exact minimum cases and20 exact standing principles
+occur once. It is linked from the Development and Research Source RunBooks.
+Current bounded case states are13 Live Test verified,12 Synthetically verified,
+10 Implementation in progress,24 Not implemented in this RDEP slice and3 Blocked.
+These are coverage states, not62/62 accepted or a full-department completion claim.
+Private contract text and detailed requirements remain outside this public repository.

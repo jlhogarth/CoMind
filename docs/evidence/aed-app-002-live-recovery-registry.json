@@ -42,16 +42,20 @@
       "routeId": "railway-aed-crp-return-test",
       "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/491",
       "routeState": "live_service",
-      "recoveryProofStatus": "unproven",
+      "recoveryProofStatus": "verified_scenario",
       "automated": false,
-      "scenario": null,
-      "interruption": null,
-      "recovery": null,
-      "independentReceipt": null,
-      "evidenceUrls": [],
+      "scenario": "Two isolated owner-bound returns staged in Railway Test, producer exited75; confirmed API instance replacement; independent HTTPS consumers and separate DB client reconciled receipts",
+      "interruption": "Producer exit75 after durable staging; expired credentials caused401; API instance replaced by credential rotation deployment",
+      "recovery": "Rotated existing Test principals with same owners/COMIND scope and30-minute TTL; original records survived instance replacement; correct owner retrieval/digest passed; each receipt submitted twice",
+      "independentReceipt": "Separate database process verified both ACKNOWLEDGED records and exactly one recipient_acknowledged event each, operation AED-APP-002-RAILWAY-RECOVERY-20261129-01",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/598#issuecomment-7264662578",
+        "https://github.com/jlhogarth/CoMind/issues/602#issuecomment-7266471495",
+        "https://github.com/jlhogarth/CoMind/pull/603"
+      ],
       "verifiedAt": "2026-11-29",
-      "limitation": "Railway Test environment reports one online service and successful deployment, but no controlled interruption, self-hosted runner, ChatGPT profile, or exact-conversation consumer receipt was verified",
-      "nextAction": "Owner stages stable operation and consumer identity, then tests process interruption/restart and independently reads exact-conversation receipt"
+      "limitation": "Manual-triggered fallback API recovery only. Consumer ChatGPT wake, persistent worker, live canonical CLEAR resolver and autonomous credential renewal unproved. Short Test credentials expire2026-11-30T02:18:32.360Z; no continuously usable authenticated service claimed",
+      "nextAction": "Owner implements verified bounded credential renewal and unattended dispatch; separately prove consumer ChatGPT wake. Readiness repair deployed at1376f5bba2220055a48d5c83bafb29b72777cf13; latest deployment5779b92d-3100-4b09-bb8b-42f85751db68 SUCCESS"
     },
     {
       "routeId": "railway-aed-postgres",

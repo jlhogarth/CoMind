@@ -6,6 +6,9 @@ on:
       - 'server/src/return-protocol/**'
       - 'server/lib/aed-liveness.*'
       - 'server/scripts/aed-crp-hosted-proof.mjs'
+      - 'server/scripts/aed-crp-railway-governed-test.mjs'
+      - 'server/scripts/governed-test-preflight.mjs'
+      - 'server/test/governed-test-preflight.test.mjs'
       - 'server/test/aed-crp.test.mjs'
       - 'server/test/aed-crp-readiness.test.mjs'
       - 'server/test/aed-crp-hosted-config.test.mjs'
@@ -50,7 +53,7 @@ jobs:
           npm run build
       - name: Verify governed return admission
         working-directory: server
-        run: node --test test/aed-crp.test.mjs test/aed-crp-readiness.test.mjs test/aed-crp-hosted-config.test.mjs
+        run: node --test test/aed-crp.test.mjs test/aed-crp-readiness.test.mjs test/aed-crp-hosted-config.test.mjs test/governed-test-preflight.test.mjs
       - name: Run isolated host, dual origin and restart proof
         working-directory: server
         run: node scripts/aed-crp-hosted-proof.mjs

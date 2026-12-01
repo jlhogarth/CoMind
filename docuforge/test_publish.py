@@ -4,13 +4,15 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from drive import FOLDER_MIME, PublicationError
 from live_interruption_test import run as run_live
 from manifest import build_manifest
-from publish import events, open_state, publish, runbook_events
+from publish import (development_provenance, events, open_state, publish,
+                     runbook_events, toolchain_versions, work_key)
 
 FOLDER = "private_test_folder"
 REQUEST = "fixture-run-001"
@@ -146,6 +148,12 @@ class PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(PublicationError, "metadata mismatch"):
             self.run_request()
 
+    def test_invalid_lane_key_blocks_before_drive_side_effects(self):
+        with patch.dict(os.environ, {"DFG_WORK_KEY": "incorrect"}):
+            with self.assertRaisesRegex(PublicationError, "DFG-NNN"):
+                self.run_request()
+        self.assertFalse((self.root / "reserve").exists())
+
     def test_missing_verified_file_is_not_recreated(self):
         self.run_request()
         (self.root / "fixture-id-0.json").unlink()
@@ -161,3 +169,54 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(result["resume_verified"])
         self.assertEqual([file["count"] for file in result["files"]], [1, 1, 1])
         self.assertEqual((self.root / "reserve").read_text().splitlines(), ["reserve"])
+
+
+class ToolchainTests(unittest.TestCase):
+    def test_manifest_toolchain_versions_include_renderer_and_dependencies(self):
+        with patch("publish.subprocess.run", return_value=SimpleNamespace(
+                stdout="LibreOffice 26.2.1.2\n")) as run, \
+             patch("publish.platform.python_version", return_value="3.12.14"), \
+             patch("publish.version", side_effect=lambda package: {
+                 "python-docx": "1.2.0", "pypdf": "6.21.4"}[package]):
+            actual = toolchain_versions("soffice")
+        self.assertEqual(actual, {"python": "3.12.14", "python-docx": "1.2.0",
+                                  "pypdf": "6.21.4", "libreoffice": "LibreOffice 26.2.1.2"})
+        run.assert_called_once_with(["soffice", "--version"], capture_output=True, text=True,
+                                    check=True, timeout=10)
+
+    def test_manifest_blocks_when_converter_version_cannot_be_recorded(self):
+        with patch("publish.subprocess.run", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(PublicationError, "record the document generation"):
+                toolchain_versions("missing-soffice")
+
+
+class ProvenanceTests(unittest.TestCase):
+    def test_candidate_lane_metadata_is_explicit_and_validated(self):
+        with patch.dict(os.environ, {
+                "DFG_WORK_KEY": "DFG-003", "DFG_DEV_ISSUE": "621",
+                "DFG_DEV_COMMIT": "a" * 40, "DFG_DEV_PR": "621"}, clear=True):
+            self.assertEqual(work_key(), "DFG-003")
+            self.assertEqual(development_provenance(), {
+                "issue": 621, "commit": "a" * 40, "pr": 621})
+
+    def test_missing_provenance_stays_unknown_and_malformed_metadata_blocks(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(development_provenance(), {"issue": None, "commit": None, "pr": None})
+            self.assertEqual(work_key(), "DFG-002")
+        with patch.dict(os.environ, {"DFG_DEV_COMMIT": "short"}, clear=True):
+            with self.assertRaisesRegex(PublicationError, "full lowercase Git commit SHA"):
+                development_provenance()
+
+    def test_candidate_work_key_binds_receipt_name_and_runbook_source(self):
+        with TemporaryDirectory() as directory, patch.dict(
+                os.environ, {"DFG_WORK_KEY": "DFG-003"}, clear=True), \
+             patch("publish.prepare", side_effect=prepared):
+            drive = FixtureDrive(Path(directory))
+            with closing(open_state(Path(directory) / "state.sqlite3")) as connection:
+                publish(connection, drive, SOURCE, REQUEST, FOLDER)
+                events_for_runbook = runbook_events(connection, REQUEST)
+            names = [drive.metadata(f"fixture-id-{index}")["name"] for index in range(3)]
+        self.assertIn("DFG-003_fixture-run-001_receipt.json", names)
+        self.assertTrue(all(event["p_work_key"] == "DFG-003" for event in events_for_runbook))
+        self.assertTrue(all(event["p_source_ref"].startswith("docuforge:dfg-003:")
+                            for event in events_for_runbook))

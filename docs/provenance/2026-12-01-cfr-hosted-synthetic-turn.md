@@ -1,0 +1,7 @@
+# CFR hosted synthetic turn recovery
+
+[Issue #617](https://github.com/jlhogarth/CoMind/issues/617) extends the protected read-only replay milestone. The Test Console commits a message and claims its generation before it asks for response events. The first send pauses after two receipt-bearing responses. Reopening the page reads the same active generation from PostgreSQL. Resume advances from the saved cursor. Replaying a request with an already acknowledged cursor returns the existing state. A changed input under the same generation is rejected. The terminal event and assistant message commit together.
+
+The Test RPC grants invocation to authenticated sessions and restricts data access to the scoped synthetic project, a write-enabled conversation, its exact owner and the current Test operator registration. Install through the explicit Test operation. The preview requires a branch-scoped flag and the CoMind Test project URL. Disable the flag to retire the preview; retire the fixture's write metadata to stop direct RPC mutation while retaining the evidence.
+
+The isolated test starts a real Node worker over file-backed PostgreSQL 17, kills it after receipt two, creates a fresh worker and resumes the exact generation. Independent database readback verifies one user message, one assistant message and six contiguous capture events after duplicate submissions and continuation. Mobile acceptance separately measures authenticated behavior in the protected hosted preview. The synthetic provider emits one deterministic delta per request.

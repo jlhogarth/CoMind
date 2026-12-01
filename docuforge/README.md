@@ -78,7 +78,9 @@ The receipt name and stable RunBook references use `DFG_WORK_KEY`. The
 manifest records the configured issue, full commit SHA, and PR number. If those
 variables are unset for a general DFG-002 run, the corresponding manifest
 values remain unknown (`null`) instead of inheriting a stale hard-coded
-development reference.
+development reference. Keep these values, including `DFG_WORK_KEY`, unchanged
+when resuming an existing request; use a fresh request ID for a new candidate
+acceptance run.
 
 ### Test state backup and restore
 

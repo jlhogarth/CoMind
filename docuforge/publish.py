@@ -165,6 +165,7 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
         raise PublicationError("Request ID or approved folder ID has an invalid format")
     if not source_bytes or len(source_bytes) > MAX_BYTES:
         raise PublicationError("Source is empty or exceeds the Test publication size limit")
+    key = work_key()
     source_sha = digest(source_bytes)
     state = connection.execute("SELECT * FROM request WHERE id = ?", (request_id,)).fetchone()
     if state and (state["source_sha256"], state["folder"]) != (source_sha, folder):
@@ -218,7 +219,7 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
             phase = "verify_publication"
             if not verify_publication(manifest, receipts, directory):
                 raise PublicationError("Publication manifest verification failed")
-        receipt_name = f"{work_key()}_{request_id}_receipt.json"
+        receipt_name = f"{key}_{request_id}_receipt.json"
         receipt_payload = state["receipt"]
         if receipt_payload is None:
             receipt_payload = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()

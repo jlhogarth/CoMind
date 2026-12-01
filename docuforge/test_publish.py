@@ -148,6 +148,12 @@ class PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(PublicationError, "metadata mismatch"):
             self.run_request()
 
+    def test_invalid_lane_key_blocks_before_drive_side_effects(self):
+        with patch.dict(os.environ, {"DFG_WORK_KEY": "incorrect"}):
+            with self.assertRaisesRegex(PublicationError, "DFG-NNN"):
+                self.run_request()
+        self.assertFalse((self.root / "reserve").exists())
+
     def test_missing_verified_file_is_not_recreated(self):
         self.run_request()
         (self.root / "fixture-id-0.json").unlink()

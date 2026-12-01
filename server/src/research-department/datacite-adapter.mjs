@@ -82,16 +82,20 @@ function projectItem(item) {
 // A response may include abstracts, content URLs, people and untrusted text.
 // Only a strict bibliographic projection crosses this boundary.
 export function minimizeDataCitePage(body, priorCursor = '1') {
-  if (!body || !Array.isArray(body.data) || body.data.length > 2 ||
-      !body.links || !Object.hasOwn(body.links, 'next') ||
-      Buffer.byteLength(JSON.stringify(body) ?? '') > MAX_METADATA_BYTES) {
-    throw new ResearchGateError('INVALID_PROVIDER_RESPONSE');
-  }
+  if (!body || !Array.isArray(body.data) || body.data.length > 2)
+    throw new ResearchGateError('DATACITE_RESPONSE_DATA_INVALID');
+  if (!body.links || typeof body.links !== 'object' || Array.isArray(body.links))
+    throw new ResearchGateError('DATACITE_RESPONSE_LINKS_INVALID');
+  if (Object.hasOwn(body.links, 'next') && body.links.next !== null && typeof body.links.next !== 'string')
+    throw new ResearchGateError('DATACITE_RESPONSE_NEXT_INVALID');
+  if (Buffer.byteLength(JSON.stringify(body)) > MAX_METADATA_BYTES)
+    throw new ResearchGateError('DATACITE_RESPONSE_SIZE_EXCEEDED');
   const records = body.data.map(projectItem);
   if (new Set(records.map(r => r.document_identifier)).size !== records.length) {
     throw new ResearchGateError('DUPLICATE_PROVIDER_IDENTITY');
   }
-  const nextCursor = verifyDataCiteNextLink(body.links.next, priorCursor);
+  // JSON:API terminal pages may omit the optional next link entirely.
+  const nextCursor = verifyDataCiteNextLink(body.links.next ?? null, priorCursor);
   if (records.length < 2 && nextCursor !== null) throw new ResearchGateError('PROVIDER_NEXT_UNEXPECTED');
   return { records, nextCursor, metadataOnly: true, automaticIngestionAllowed: false };
 }

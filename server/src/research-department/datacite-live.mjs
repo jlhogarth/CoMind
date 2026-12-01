@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ResearchGateError,PUBLIC_QUESTION,MAX_METADATA_BYTES,readBoundedProviderJSON } from './public-acquisition.mjs';
 import { authorizeDataCiteTestDispatch,dataCitePageUrl,minimizeDataCitePage } from './datacite-adapter.mjs';
 
-export const DATACITE_SESSION_KEY='RDEP-001-DATACITE-QUAL-20261201';
+export const DATACITE_SESSION_KEY='RDEP-001-DATACITE-RECOVERY-20261201';
 const project='ff0189b5-6733-4ef9-b6ed-e9729c3cd54f';
 const sourceBook='https://docs.google.com/document/d/1WmqICtYFI06mEza5iaUUHT_o-CpeQM4gSl6v4FndksA/edit#'+DATACITE_SESSION_KEY;
 const docs=['https://support.datacite.org/docs/api','https://support.datacite.org/docs/datacite-data-file-use-policy',

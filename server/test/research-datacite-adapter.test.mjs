@@ -68,6 +68,12 @@ test('ambiguous identity, non-findable record, malformed titles and duplicate DO
   }
   assert.throws(()=>minimizeDataCitePage({data:[item(1),item(1)],links:{next:null}}),{code:'DUPLICATE_PROVIDER_IDENTITY'});
   assert.throws(()=>minimizeDataCitePage({data:[item(1)],links:{next:next('SYNTHETIC_NEXT')}}),{code:'PROVIDER_NEXT_UNEXPECTED'});
-  assert.throws(()=>minimizeDataCitePage({data:[item(1)],links:{}}),{code:'INVALID_PROVIDER_RESPONSE'});
-  assert.throws(()=>minimizeDataCitePage({data:[item(1),item(2),item(3)],links:{next:null}}),{code:'INVALID_PROVIDER_RESPONSE'});
+  assert.equal(minimizeDataCitePage({data:[item(1)],links:{}}).nextCursor,null);
+  assert.throws(()=>minimizeDataCitePage({data:[item(1),item(2),item(3)],links:{next:null}}),{code:'DATACITE_RESPONSE_DATA_INVALID'});
+});
+
+test('terminal list response may omit next link; bad shape is classified without retaining content',()=>{
+  assert.equal(minimizeDataCitePage({data:[],links:{self:DATACITE_ENDPOINT}}).nextCursor,null);
+  assert.throws(()=>minimizeDataCitePage({data:[item(1)]}),{code:'DATACITE_RESPONSE_LINKS_INVALID'});
+  assert.throws(()=>minimizeDataCitePage({data:[item(1)],links:{next:4}}),{code:'DATACITE_RESPONSE_NEXT_INVALID'});
 });

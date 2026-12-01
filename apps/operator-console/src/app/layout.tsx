@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { ConsoleOperatorSignIn } from "@/components/ConsoleOperatorSignIn";
 
 import "./globals.css";
 import "./cux-002.css";
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body><ConsoleOperatorSignIn />{children}</body>
     </html>
   );
 }

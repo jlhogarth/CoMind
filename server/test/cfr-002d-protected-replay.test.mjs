@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,12 +10,50 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { vector } from '@electric-sql/pglite/vector';
 import Fastify from 'fastify';
+import {
+  createDecisionReconsiderationRecord,
+  createDecisionReconsiderationReviewRequest,
+  evaluateDecisionReconsiderationTrigger,
+  verifyDecisionReconsiderationRecord,
+} from '../dist/continuity/reconsideration.js';
 import { DurableConversationStreamGateway } from '../dist/conversation-stream-gateway.js';
 import { registerTestConversationReplayRoute } from '../dist/routes/conversation-replay-test.js';
 
 const source = 'cfr_002d_local';
 const provider = 'cfr_002d_synthetic_provider';
 const eventType = 'response.output_text.delta';
+const guidance = 'https://docs.github.com/en/actions/how-tos/troubleshoot-workflows';
+const scheduledRun = 'https://github.com/jlhogarth/CoMind/actions/runs/46577285323';
+const decisionRef = 'decision:runbook-scheduler-reliability';
+const triggerId = 'trigger:scheduled-receipt-over-grace';
+const conditionId = 'condition:observation-delay';
+const metricRef = 'metric:receipt-delay-from-due-slot';
+const observedAt = '2026-12-01T04:39:40.946Z';
+const evaluationTime = '2026-12-01T05:10:00.000Z';
+
+function schedulerDecision(checkpointId) {
+  return createDecisionReconsiderationRecord({
+    scopeSemanticKey: 'scope:cfr-decision-recovery-scheduler', checkpointId, decisionRef,
+    selectedOptionRef: 'alternative:sole-github-schedule',
+    rationaleRefs: ['rationale:configured-weekly-workflow'],
+    analysis: {
+      supportRefs: ['rationale:configured-weekly-workflow'], defeatRefs: [guidance],
+      choosingCostRefs: ['risk:delayed-measurement'], rejectingCostRefs: ['cost:operator-follow-up'],
+    },
+    rejectedAlternatives: [{
+      alternativeRef: 'alternative:retain-existing-independent-check',
+      rejectionReasonRefs: ['rationale:initial-assumption-of-timely-schedule'],
+    }],
+    authorityEvidenceRefs: ['authority:synthetic-test-operator'],
+    policyRefs: ['policy:drb-slot-thirty-minute-grace'],
+    triggers: [{
+      triggerId, targetAlternativeRefs: ['alternative:retain-existing-independent-check'],
+      conditions: [{ conditionId, kind: 'threshold', metricRef, operator: 'gte', threshold: 30, unitRef: 'minutes' }],
+      matchPolicy: 'all', evidenceRefs: [guidance], sourceRef: decisionRef,
+      createdAt: '2026-11-30T14:00:00.000Z', status: 'current',
+    }],
+  });
+}
 
 async function installSchema(db) {
   for (const file of [
@@ -101,7 +139,7 @@ async function ledgerSnapshot(db) {
   return rows;
 }
 
-test('protected CFR replay survives interruption and a fresh session with exact owner isolation', async t => {
+test('protected replay recovers a research-backed decision and routes contradictory evidence to review', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'comind-cfr-protected-replay-'));
   const options = { extensions: { citext, pgcrypto, pg_trgm, vector }, relaxedDurability: false };
   const database = join(directory, 'postgres');
@@ -130,7 +168,7 @@ test('protected CFR replay survives interruption and a fresh session with exact 
   await db.query(`INSERT INTO comind.cm_project (project_id, title)
     VALUES ($1, 'CFR replay'), ($2, 'Separate project')`, [projectId, differentProjectId]);
   await db.query(`INSERT INTO comind.cm_actor (actor_id, kind) VALUES ($1, 'person'), ($2, 'person')`, [actorA, actorB]);
-  const a = await createConversation(db, projectId, actorA, 'Synthetic owner A');
+  const a = await createConversation(db, projectId, actorA, 'Synthetic scheduler decision');
   const b = await createConversation(db, projectId, actorB, 'Synthetic owner B');
 
   let acknowledgement = 0;
@@ -144,31 +182,42 @@ test('protected CFR replay survives interruption and a fresh session with exact 
     throw new Error('Synthetic client disconnected after acknowledgement');
   });
   const bGateway = gatewayFor(db, b);
-  await acceptedDelta(aGateway, a, 1, 'A: acknowledged');
-  await acceptedDelta(aGateway, a, 2, 'A: durable after disconnect');
-  await acceptedDelta(aGateway, a, 3, 'A: next durable event');
+  const original = schedulerDecision(`checkpoint:${a.generationId}`);
+  await acceptedDelta(aGateway, a, 1, JSON.stringify(original));
   await acceptedDelta(bGateway, b, 1, 'B: private durable event');
   assert.equal(acknowledgement, 1);
-  assert.equal(interruptedDeliveries, 2);
-  const before = await ledgerSnapshot(db);
-  assert.equal(before.length, 4);
 
   const first = await startReplayApp(db, owners);
   app = first.app;
   const [firstA, firstB] = first.tokens;
-  const firstRead = await first.read(a, acknowledgement, firstA);
+  const firstRead = await first.read(a, 0, firstA);
   assert.equal(firstRead.status, 200);
   assert.equal(firstRead.headers.get('cache-control'), 'private, no-store');
   const beforeRestart = await firstRead.json();
   assert.equal(beforeRestart.generationId, a.generationId);
-  assert.equal(beforeRestart.lastLocalSequence, 3);
-  assert.deepEqual(beforeRestart.receipts.map(receipt => receipt.localSequence), [2, 3]);
-  assert.deepEqual(beforeRestart.receipts.map(receipt => receipt.delta), ['A: durable after disconnect', 'A: next durable event']);
+  assert.equal(beforeRestart.lastLocalSequence, 1);
+  const checkpoint = JSON.parse(beforeRestart.receipts[0].delta);
+  assert.equal(verifyDecisionReconsiderationRecord(checkpoint), true);
+  assert.equal(evaluateDecisionReconsiderationTrigger(checkpoint, triggerId, [], evaluationTime).status, 'UNRESOLVED');
   assert.equal((await first.read(a, acknowledgement, firstB)).status, 404);
 
-  // Lose the reader and its session before recording the newly read acknowledgement.
+  // The reader is down while the gateway durably captures the later evidence.
   await first.app.close();
   app = undefined;
+  const observation = {
+    observationId: 'observation:drb-november-30-late-receipt', triggerId, conditionId,
+    assertionMode: 'explicit_evidence', disposition: 'observed', observedAt,
+    value: {
+      kind: 'threshold', metricRef, unitRef: 'minutes',
+      value: (Date.parse(observedAt) - Date.parse('2026-11-30T14:00:00.000Z')) / 60_000,
+    }, evidenceRefs: [scheduledRun], sourceRef: scheduledRun,
+  };
+  const uncertainty = 'One late observation establishes a missed grace window. Future schedule reliability and the cause of delay remain uncertain.';
+  await acceptedDelta(aGateway, a, 2, JSON.stringify(observation));
+  await acceptedDelta(aGateway, a, 3, JSON.stringify({ uncertainty }));
+  assert.equal(interruptedDeliveries, 2);
+  const before = await ledgerSnapshot(db);
+  assert.equal(before.length, 4);
   await db.close();
   db = undefined;
   await assert.rejects(first.read(a, acknowledgement, firstA));
@@ -180,7 +229,24 @@ test('protected CFR replay survives interruption and a fresh session with exact 
   const [freshA, freshB, wrongProject] = restarted.tokens;
   const resumed = await restarted.read(a, acknowledgement, freshA);
   assert.equal(resumed.status, 200);
-  assert.deepEqual(await resumed.json(), beforeRestart);
+  const replay = await resumed.json();
+  assert.equal(replay.generationId, beforeRestart.generationId);
+  assert.deepEqual(replay.receipts.map(receipt => receipt.localSequence), [2, 3]);
+  const [recoveredObservation, recoveredContext] = replay.receipts.map(receipt => JSON.parse(receipt.delta));
+  assert.deepEqual(recoveredObservation, observation);
+  assert.equal(recoveredContext.uncertainty, uncertainty);
+  const reconstructed = await restarted.read(a, 0, freshA);
+  assert.equal(reconstructed.status, 200);
+  const resumedCheckpoint = JSON.parse((await reconstructed.json()).receipts[0].delta);
+  assert.deepEqual(resumedCheckpoint, checkpoint);
+  const evaluated = evaluateDecisionReconsiderationTrigger(resumedCheckpoint, triggerId, [recoveredObservation], evaluationTime);
+  const review = createDecisionReconsiderationReviewRequest(resumedCheckpoint, evaluated);
+  assert.equal(evaluated.status, 'SATISFIED');
+  assert.equal(review.authorityMode, 'requires_independent_review');
+  assert.equal(review.automaticDecisionChange, false);
+  assert.equal(resumedCheckpoint.selectedOptionRef, 'alternative:sole-github-schedule');
+  assert.ok(review.evidenceRefs.includes(guidance));
+  assert.ok(review.evidenceRefs.includes(scheduledRun));
 
   const bRead = await restarted.read(b, 0, freshB);
   assert.equal(bRead.status, 200);
@@ -203,5 +269,21 @@ test('protected CFR replay survives interruption and a fresh session with exact 
   assert.deepEqual((await (await restarted.read(a, 3, freshA)).json()).receipts, []);
   const after = await ledgerSnapshot(db);
   assert.deepEqual(after, before);
-  t.diagnostic(`PostgreSQL ${version.number}, four immutable capture events, zero replay writes, receipt SHA-256 ${createHash('sha256').update(JSON.stringify(beforeRestart)).digest('hex')}`);
+
+  // This is a fixture disposition, with its synthetic authority explicit in the export.
+  const packet = {
+    version: 1, caseRef: decisionRef, decision: resumedCheckpoint,
+    sources: [guidance, scheduledRun], basis: review.evidenceRefs,
+    observation: recoveredObservation, uncertainty: recoveredContext.uncertainty,
+    disposition: { action: 'defer', authorityRef: 'authority:synthetic-test-operator', environment: 'isolated-test' },
+  };
+  const bytes = JSON.stringify(packet);
+  const exportPath = join(directory, 'private-decision-export.json');
+  await writeFile(exportPath, bytes, { flag: 'wx', mode: 0o600 });
+  assert.equal((await stat(exportPath)).mode & 0o077, 0);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const readback = await readFile(exportPath);
+  assert.equal(createHash('sha256').update(readback).digest('hex'), digest);
+  assert.deepEqual(JSON.parse(readback), packet);
+  t.diagnostic(`PostgreSQL ${version.number}, four immutable capture events, zero replay writes, independent review required, private fixture export SHA-256 ${digest}`);
 });

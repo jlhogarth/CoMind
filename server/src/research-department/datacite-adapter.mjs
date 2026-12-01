@@ -1,9 +1,10 @@
-import { ResearchGateError, PUBLIC_QUESTION, MAX_METADATA_BYTES } from './public-acquisition.mjs';
+import { ResearchGateError, MAX_METADATA_BYTES } from './public-acquisition.mjs';
 
 // This module does not dispatch requests. The current provider registry row is
 // DISABLED/suspended and hidden from the research operator by RLS.
 export const DATACITE_ENDPOINT = 'https://api.datacite.org/dois';
 export const DATACITE_FIELDS = 'doi,titles,publisher,types,state';
+export const DATACITE_QUESTION = 'titles.title:(asynchronous AND messaging) AND types.resourceTypeGeneral:(Text OR Software OR Dataset)';
 const TERMS = 'https://support.datacite.org/docs/datacite-data-file-use-policy';
 const ENTITLEMENT = 'https://datacite.org/fees/';
 const DOI = /^10\.\d{4,9}\/[\w.()/:;+-]+$/i;
@@ -35,7 +36,7 @@ export function dataCitePageUrl(cursor = '1') {
     throw new ResearchGateError('PROVIDER_CURSOR_UNVERIFIED');
   }
   const url = new URL(DATACITE_ENDPOINT);
-  url.searchParams.set('query', PUBLIC_QUESTION);
+  url.searchParams.set('query', DATACITE_QUESTION);
   url.searchParams.set('page[size]', '2');
   url.searchParams.set('fields[dois]', DATACITE_FIELDS);
   url.searchParams.set('page[cursor]', cursor);
@@ -48,7 +49,7 @@ export function verifyDataCiteNextLink(next, priorCursor = '1') {
   let url;
   try { url = new URL(next); } catch { throw new ResearchGateError('PROVIDER_CURSOR_UNVERIFIED'); }
   if (url.origin + url.pathname !== DATACITE_ENDPOINT || url.username || url.password || url.hash ||
-      url.searchParams.get('query') !== PUBLIC_QUESTION || url.searchParams.get('page[size]') !== '2' ||
+      url.searchParams.get('query') !== DATACITE_QUESTION || url.searchParams.get('page[size]') !== '2' ||
       url.searchParams.get('fields[dois]') !== DATACITE_FIELDS ||
       [...url.searchParams.keys()].sort().join(',') !== ['query','page[size]','fields[dois]','page[cursor]'].sort().join(',')) {
     throw new ResearchGateError('PROVIDER_NEXT_DESTINATION_MISMATCH');

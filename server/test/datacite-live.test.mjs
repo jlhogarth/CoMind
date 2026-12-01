@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { advanceDataCiteQuery,readDataCiteReceipt,verifyDataCiteReceipt,DATACITE_SESSION_KEY } from '../src/research-department/datacite-live.mjs';
-import { PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
+import { DATACITE_QUESTION } from '../src/research-department/datacite-adapter.mjs';
 import { dataCitePageUrl } from '../src/research-department/datacite-adapter.mjs';
 
 const now=new Date('2026-12-01T05:45:00Z'),execution={runId:'71',head:'7'.repeat(40)};
@@ -18,7 +18,7 @@ function fixture(){
   const row={id:'aa7a8c04-f168-429b-96ed-16691cbddc7b',status:'open',projection_status:'synced',documentation_count:4,
     projection_ref:'https://docs.google.com/document/d/1WmqICtYFI06mEza5iaUUHT_o-CpeQM4gSl6v4FndksA/edit#'+DATACITE_SESSION_KEY,
     notes:{officialDocsCaptured:{sourceRunBookReadback:true},rdepDataCiteAuthority:{version:1,provider:'datacite',
-      question:PUBLIC_QUESTION,maxNewProviderGETs:1,automaticIngestionAllowed:false,sourcePreparationVerified:true}}};
+      question:DATACITE_QUESTION,maxNewProviderGETs:1,automaticIngestionAllowed:false,sourcePreparationVerified:true}}};
   const f={row,provider:structuredClone(provider),writes:0};
   f.queryFn=async(sql,args)=>{
     if(sql.includes('FROM comind.cm_research_providers'))return{rows:f.provider?[structuredClone(f.provider)]:[]};

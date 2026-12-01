@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DATACITE_ENDPOINT, DATACITE_FIELDS, inspectDataCiteCandidate, dataCitePageUrl,
-  verifyDataCiteNextLink, minimizeDataCitePage } from '../src/research-department/datacite-adapter.mjs';
-import { PUBLIC_QUESTION } from '../src/research-department/public-acquisition.mjs';
+  verifyDataCiteNextLink, minimizeDataCitePage, DATACITE_QUESTION } from '../src/research-department/datacite-adapter.mjs';
 
 // Synthetic fixtures only. This suite performs no provider or database request.
 const now = new Date('2026-11-30T10:10:00Z');
@@ -29,7 +28,7 @@ test('disabled provider is inspectable as under review but has no dispatch autho
 test('fixed metadata query and opaque cursor stay on one endpoint', () => {
   const url=dataCitePageUrl('SYNTHETIC_TOKEN');
   assert.equal(url.origin+url.pathname,DATACITE_ENDPOINT);
-  assert.equal(url.searchParams.get('query'),PUBLIC_QUESTION);
+  assert.equal(url.searchParams.get('query'),DATACITE_QUESTION);
   assert.equal(url.searchParams.get('fields[dois]'),DATACITE_FIELDS);
   assert.equal(url.searchParams.get('page[size]'),'2');
   assert.equal(verifyDataCiteNextLink(next('SYNTHETIC_TOKEN')),'SYNTHETIC_TOKEN');

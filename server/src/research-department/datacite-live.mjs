@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { ResearchGateError,PUBLIC_QUESTION,MAX_METADATA_BYTES,readBoundedProviderJSON } from './public-acquisition.mjs';
-import { authorizeDataCiteTestDispatch,dataCitePageUrl,minimizeDataCitePage } from './datacite-adapter.mjs';
+import { ResearchGateError,MAX_METADATA_BYTES,readBoundedProviderJSON } from './public-acquisition.mjs';
+import { authorizeDataCiteTestDispatch,dataCitePageUrl,minimizeDataCitePage,DATACITE_QUESTION } from './datacite-adapter.mjs';
 
-export const DATACITE_SESSION_KEY='RDEP-001-DATACITE-RECOVERY-20261201';
+export const DATACITE_SESSION_KEY='RDEP-001-DATACITE-TOPIC-20261201';
 const project='ff0189b5-6733-4ef9-b6ed-e9729c3cd54f';
 const sourceBook='https://docs.google.com/document/d/1WmqICtYFI06mEza5iaUUHT_o-CpeQM4gSl6v4FndksA/edit#'+DATACITE_SESSION_KEY;
 const docs=['https://support.datacite.org/docs/api','https://support.datacite.org/docs/datacite-data-file-use-policy',
@@ -13,7 +13,7 @@ const sha=x=>createHash('sha256').update(x).digest('hex');
 function verifyAttempt(attempt) {
   if(attempt==null)return null;
   if(attempt.version!==1||attempt.state!=='DISPATCH_PREPARED'||attempt.url!==dataCitePageUrl('1').href||
-      attempt.questionHash!==sha(PUBLIC_QUESTION)||!/^[0-9a-f]{40}$/.test(attempt.producer?.head??'')||
+      attempt.questionHash!==sha(DATACITE_QUESTION)||!/^[0-9a-f]{40}$/.test(attempt.producer?.head??'')||
       !/^\d{1,24}$/.test(attempt.producer?.runId??'')||!Number.isFinite(Date.parse(attempt.observedAt??''))||
       Object.keys(attempt).some(k=>!['version','state','url','questionHash','producer','observedAt'].includes(k)))
     throw new ResearchGateError('DATACITE_ATTEMPT_INVALID');
@@ -22,7 +22,7 @@ function verifyAttempt(attempt) {
 
 export function verifyDataCiteReceipt(receipt) {
   if(receipt==null)return null;
-  if(receipt.version!==1||receipt.url!==dataCitePageUrl('1').href||receipt.questionHash!==sha(PUBLIC_QUESTION)||
+  if(receipt.version!==1||receipt.url!==dataCitePageUrl('1').href||receipt.questionHash!==sha(DATACITE_QUESTION)||
       receipt.rights!=='deposited_metadata_CC0_linked_resource_unknown'||receipt.automaticIngestionAllowed!==false||
       !/^[0-9a-f]{40}$/.test(receipt.producer?.head??'')||!/^\d{1,24}$/.test(receipt.producer?.runId??'')||
       typeof receipt.raw!=='string'||Buffer.byteLength(receipt.raw)>MAX_METADATA_BYTES||
@@ -61,7 +61,7 @@ export async function readDataCiteReceipt({queryFn}) {
     if(!s||!['open','complete'].includes(s.status)||!['synced','pending'].includes(s.projection_status)||
         s.projection_ref!==sourceBook||s.documentation_count!==4||
         s.notes?.officialDocsCaptured?.sourceRunBookReadback!==true||a?.version!==1||
-        a.provider!=='datacite'||a.question!==PUBLIC_QUESTION||a.maxNewProviderGETs!==1||
+        a.provider!=='datacite'||a.question!==DATACITE_QUESTION||a.maxNewProviderGETs!==1||
         a.automaticIngestionAllowed!==false||a.sourcePreparationVerified!==true)
       throw new ResearchGateError('DATACITE_CAPTURE_UNVERIFIED');
     const receipt=verifyDataCiteReceipt(s.notes.rdepDataCiteReceipt),attempt=verifyAttempt(s.notes.rdepDataCiteAttempt);
@@ -81,7 +81,7 @@ export async function advanceDataCiteQuery({queryFn,fetchFn=fetch,now=new Date()
   catch{throw new ResearchGateError('EVIDENCE_STORE_UNAVAILABLE');}
   if(providers.rows.length!==1)throw new ResearchGateError('PROVIDER_UNAUTHORIZED');
   const url=authorizeDataCiteTestDispatch(providers.rows[0],now);
-  const attempt={version:1,state:'DISPATCH_PREPARED',url:url.href,questionHash:sha(PUBLIC_QUESTION),
+  const attempt={version:1,state:'DISPATCH_PREPARED',url:url.href,questionHash:sha(DATACITE_QUESTION),
     producer:{runId:execution.runId,head:execution.head},observedAt:now.toISOString()};
   let prepared;try{prepared=await queryFn(`UPDATE comind_pm.pm_research_sessions SET notes=jsonb_set(notes,'{rdepDataCiteAttempt}',$2::jsonb,true)
     WHERE id=$1::uuid AND project_id=$3::uuid AND actor='RDEP-001' AND status='open'
@@ -96,7 +96,7 @@ export async function advanceDataCiteQuery({queryFn,fetchFn=fetch,now=new Date()
   if(!response?.ok)throw new ResearchGateError(response?.status===429?'PROVIDER_RATE_LIMITED':
     [401,403].includes(response?.status)?'PROVIDER_AUTHORIZATION_REJECTED':'PROVIDER_UNAVAILABLE');
   const body=await readBoundedProviderJSON(response),projected=minimizeDataCitePage(body,'1'),raw=JSON.stringify(projected);
-  const receipt={version:1,url:url.href,questionHash:sha(PUBLIC_QUESTION),
+  const receipt={version:1,url:url.href,questionHash:sha(DATACITE_QUESTION),
     rights:'deposited_metadata_CC0_linked_resource_unknown',automaticIngestionAllowed:false,
     producer:{runId:execution.runId,head:execution.head},raw,digest:sha(raw),
     providerBodyDigest:sha(JSON.stringify(body)),observedAt:now.toISOString()};

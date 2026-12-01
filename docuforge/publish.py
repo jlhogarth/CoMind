@@ -6,11 +6,14 @@ from contextlib import closing
 from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
+from importlib.metadata import version
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
 
 from drive import Drive, FILE_ID, FOLDER_MIME, MAX_BYTES, PublicationError
@@ -77,7 +80,7 @@ def prepare(source_bytes, engine, request_id, folder):
             [{"ref": "request-source", "sha256": digest(source_bytes)}], [docx, pdf],
             classification="INTERNAL", destinations=[{"folder_id": folder}],
             title=data["title"], generated_at=created.isoformat(),
-            engine={"docx": "python-docx", "pdf": "LibreOffice Writer"},
+            engine=toolchain_versions(engine),
             development={"issue": 562, "commit": None, "pr": None},
             editable_sources={pdf.name: docx.name},
             validation={file.name: [{"status": "PASS", "check": check}
@@ -97,6 +100,22 @@ def check_folder(drive, folder):
             or meta.get("trashed") is not False or meta.get("shared") is not False
             or meta.get("capabilities", {}).get("canAddChildren") is not True):
         raise PublicationError("Approved Test destination is unavailable, shared, or not writable")
+
+
+def toolchain_versions(office):
+    """Capture the document and converter versions in each publication manifest."""
+    try:
+        result = subprocess.run([office, "--version"], capture_output=True, text=True,
+                                check=True, timeout=10)
+        lines = result.stdout.strip().splitlines()
+        if not lines or not lines[0].strip():
+            raise ValueError("LibreOffice returned no version")
+        return {"python": platform.python_version(),
+                "python-docx": version("python-docx"),
+                "pypdf": version("pypdf"),
+                "libreoffice": lines[0].strip()}
+    except (OSError, subprocess.SubprocessError, LookupError, IndexError, ValueError) as error:
+        raise PublicationError("Could not record the document generation toolchain versions") from error
 
 
 def upload_and_read(drive, file_id, name, mime, folder, payload, *, already_verified=False):

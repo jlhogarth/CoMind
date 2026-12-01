@@ -16,6 +16,12 @@ python docuforge/verify_foundation.py docuforge/foundation.json \
 
 The PDF verifier checks the resolved page numbers in the contents and index, as well as metadata, extractable text, tag structure, and footer numbering. Render and inspect every page of both files. The Word verifier exercises an edit, save and reopen in memory. The foundation has no embedded artwork. A changed source or tool version can change the output bytes or pagination, so rerun verification for each generated package. Use a fresh output directory.
 
+Each publication manifest records the Python, `python-docx`, `pypdf`, and
+LibreOffice version strings. Publication stops if a version cannot be read.
+The pinned Python packages and recorded converter version make the build
+environment auditable; they do not promise byte-for-byte identical output
+across all platforms.
+
 ## Private Drive publication
 
 Use the authorized destination under CoMind / 04_Product_Modules / DocuForge / DFG-001. Verify the folder ID, hierarchy and sharing before use. Search by exact filename before upload. For a retry, compare the existing authenticated download with the local digest and stop on a mismatch or an ambiguous duplicate. Upload binary Office and PDF files without converting them. Read metadata and download each stored file into a clean directory under its original filename. Obtain the receipts through the authenticated connector, and keep signed transfer references outside the manifest.

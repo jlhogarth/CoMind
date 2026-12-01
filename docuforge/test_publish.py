@@ -4,13 +4,14 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from drive import FOLDER_MIME, PublicationError
 from live_interruption_test import run as run_live
 from manifest import build_manifest
-from publish import events, open_state, publish, runbook_events
+from publish import events, open_state, publish, runbook_events, toolchain_versions
 
 FOLDER = "private_test_folder"
 REQUEST = "fixture-run-001"
@@ -161,3 +162,22 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(result["resume_verified"])
         self.assertEqual([file["count"] for file in result["files"]], [1, 1, 1])
         self.assertEqual((self.root / "reserve").read_text().splitlines(), ["reserve"])
+
+
+class ToolchainTests(unittest.TestCase):
+    def test_manifest_toolchain_versions_include_renderer_and_dependencies(self):
+        with patch("publish.subprocess.run", return_value=SimpleNamespace(
+                stdout="LibreOffice 26.2.1.2\n")) as run, \
+             patch("publish.platform.python_version", return_value="3.12.14"), \
+             patch("publish.version", side_effect=lambda package: {
+                 "python-docx": "1.2.0", "pypdf": "6.21.4"}[package]):
+            actual = toolchain_versions("soffice")
+        self.assertEqual(actual, {"python": "3.12.14", "python-docx": "1.2.0",
+                                  "pypdf": "6.21.4", "libreoffice": "LibreOffice 26.2.1.2"})
+        run.assert_called_once_with(["soffice", "--version"], capture_output=True, text=True,
+                                    check=True, timeout=10)
+
+    def test_manifest_blocks_when_converter_version_cannot_be_recorded(self):
+        with patch("publish.subprocess.run", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(PublicationError, "record the document generation"):
+                toolchain_versions("missing-soffice")

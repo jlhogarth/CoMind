@@ -13,6 +13,7 @@ on:
       - 'server/scripts/rdep-datacite-source-consumer.mjs'
       - 'server/src/research-department/delivery-ack.mjs'
       - 'server/test/rdep-delivery-ack.test.mjs'
+      - 'server/test/rdep-delivery-timeout.integration.mjs'
       - 'server/scripts/rdep-delivery-proof.mjs'
       - 'server/scripts/rdep-delivery-ack-consumer.mjs'
       - 'server/scripts/rdep-delivery-reconcile.mjs'
@@ -54,6 +55,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  isolated-delivery-timeout:
+    if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rdep_delivery_timeout_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rdep_delivery_timeout_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Prepare the isolated PM delivery
+        run: node test/rdep-delivery-timeout.integration.mjs prepare
+      - name: Reject wrong ACKs and force a process stop after the wait deadline
+        shell: bash
+        run: |
+          set +e
+          node test/rdep-delivery-timeout.integration.mjs withhold
+          result=$?
+          test "$result" -eq 137
+      - name: Recover and acknowledge from a replacement process
+        run: node test/rdep-delivery-timeout.integration.mjs recover
+      - name: Independently reconcile the single acknowledgment and PM edge
+        run: node test/rdep-delivery-timeout.integration.mjs verify
   source-kind-policy:
     runs-on: ubuntu-latest
     timeout-minutes: 5

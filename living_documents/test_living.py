@@ -1,10 +1,13 @@
 import copy
 import json
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from docuforge.manifest import build_manifest, verify_manifest
 from living_documents import LivingDocument, Reader, digest
 
 
@@ -111,6 +114,62 @@ class LivingProof(unittest.TestCase):
         with patch.object(doc, "_read", side_effect=AssertionError("retrieval occurred")):
             with self.assertRaises(PermissionError):
                 doc.render(PUBLIC, "technical")
+
+    def test_decision_editions_and_private_export_share_authorized_revision(self):
+        run = "https://github.com/jlhogarth/CoMind/actions/runs/46577285323"
+        guidance = "https://docs.github.com/en/actions/how-tos/troubleshoot-workflows"
+        case = (
+            "Synthetic Test decision, revision 1. The 30-minute observation window was missed. "
+            "The receipt arrived approximately 879.7 minutes after the due slot. The cause remains uncertain. "
+            "Disposition: defer under a synthetic Test operator grant pending independent review."
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "decision.md"
+            source.write_text(f"{case}\n\nSources: {run}\n{guidance}\n", encoding="utf-8")
+            manifest = copy.deepcopy(MANIFEST)
+            manifest["document_id"] = "comind.test.runbook-scheduler-decision"
+            manifest["family"] = "RunBook Scheduler Decision"
+            manifest["sources"] = [{
+                "id": run, "path": source.name, "revision": "46577285323",
+                "sha256": digest(source.read_bytes()), "classification": "public",
+                "approved_excerpt": case,
+            }]
+            manifest["audience_copy"] = {
+                "strategic": "Keep the independent observation path available while the delay is under review.",
+                "technical": "Compare the due slot, observation time, and threshold before accepting a schedule receipt.",
+                "public": "A Test monitoring check arrived too late for the planned window and is under review.",
+            }
+            reader = Reader("synthetic-operator", frozenset([run]), PUBLIC.allowed_classes, "grant-v1")
+            doc = LivingDocument(manifest, root)
+            editions = [doc.render(reader, audience, depth=2) for audience in manifest["audiences"]]
+            self.assertEqual(len({edition["sha256"] for edition in editions}), 3)
+            for edition in editions:
+                self.assertIn(case, edition["content"])
+                self.assertEqual(edition["source_revisions"], editions[0]["source_revisions"])
+
+            destination = root / "private-decision.md"
+            renewed = Reader(reader.subject, reader.allowed_sources, reader.allowed_classes, "grant-v2")
+            other = Reader("other-synthetic-operator", reader.allowed_sources, reader.allowed_classes, "grant-v1")
+            for mismatched in (renewed, other):
+                with self.assertRaisesRegex(PermissionError, "representation_scope_changed"):
+                    doc.snapshot(mismatched, editions[1], destination)
+                self.assertFalse(destination.exists())
+            revoked = Reader(reader.subject, frozenset(), reader.allowed_classes, "grant-v3")
+            with patch.object(doc, "_read", side_effect=AssertionError("retrieval occurred")):
+                with self.assertRaises(PermissionError):
+                    doc.render(revoked, "technical")
+                with self.assertRaises(PermissionError):
+                    doc.snapshot(revoked, editions[1], destination)
+            receipt = doc.snapshot(renewed, doc.render(renewed, "technical", depth=2), destination)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
+            package = build_manifest(manifest["document_id"], "1", receipt["source_revisions"],
+                                     [destination], classification="internal", engine=receipt["provider"])
+            self.assertTrue(verify_manifest(package, root))
+            self.assertEqual(package["artifacts"][0]["sha256"], receipt["sha256"])
+            destination.write_text("Synthetic tampering", encoding="utf-8")
+            self.assertFalse(verify_manifest(package, root))
 
 
 if __name__ == "__main__":

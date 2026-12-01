@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +34,7 @@ class LivingDocument:
     def __init__(self, manifest: dict, root: Path):
         self.manifest = deepcopy(manifest)
         self.root = root.resolve()
-        self.cache: dict[str, dict] = {}
+        self.cache: dict[str, tuple[Reader, dict]] = {}
         self.events: list[dict] = []
         required = ("document_id", "family", "sources", "audiences", "classification",
                     "disclosure", "structure", "style_version", "template_version",
@@ -100,7 +101,7 @@ class LivingDocument:
             "depth": depth, "preference": preference, "format": format}))
         if key in self.cache:
             self.events.append({"event": "cache_hit", "key": key, "avoided_generation_usd": 0})
-            return {**deepcopy(self.cache[key]), "cache_hit": True}
+            return {**deepcopy(self.cache[key][1]), "cache_hit": True}
         # Audience copy comes from the versioned manifest. Keep the approved source
         # excerpt visible so each edition can be checked against the same facts.
         passage = sources[0]["content"].split("\n\n", 1)[0].strip()
@@ -117,14 +118,17 @@ class LivingDocument:
                   "content": text, "sha256": digest(text.encode()), "source_revisions":
                   [{k: s[k] for k in ("id", "revision", "sha256")} for s in sources],
                   "cache_key": key, "cache_hit": False, "verification": "deterministic_source_excerpt"}
-        self.cache[key] = deepcopy(result)
+        self.cache[key] = (reader, deepcopy(result))
         self.events.append({"event": "cache_miss", "key": key, "provider_usage": None,
                             "gamma_credits": 0, "generation_usd": 0})
         return result
 
     def snapshot(self, reader: Reader, representation: dict, destination: Path) -> dict:
         self._authorize(reader, representation["audience"])
-        cached = self.cache.get(representation["cache_key"])
+        entry = self.cache.get(representation["cache_key"])
+        if entry and entry[0] != reader:
+            raise PermissionError("representation_scope_changed")
+        cached = entry[1] if entry else None
         if not cached or any(cached.get(k) != representation.get(k) for k in
                              ("document_id", "audience", "content", "sha256", "source_revisions", "manifest_sha256")):
             raise ValueError("unverified_representation")
@@ -137,7 +141,10 @@ class LivingDocument:
         payload = representation["content"].encode()
         if digest(payload) != representation["sha256"]:
             raise ValueError("representation_digest_mismatch")
-        with destination.open("xb") as stream:
+        def private_file(path, flags):
+            return os.open(path, flags, 0o600)
+
+        with open(destination, "xb", opener=private_file) as stream:
             stream.write(payload)
         if digest(destination.read_bytes()) != representation["sha256"]:
             raise IOError("snapshot_readback_failed")

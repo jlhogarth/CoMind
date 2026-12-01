@@ -54,6 +54,11 @@ test("CHIST Console confines the dedicated projection to its certified owner and
         ('${archiveImport}','sample','active','root','m2','assistant',now(),'node-2','{"message":{"content":{"parts":["Active"]}}}'),
         ('${archiveImport}','sample','alternate','root','m3','assistant',now(),'node-3','{"message":{"content":{"parts":["Alternate"]}}}');
     `);
+    const retrieval = await readFile(new URL("../../db/migrations/20261026_013_conversation_history_hybrid_rag.sql", import.meta.url), "utf8");
+    const extractor = retrieval.match(/CREATE OR REPLACE FUNCTION comind\.cm_archive_node_text\(p_raw_node jsonb\)[\s\S]+?\$\$;/)?.[0];
+    assert.ok(extractor, "The canonical archive text extraction contract is present");
+    await db.exec(extractor);
+    await db.exec(`REVOKE ALL ON FUNCTION comind.cm_archive_node_text(jsonb) FROM PUBLIC; GRANT EXECUTE ON FUNCTION comind.cm_archive_node_text(jsonb) TO ${reader};`);
     const operation = await readFile(new URL("../../db/operations/chist_certified_history_console_test.sql", import.meta.url), "utf8");
     await db.exec(operation);
     await db.exec(`INSERT INTO comind_chist_console_test.scope VALUES (true,'${owner}','${baseline}');`);
@@ -81,6 +86,7 @@ test("CHIST Console confines the dedicated projection to its certified owner and
     const alternate = await read(owner, null, "sample", "alternate");
     assert.deepEqual(alternate.nodes.map(row => row.nodeId), ["root", "alternate"]);
     assert.equal(alternate.nodes[1].parentId, "root");
+    assert.equal(alternate.nodes[1].text, "Alternate");
     assert.equal(alternate.topologyHash, active.topologyHash);
     await db.exec("RESET ROLE");
     await db.exec("UPDATE comind.cm_archive_import SET status='WARN'");

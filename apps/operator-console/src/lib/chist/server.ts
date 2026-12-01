@@ -1,5 +1,4 @@
 import { Client } from "pg";
-import { extractContentText } from "../../../../../server/src/history/archive-text";
 
 const project = "sbgfuanxiqepcoboxzcl";
 const login = "comind_chist_console_test_login";
@@ -35,12 +34,7 @@ export async function readCertifiedHistory(subject: string, intent: HistoryReque
       "select comind_chist_console_test.read_history($1,$2,$3,$4) as history",
       [subject, intent.search, intent.conversation, intent.branch],
     );
-    const history = rows[0]?.history;
-    if (Array.isArray(history?.nodes)) {
-      history.nodes = history.nodes.map(({ content, ...provenance }: { content: unknown; nodeId: string }) =>
-        ({ ...provenance, text: extractContentText(content) }));
-    }
-    return history ?? null;
+    return rows[0]?.history ?? null;
   } finally {
     await client.end();
   }

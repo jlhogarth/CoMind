@@ -114,10 +114,8 @@ BEGIN
     )
     SELECT coalesce(jsonb_agg(jsonb_build_object('nodeId',n.source_node_id,'parentId',n.parent_source_node_id,
       'messageId',n.source_message_id,'role',n.role,'createdAt',n.created_at,
-      'nodeHash',n.raw_node_hash,
-      'content',jsonb_build_object('message',jsonb_build_object(
-        'content',n.raw_node#>'{message,content}','text',n.raw_node#>'{message,text}'
-      ))) ORDER BY a.depth DESC),'[]'::jsonb)
+      'nodeHash',n.raw_node_hash,'text',comind.cm_archive_node_text(n.raw_node)
+    ) ORDER BY a.depth DESC),'[]'::jsonb)
     FROM ancestry a JOIN comind.cm_archive_node_observation n USING (source_node_id)
     WHERE n.import_id=v_import AND n.source_conversation_id=p_conversation
   ));

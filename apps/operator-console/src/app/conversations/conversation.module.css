@@ -14,3 +14,16 @@
   padding: 10px 0;
   white-space: pre-wrap;
 }
+
+.testTurnComposer {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+.testTurnComposer textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  font: inherit;
+  box-sizing: border-box;
+}

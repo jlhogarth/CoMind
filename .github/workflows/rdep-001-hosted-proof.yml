@@ -16,6 +16,7 @@ on:
       - 'server/scripts/rdep-delivery-proof.mjs'
       - 'server/scripts/rdep-delivery-ack-consumer.mjs'
       - 'server/scripts/rdep-delivery-reconcile.mjs'
+      - 'server/scripts/rdep-delivery-wrong-ack-live.mjs'
       - 'server/src/research-department/public-topical.mjs'
       - 'server/src/research-department/title-relevance-v2.mjs'
       - 'server/test/research-title-relevance-v2.test.mjs'
@@ -278,6 +279,11 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-delivery-ack-consumer.mjs
+      - name: Reject wrong live ACKs and retain accepted receipt
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-delivery-wrong-ack-live.mjs
       - name: Independent PM consumer readback
         working-directory: server
         env:

@@ -33,6 +33,9 @@ on:
       - 'db/migrations/20261201_006_rdep_001_datacite_conditional_visibility.sql'
       - 'db/migrations/rollback_20261201_006_rdep_001_datacite_conditional_visibility.sql'
       - 'server/test/rdep-provider-visibility.integration.mjs'
+      - 'db/migrations/20261201_007_rdep_001_datacite_candidate_read.sql'
+      - 'db/migrations/rollback_20261201_007_rdep_001_datacite_candidate_read.sql'
+      - 'server/test/rdep-datacite-candidate-policy.integration.mjs'
       - 'db/migrations/verify_20261130_005_rdep_001_verified_source_kind.sql'
       - 'server/test/rdep-source-kind-policy.integration.mjs'
 
@@ -90,6 +93,11 @@ jobs:
         env:
           RDEP_POLICY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rdep_source_kind_policy_test
         run: node test/rdep-provider-visibility.integration.mjs
+      - name: Verify scoped DataCite candidate read and rollback
+        working-directory: server
+        env:
+          RDEP_POLICY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rdep_source_kind_policy_test
+        run: node test/rdep-datacite-candidate-policy.integration.mjs
   bounded-proof:
     needs: source-kind-policy
     if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}

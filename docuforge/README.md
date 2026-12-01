@@ -63,6 +63,23 @@ Keep the local state backed up for the approved retention period. Running the
 same request against a fresh or different state directory loses its retry
 guarantee. This is a single-host, on-demand runner for internal Test artifacts.
 
+For a DFG-003 acceptance run, bind the generated receipt and RunBook events to
+the exact candidate before starting the runner. These values are metadata, not
+secrets:
+
+```sh
+export DFG_WORK_KEY=DFG-003
+export DFG_DEV_ISSUE=621
+export DFG_DEV_COMMIT="$(git rev-parse HEAD)"
+export DFG_DEV_PR=621
+```
+
+The receipt name and stable RunBook references use `DFG_WORK_KEY`. The
+manifest records the configured issue, full commit SHA, and PR number. If those
+variables are unset for a general DFG-002 run, the corresponding manifest
+values remain unknown (`null`) instead of inheriting a stale hard-coded
+development reference.
+
 ### Test state backup and restore
 
 The SQLite state contains the generated DOCX/PDF bytes, manifest, receipt,

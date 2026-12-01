@@ -11,7 +11,8 @@ from unittest.mock import patch
 from drive import FOLDER_MIME, PublicationError
 from live_interruption_test import run as run_live
 from manifest import build_manifest
-from publish import events, open_state, publish, runbook_events, toolchain_versions
+from publish import (development_provenance, events, open_state, publish,
+                     runbook_events, toolchain_versions, work_key)
 
 FOLDER = "private_test_folder"
 REQUEST = "fixture-run-001"
@@ -181,3 +182,21 @@ class ToolchainTests(unittest.TestCase):
         with patch("publish.subprocess.run", side_effect=FileNotFoundError):
             with self.assertRaisesRegex(PublicationError, "record the document generation"):
                 toolchain_versions("missing-soffice")
+
+
+class ProvenanceTests(unittest.TestCase):
+    def test_candidate_lane_metadata_is_explicit_and_validated(self):
+        with patch.dict(os.environ, {
+                "DFG_WORK_KEY": "DFG-003", "DFG_DEV_ISSUE": "621",
+                "DFG_DEV_COMMIT": "a" * 40, "DFG_DEV_PR": "621"}, clear=True):
+            self.assertEqual(work_key(), "DFG-003")
+            self.assertEqual(development_provenance(), {
+                "issue": 621, "commit": "a" * 40, "pr": 621})
+
+    def test_missing_provenance_stays_unknown_and_malformed_metadata_blocks(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(development_provenance(), {"issue": None, "commit": None, "pr": None})
+            self.assertEqual(work_key(), "DFG-002")
+        with patch.dict(os.environ, {"DFG_DEV_COMMIT": "short"}, clear=True):
+            with self.assertRaisesRegex(PublicationError, "full lowercase Git commit SHA"):
+                development_provenance()

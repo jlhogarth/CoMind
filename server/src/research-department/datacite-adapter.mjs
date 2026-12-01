@@ -95,3 +95,21 @@ export function minimizeDataCitePage(body, priorCursor = '1') {
   if (records.length < 2 && nextCursor !== null) throw new ResearchGateError('PROVIDER_NEXT_UNEXPECTED');
   return { records, nextCursor, metadataOnly: true, automaticIngestionAllowed: false };
 }
+
+export function authorizeDataCiteTestDispatch(provider, now = new Date()) {
+  if (provider?.id !== 'datacite' || provider?.endpoint !== DATACITE_ENDPOINT ||
+      provider?.mode !== 'FREE_ONLY' || provider?.authorization_state !== 'active') {
+    throw new ResearchGateError('PROVIDER_UNAUTHORIZED');
+  }
+  if (!exactZero(provider.incremental_cost_usd) || provider.paid_fallback !== false ||
+      provider.free_entitlement_verified !== true || provider.terms_evidence_url !== TERMS ||
+      provider.entitlement_evidence_url !== ENTITLEMENT) {
+    throw new ResearchGateError('COST_UNVERIFIED');
+  }
+  const verified=Date.parse(provider.verified_at??''),due=Date.parse(provider.review_due_at??'');
+  if (!(now instanceof Date)||!Number.isFinite(now.getTime())||!Number.isFinite(verified)||
+      verified>now.getTime()||!Number.isFinite(due)||due<=now.getTime()) {
+    throw new ResearchGateError('ENTITLEMENT_STALE');
+  }
+  return dataCitePageUrl('1');
+}

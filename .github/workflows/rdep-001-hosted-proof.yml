@@ -6,6 +6,10 @@ on:
       - 'server/src/research-department/public-acquisition.mjs'
       - 'server/src/research-department/public-pagination.mjs'
       - 'server/src/research-department/datacite-adapter.mjs'
+      - 'server/src/research-department/datacite-live.mjs'
+      - 'server/test/datacite-live.test.mjs'
+      - 'server/scripts/rdep-datacite-proof.mjs'
+      - 'server/scripts/rdep-datacite-consumer.mjs'
       - 'server/src/research-department/public-topical.mjs'
       - 'server/src/research-department/title-relevance-v2.mjs'
       - 'server/test/research-title-relevance-v2.test.mjs'
@@ -67,6 +71,9 @@ jobs:
       - name: Verify disabled DataCite adapter boundary
         working-directory: server
         run: node --test test/research-datacite-adapter.test.mjs
+      - name: Verify bounded DataCite transport and recovery fixtures
+        working-directory: server
+        run: node --test test/datacite-live.test.mjs
       - name: Verify bounded topical query and metadata-only readback fixtures
         working-directory: server
         run: node --test test/research-topical.test.mjs
@@ -128,6 +135,21 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-topical-proof.mjs resume
+      - name: Require durable DataCite metadata interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-datacite-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume DataCite metadata from canonical Test receipt
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-datacite-proof.mjs resume
       - name: Require expected interruption
         working-directory: server
         env:
@@ -209,6 +231,11 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-relevance-consumer.mjs
+      - name: Independent DataCite metadata receipt readback
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-datacite-consumer.mjs
       - name: Independent PM consumer readback
         working-directory: server
         env:

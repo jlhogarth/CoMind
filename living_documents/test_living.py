@@ -120,13 +120,16 @@ class LivingProof(unittest.TestCase):
         guidance = "https://docs.github.com/en/actions/how-tos/troubleshoot-workflows"
         case = (
             "Synthetic Test decision, revision 1. The 30-minute observation window was missed. "
-            "The receipt arrived approximately 879.7 minutes after the due slot. The cause remains uncertain. "
+            "The receipt arrived approximately 879.7 minutes after the due slot.\n\nThe cause remains uncertain. "
             "Disposition: defer under a synthetic Test operator grant pending independent review."
         )
+        guidance_excerpt = "Scheduled events can be delayed during periods of high loads of GitHub Actions workflow runs."
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / "decision.md"
             source.write_text(f"{case}\n\nSources: {run}\n{guidance}\n", encoding="utf-8")
+            guidance_source = root / "scheduler-guidance.md"
+            guidance_source.write_text(guidance_excerpt + "\n", encoding="utf-8")
             manifest = copy.deepcopy(MANIFEST)
             manifest["document_id"] = "comind.test.runbook-scheduler-decision"
             manifest["family"] = "RunBook Scheduler Decision"
@@ -134,18 +137,24 @@ class LivingProof(unittest.TestCase):
                 "id": run, "path": source.name, "revision": "46577285323",
                 "sha256": digest(source.read_bytes()), "classification": "public",
                 "approved_excerpt": case,
+            }, {
+                "id": guidance, "path": guidance_source.name, "revision": "excerpt-2026-12-01",
+                "sha256": digest(guidance_source.read_bytes()), "classification": "public",
+                "approved_excerpt": guidance_excerpt,
             }]
             manifest["audience_copy"] = {
                 "strategic": "Keep the independent observation path available while the delay is under review.",
                 "technical": "Compare the due slot, observation time, and threshold before accepting a schedule receipt.",
                 "public": "A Test monitoring check arrived too late for the planned window and is under review.",
             }
-            reader = Reader("synthetic-operator", frozenset([run]), PUBLIC.allowed_classes, "grant-v1")
+            reader = Reader("synthetic-operator", frozenset([run, guidance]), PUBLIC.allowed_classes, "grant-v1")
             doc = LivingDocument(manifest, root)
             editions = [doc.render(reader, audience, depth=2) for audience in manifest["audiences"]]
             self.assertEqual(len({edition["sha256"] for edition in editions}), 3)
             for edition in editions:
                 self.assertIn(case, edition["content"])
+                self.assertIn(guidance_excerpt, edition["content"])
+                self.assertEqual([source["id"] for source in edition["source_revisions"]], [run, guidance])
                 self.assertEqual(edition["source_revisions"], editions[0]["source_revisions"])
 
             destination = root / "private-decision.md"
@@ -167,7 +176,11 @@ class LivingProof(unittest.TestCase):
             package = build_manifest(manifest["document_id"], "1", receipt["source_revisions"],
                                      [destination], classification="internal", engine=receipt["provider"])
             self.assertTrue(verify_manifest(package, root))
+            self.assertEqual(package["sources"], receipt["source_revisions"])
             self.assertEqual(package["artifacts"][0]["sha256"], receipt["sha256"])
+            guidance_source.write_text("Synthetic changed guidance", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "source_revision_changed"):
+                doc.render(renewed, "technical", depth=2)
             destination.write_text("Synthetic tampering", encoding="utf-8")
             self.assertFalse(verify_manifest(package, root))
 

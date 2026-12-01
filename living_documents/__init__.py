@@ -102,16 +102,16 @@ class LivingDocument:
         if key in self.cache:
             self.events.append({"event": "cache_hit", "key": key, "avoided_generation_usd": 0})
             return {**deepcopy(self.cache[key][1]), "cache_hit": True}
-        # Audience copy comes from the versioned manifest. Keep the approved source
-        # excerpt visible so each edition can be checked against the same facts.
-        passage = sources[0]["content"].split("\n\n", 1)[0].strip()
+        # Render each complete approved excerpt so the output and its provenance agree.
+        passage = "\n\n".join(source["content"].strip() for source in sources)
         headings = {"strategic": "Strategic and Intellectual",
                     "technical": "Technical and Operational",
                     "public": "Public and Informational"}
         detail = "\n\n## Source inspection\n" + "\n".join(
             f"- {s['id']} @ {s['revision']} (SHA-256: {s['sha256']})" for s in sources) if depth >= 2 else ""
         copy = m.get("audience_copy", {}).get(audience)
-        body = f"{copy}\n\n## Approved source excerpt\n\n{passage}" if copy else passage
+        excerpt_heading = "Approved source excerpt" if len(sources) == 1 else "Approved source excerpts"
+        body = f"{copy}\n\n## {excerpt_heading}\n\n{passage}" if copy else passage
         text = f"# {m['family']} | {headings[audience]}\n\n{body}{detail}\n"
         result = {"document_id": m["document_id"], "audience": audience, "mode": "L1",
                   "manifest_sha256": digest(canonical(m)),

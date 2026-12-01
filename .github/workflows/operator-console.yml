@@ -54,6 +54,10 @@ jobs:
         run: npm run browser-test
         env:
           ACTIVITY_HUD_BROWSER_SCREENSHOT: artifacts/activity-hud-browser.png
+      - name: Test Integrity Console navigation and authority boundaries in Chromium
+        run: node test/integrity-console.browser.mjs
+        env:
+          INTEGRITY_BROWSER_SCREENSHOT: artifacts/integrity-console-browser.png
       - name: Upload Operator Console browser screenshots
         if: success()
         uses: actions/upload-artifact@v4
@@ -63,6 +67,7 @@ jobs:
             apps/operator-console/artifacts/control-plane-browser.png
             apps/operator-console/artifacts/activity-hud-browser.png
             apps/operator-console/artifacts/agent-operations-browser.png
+            apps/operator-console/artifacts/integrity-console-browser.png
           if-no-files-found: error
           retention-days: 7
       - name: Build

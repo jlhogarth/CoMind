@@ -127,11 +127,18 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node --test --test-concurrency=1 test/integration/agcol-live-test-acceptance.e2e.mjs
+      - name: Verify durable reviewer dissent in Supabase Test
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+          AGCOL_TEST_DISSENT: 'true'
+          AGCOL_TEST_ARTIFACT: artifacts/agcol-002-test-dissent.json
+        run: node --test --test-concurrency=1 test/integration/agcol-live-test-acceptance.e2e.mjs
       - name: Preserve acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: agcol-002-test-acceptance-${{ github.run_id }}
-          path: server/artifacts/agcol-002-test-acceptance.json
+          path: server/artifacts/agcol-002-test-*.json
           if-no-files-found: error
           retention-days: 30

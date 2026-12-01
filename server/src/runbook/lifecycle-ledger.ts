@@ -3,25 +3,47 @@ import type { LifecycleEvaluation, LifecycleLedger, LifecycleReceipt, LifecycleS
 
 const projectKey = 'COMIND';
 const source = 'supabase';
-const sourceRef = (slot: LifecycleSlot) => `drb-003:test:${slot.volumeId}:${slot.scheduledFor}`;
+const scopes = {
+  isolated: { prefix: 'drb-003:test:', actor: 'DRB-003', summary: 'Test RunBook lifecycle evaluation' },
+} as const;
 
-async function find(queryable: Pool | PoolClient, slot: LifecycleSlot): Promise<LifecycleReceipt | null> {
+async function find(queryable: Pool | PoolClient, ref: string): Promise<LifecycleReceipt | null> {
   const result = await queryable.query<{ id: string; details: LifecycleEvaluation }>(
     `SELECT e.id, e.details
        FROM comind_pm.pm_events e
        JOIN comind_pm.pm_projects p ON p.id = e.project_id
       WHERE p.project_key = $1 AND e.source_system = $2 AND e.source_ref = $3
       LIMIT 2`,
-    [projectKey, source, sourceRef(slot)],
+    [projectKey, source, ref],
   );
   if (result.rows.length > 1) throw new Error('Conflicting RunBook lifecycle receipts');
   const row = result.rows[0];
   return row ? { eventId: row.id, evaluation: row.details } : null;
 }
 
-export function createTestLifecycleLedger(pool: Pool): LifecycleLedger {
+export function createLifecycleLedger(pool: Pool, scope: 'isolated' | 'scheduled'): LifecycleLedger {
+  if (scope === 'scheduled') {
+    return {
+      async find(slot) {
+        const { rows } = await pool.query<{ id: string; details: LifecycleEvaluation }>(
+          'SELECT * FROM comind_drb_test.scheduler_receipt($1, $2::timestamptz)', [slot.volumeId, slot.scheduledFor],
+        );
+        if (rows.length > 1) throw new Error('Conflicting RunBook lifecycle receipts');
+        return rows[0] ? { eventId: rows[0].id, evaluation: rows[0].details } : null;
+      },
+      async record(evaluation) {
+        const { rows } = await pool.query<{ id: string; details: LifecycleEvaluation }>(
+          'SELECT * FROM comind_drb_test.record_scheduler_receipt($1::jsonb)', [JSON.stringify(evaluation)],
+        );
+        if (!rows[0]?.id) throw new Error('RunBook lifecycle receipt was not created');
+        return { eventId: rows[0].id, evaluation: rows[0].details };
+      },
+    };
+  }
+  const { prefix, actor, summary } = scopes.isolated;
+  const sourceRef = (slot: LifecycleSlot) => `${prefix}${slot.volumeId}:${slot.scheduledFor}`;
   return {
-    find: (slot) => find(pool, slot),
+    find: (slot) => find(pool, sourceRef(slot)),
     async record(evaluation) {
       const client = await pool.connect();
       let discard = false;
@@ -31,11 +53,11 @@ export function createTestLifecycleLedger(pool: Pool): LifecycleLedger {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
           `${projectKey}:${source}:${sourceRef(evaluation)}`,
         ]);
-        let receipt = await find(client, evaluation);
+        let receipt = await find(client, sourceRef(evaluation));
         if (!receipt) {
           const result = await client.query<{ id: string }>(
             `SELECT comind_pm.record_runbook_event(
-               $1, 'verification', 'DRB-003', 'Test RunBook lifecycle evaluation',
+               $1, 'verification', $8, $9,
                NULL, 'system', $2, $3, NULL, NULL, NULL, $4, $5, $6::jsonb,
                '[]'::jsonb, $7::timestamptz, false
              )::text AS id`,
@@ -48,6 +70,8 @@ export function createTestLifecycleLedger(pool: Pool): LifecycleLedger {
               sourceRef(evaluation),
               JSON.stringify(evaluation),
               evaluation.checkedAt,
+              actor,
+              summary,
             ],
           );
           const id = result.rows[0]?.id;
@@ -69,4 +93,8 @@ export function createTestLifecycleLedger(pool: Pool): LifecycleLedger {
       }
     },
   };
+}
+
+export function createTestLifecycleLedger(pool: Pool): LifecycleLedger {
+  return createLifecycleLedger(pool, 'isolated');
 }

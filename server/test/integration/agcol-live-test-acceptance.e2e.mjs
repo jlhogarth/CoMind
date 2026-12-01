@@ -13,7 +13,8 @@ const { runParallelCollaboration } = await import('../../dist/parallel-agent-col
 
 const candidate = process.env.AGCOL_CANDIDATE_REF;
 assert.match(candidate ?? '', /^[a-f0-9]{40}$/, 'Exact PR head required');
-const runKey = `agcol002:${candidate.slice(0, 12)}:${process.env.GITHUB_RUN_ID ?? randomUUID()}`;
+const dissent = process.env.AGCOL_TEST_DISSENT === 'true';
+const runKey = `agcol002:${candidate.slice(0, 12)}:${process.env.GITHUB_RUN_ID ?? randomUUID()}${dissent ? ':d' : ''}`;
 const db = createMdoLiveTestDb({
   connectionString: process.env.SUPABASE_SESSION_DATABASE_URL,
   applicationName: 'comind-agcol-002-test',
@@ -72,7 +73,7 @@ async function createSpecialist(fixture, key, capability) {
     `INSERT INTO comind.cm_foundry_work_lease(task_id, max_attempts) VALUES ($1::uuid, 1)`,
     [task.task_id]
   );
-  const resource = `agcol002:${candidate.slice(0, 12)}:${key}:${task.task_id}`;
+  const resource = `agcol002:${candidate.slice(0, 12)}:${key}:${task.task_id}${key === 'reviewer' ? (dissent ? ':review-dissent' : ':review-approve') : ''}`;
   const grant = await one(
     `INSERT INTO comind.cm_foundry_capability_grant(
        profile_id, capability_id, org_id, project_id, environment, authority_ceiling,
@@ -202,7 +203,8 @@ try {
       const result = await query(
         `SELECT ec.execution_context_id::text, ec.authorization_decision_id::text,
                 eo.execution_outcome_id::text, ar.adapter_operation_result_id::text,
-                ar.result_ref, eo.terminal_status, l.state, l.fencing_epoch
+                ar.result_ref, eo.terminal_status, l.state, l.fencing_epoch,
+                evidence.metadata->'receipt' AS tool_receipt
          FROM comind.cm_foundry_execution_context ec
          JOIN comind.cm_foundry_execution_outcome eo ON eo.execution_context_id=ec.execution_context_id
          JOIN comind.cm_foundry_adapter_operation_result ar
@@ -239,6 +241,8 @@ try {
       assert.equal(receipt.adapterOperationResultId, row.adapter_operation_result_id);
       assert.equal(receipt.evidenceRef, row.result_ref);
       assert.equal(receipt.fencingEpoch, Number(row.fencing_epoch));
+      assert.equal(receipt.review, row.tool_receipt.review);
+      assert.deepEqual(receipt.toolUsage, { latencyMs: row.tool_receipt.latencyMs, costUsd: row.tool_receipt.costUsd });
       return receipt;
     },
     renewalIntervalMs: 30_000,
@@ -299,11 +303,16 @@ try {
       assert.equal(evidence.metadata.candidate, candidate);
       assert.equal(evidence.metadata.receipt.executionContextId, result.executionContextId);
       assert.equal(evidence.metadata.receipt.resource, task.targetRef);
-      return evidence.evidence_id;
+      const { latencyMs, costUsd, review } = evidence.metadata.receipt;
+      assert.ok(Number.isFinite(latencyMs) && latencyMs >= 0);
+      assert.equal(costUsd, 0);
+      assert.equal(review, task.key === 'reviewer' ? (dissent ? 'dissent' : 'approve') : undefined);
+      return { evidenceRef: evidence.evidence_id, toolUsage: { latencyMs, costUsd }, review };
     },
   };
   outcome = await runParallelCollaboration(dependencies, specialists, runKey, 2);
-  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.status, dissent ? 'blocked' : 'completed');
+  assert.deepEqual(outcome.blockers.map(blocker => blocker.code), dissent ? ['reviewer_dissent'] : []);
   assert.deepEqual(outcome.receipts.map(x => x.key), names);
   const staleDecision = await fixtureTools.issueAuthorization({
     profile: { profileId: specialists[0].profileId }, actorId: specialists[0].actorId,
@@ -342,9 +351,10 @@ try {
         WHERE source_type='agcol_progress_test' AND metadata->'event'->>'runKey'=$3::text) AS progress_events`,
     [tasks, outcome.receipts.map(x => x.evidenceRef), runKey]
   );
-  for (const [key, value] of Object.entries(readback)) assert.equal(value, key === 'progress_events' ? 9 : 3);
+  for (const [key, value] of Object.entries(readback)) assert.equal(value, key === 'progress_events' ? (dissent ? 10 : 9) : 3);
   const replay = await runParallelCollaboration(dependencies, specialists, runKey, 2);
-  assert.equal(replay.status, 'completed');
+  assert.equal(replay.status, outcome.status);
+  assert.deepEqual(replay.blockers, outcome.blockers);
   assert.equal(replay.receipts.length, 3);
   assert.equal(replay.manifestEvidenceRef, outcome.manifestEvidenceRef);
   assert.deepEqual(replay.receipts, outcome.receipts);
@@ -377,6 +387,7 @@ try {
     outcome: 'accepted_test_proof', candidate_ref: candidate,
     environment: 'isolated', database: identity, project_id: fixture.project.project_id,
     task_ids: tasks, grant_ids: grants, grant_cleanup: cleanup, negative, readback, receipts: outcome.receipts,
+    disposition: outcome.status, blockers: outcome.blockers,
     production_authorized: false, paid_provider_authorized: false });
 } catch (error) {
   artifact({ schema_version: 'comind.agcol-002.test-acceptance.v1', issue: 553,

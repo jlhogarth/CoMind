@@ -5,7 +5,10 @@ import { consoleReturnPath, operatorOAuthRedirect, readConsoleReturnPath } from 
 test("Google OAuth returns through the exact Agent Work redirect for every Console route", () => {
   const origin = "https://comindactivityhudcolab-dycy2ru14-joseph-hogarths-projects.vercel.app";
   assert.equal(operatorOAuthRedirect(origin), `${origin}/agent-work`);
-  for (const path of ["/", "/agent-work", "/activity", "/management-plane", "/rulebook", "/integrations", "/continuous-excellence", "/cbe-control"]) {
+  for (const path of [
+    "/", "/agent-work", "/activity", "/management-plane", "/rulebook",
+    "/integrations", "/continuous-excellence", "/cbe-control", "/integrity", "/runbook",
+  ]) {
     assert.equal(consoleReturnPath(path), path);
   }
   assert.equal(consoleReturnPath("//evil.example"), null);

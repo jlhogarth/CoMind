@@ -23,7 +23,10 @@ export interface ParallelReceipt {
   readonly predecessors: readonly string[];
   readonly elapsedMs: number;
   readonly fencingEpoch: number;
+  readonly review?: 'approve' | 'dissent';
+  readonly toolUsage?: Readonly<{ latencyMs: number; costUsd: number }>;
 }
+export type VerifiedParallelEvidence = Pick<ParallelReceipt, 'evidenceRef' | 'review' | 'toolUsage'>;
 export interface ParallelBlocker {
   readonly key: string;
   readonly taskId: string;
@@ -62,7 +65,7 @@ export interface ParallelDependencies {
   readonly foundry: Pick<FoundryRuntimeOrchestrator, 'execute'>;
   // The accountable authority evaluates this exact task and canonical predecessor receipts.
   readonly authorize: (task: ParallelSpecialist, predecessors: readonly ParallelReceipt[]) => Promise<string>;
-  readonly verifyEvidence: (task: ParallelSpecialist, result: FoundryExecutionResult) => Promise<string>;
+  readonly verifyEvidence: (task: ParallelSpecialist, result: FoundryExecutionResult) => Promise<string | VerifiedParallelEvidence>;
   readonly signal?: AbortSignal;
   // The host persists bounded observations in its canonical RunBook/evidence system.
   readonly observe: (event: Readonly<{
@@ -74,6 +77,14 @@ export interface ParallelDependencies {
   readonly now?: () => number;
 }
 const KEY = /^[a-z][a-z0-9_:-]{0,63}$/;
+function validEvidenceDetails(task: ParallelSpecialist, evidence: VerifiedParallelEvidence): boolean {
+  const { review, toolUsage } = evidence;
+  return (review === undefined || (task.predecessors.length > 0 && (review === 'approve' || review === 'dissent')))
+    && (toolUsage === undefined || Boolean(toolUsage
+      && Object.keys(toolUsage).sort().join(',') === 'costUsd,latencyMs'
+      && Number.isFinite(toolUsage.latencyMs) && toolUsage.latencyMs >= 0
+      && Number.isFinite(toolUsage.costUsd) && toolUsage.costUsd >= 0));
+}
 function validate(tasks: readonly ParallelSpecialist[], maxConcurrency: number, runKey: string): void {
   if (!Number.isSafeInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > 8
     || !KEY.test(runKey) || tasks.length < 2 || tasks.length > 32) {
@@ -150,11 +161,15 @@ export async function runParallelCollaboration(
       || !Number.isFinite(recovered.elapsedMs) || recovered.elapsedMs < 0
       || !Array.isArray(recovered.predecessors)
       || JSON.stringify(recovered.predecessors) !== JSON.stringify(task.predecessors)
-      || Object.keys(recovered).sort().join(',') !== receiptKeys) {
+      || Object.keys(recovered).filter(key => key !== 'review' && key !== 'toolUsage').sort().join(',') !== receiptKeys
+      || !validEvidenceDetails(task, recovered)) {
       throw new ParallelCollaborationError('recovery_mismatch', 'Canonical completion does not match the run manifest');
     }
     seenEvidence.add(recovered.evidenceRef);
-    receipts.set(task.key, Object.freeze(recovered));
+    receipts.set(task.key, Object.freeze({
+      ...recovered, predecessors: Object.freeze([...recovered.predecessors]),
+      ...(recovered.toolUsage && { toolUsage: Object.freeze({ ...recovered.toolUsage }) }),
+    }));
     pending.delete(task.key);
   }
   for (const task of tasks) {
@@ -164,6 +179,15 @@ export async function runParallelCollaboration(
   }
   const running = new Map<string, Promise<void>>();
   let failed = false;
+  function recordDissent(receipt: ParallelReceipt): void {
+    failed = true;
+    blockers.push(Object.freeze({
+      key: receipt.key, taskId: receipt.taskId, code: 'reviewer_dissent', reconciliationRequired: false,
+    }));
+  }
+  for (const receipt of receipts.values()) {
+    if (receipt.review === 'dissent') recordDissent(receipt);
+  }
   const now = dependencies.now ?? Date.now;
   async function observe(task: ParallelSpecialist, phase: 'claimed' | 'authorized' | 'completed', receipt?: ParallelReceipt): Promise<void> {
     try { await dependencies.observe({ runKey, key: task.key, taskId: task.taskId, phase, ...(receipt ? { receipt } : {}) }); }
@@ -211,8 +235,9 @@ export async function runParallelCollaboration(
         || !result.executionOutcomeId || !result.adapterOperationResultId) {
         throw new ParallelCollaborationError('execution_failed', 'Specialist lacks a successful terminal execution');
       }
-      const evidenceRef = await dependencies.verifyEvidence(task, result);
-      if (!evidenceRef || evidenceRef !== result.resultRef) {
+      const verified = await dependencies.verifyEvidence(task, result);
+      const evidence = typeof verified === 'string' ? { evidenceRef: verified } : verified;
+      if (!evidence?.evidenceRef || evidence.evidenceRef !== result.resultRef || !validEvidenceDetails(task, evidence)) {
         throw new ParallelCollaborationError('evidence_mismatch', 'Canonical evidence does not match execution result');
       }
       if (renewalTimer) clearInterval(renewalTimer);
@@ -231,12 +256,18 @@ export async function runParallelCollaboration(
         key: task.key, taskId: task.taskId, authorizationDecisionId,
         executionContextId: result.executionContextId,
         adapterOperationResultId: result.adapterOperationResultId,
-        executionOutcomeId: result.executionOutcomeId, evidenceRef,
+        executionOutcomeId: result.executionOutcomeId, evidenceRef: evidence.evidenceRef,
+        ...(evidence.review && { review: evidence.review }),
+        ...(evidence.toolUsage && { toolUsage: Object.freeze({ ...evidence.toolUsage }) }),
         predecessors: Object.freeze([...task.predecessors]), elapsedMs: Math.max(0, now() - start),
         fencingEpoch: completedClaim.fencingEpoch,
       });
-      receipts.set(task.key, receipt);
       await observe(task, 'completed', receipt);
+      receipts.set(task.key, receipt);
+      if (receipt.review === 'dissent') {
+        recordDissent(receipt);
+        await dependencies.observe({ runKey, key: task.key, taskId: task.taskId, phase: 'blocked', code: 'reviewer_dissent' });
+      }
     } catch (error) {
       failed = true;
       let reconciliationRequired = executionRecorded || leaseLost;

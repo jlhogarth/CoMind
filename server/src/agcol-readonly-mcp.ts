@@ -22,6 +22,7 @@ export interface McpReceipt {
   readonly latencyMs: number;
   readonly costUsd: 0;
   readonly source: string;
+  readonly review?: 'approve' | 'dissent';
 }
 export class McpBoundaryError extends Error {
   constructor(public readonly code: string, message: string) { super(message); this.name = 'McpBoundaryError'; }
@@ -123,8 +124,11 @@ export function createReadOnlyMcpAdapter(
     let parsed: unknown;
     try { parsed = JSON.parse(item.text); } catch { throw new McpBoundaryError('mcp_output', 'MCP content is not JSON'); }
     const record = parsed as Record<string, unknown>;
+    const review = resource.endsWith(':review-dissent') ? 'dissent'
+      : resource.endsWith(':review-approve') ? 'approve' : undefined;
     if (!record || typeof record !== 'object' || Array.isArray(record)
-      || Object.keys(record).sort().join(',') !== 'digest,kind,resource,source'
+      || Object.keys(record).sort().join(',') !== (review ? 'digest,kind,resource,review,source' : 'digest,kind,resource,source')
+      || record.review !== review
       || record.kind !== 'evidence' || record.resource !== resource
       || record.source !== 'isolated_fixture' || typeof record.digest !== 'string'
       || !/^[a-f0-9]{64}$/.test(record.digest)) {
@@ -135,6 +139,7 @@ export function createReadOnlyMcpAdapter(
       requestFingerprint: request.requestFingerprint, toolName: TOOL, resource,
       resultFingerprint: sha256Fingerprint(record), status: 'succeeded',
       latencyMs: Math.max(0, now() - start), costUsd: 0, source: 'isolated_fixture',
+      ...(review && { review }),
     });
     const evidenceRef = await persistReceipt(receipt);
     if (!evidenceRef) throw new McpBoundaryError('mcp_receipt', 'Canonical receipt persistence failed');

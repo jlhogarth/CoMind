@@ -14,6 +14,18 @@ These modules do not register themselves as a persistent worker service or mint 
 
 ## Traceability
 
+## Integrated Test acceptance and release sequence
+
+PR #560 landed on the AGCOL-002 branch. PR #556 carries both slices to main. Classify the integration as T2 under the existing C1 Test boundary since the live workflow creates synthetic tasks and scoped grants. The Console migration and login proof remain scoped to the existing Test project and deployment.
+
+1. Incorporate current main and resolve the Console workflow, dependency and lockfile conflicts. Preserve both browser suites and the upstream PostgreSQL dependency. Include the Integrity and RunBook routes in the OAuth return allowlist.
+2. Run the parallel graph, MCP protocol and Console checks. A verified reviewer verdict is stored with its canonical completion receipt. Dissent blocks downstream authorization, and the same result must be recovered from durable receipts without executing the graph again. A provider verdict on its own cannot authorize another agent. Each specialist receipt pairs elapsed time with the canonical MCP tool latency and direct tool cost. The bounded fixture has no model calls, and these measurements exclude host overhead.
+3. Run the existing owner-gated Supabase Test workflow twice in sequence on the candidate, once with approval and once with dissent. Independently read back the manifest, task, fenced lease, outcome, receipt, review disposition and revoked grants by run ID. Approval completes the graph. Dissent preserves the reviewer completion but blocks the run. Require zero unrevoked fixture grants and a recovered result identical to the first result. The exact-head Chromium suite covers Console authorization and denial independently of the earlier iPhone proof.
+4. After the candidate passes and the deployment boundary is confirmed, move PR #556 through review and merge. Read back the main ancestry and closure of #553 and #559. A rollback uses the integration revert and the existing scoped Test cleanup. The existing protected Console preview and isolated Test controls are the verification surfaces.
+5. Follow hosted specialist execution in #569 / PR #606. Its separate acceptance requires the dedicated Test database and bounded host, scoped task and CLEAR binding, one outcome across interruption and recovery, verified shutdown, and readback of the outcome. The Console's scheduled SQL worker is already evidenced independently.
+
+## Control mapping
+
 - Authority: GOV-001 T2 and Foundry C1 isolated checks, separate human authority for Production.
 - Identities/resources: distinct specialist Foundry profiles, task IDs, plan/resource target, fixture MCP tool.
 - Controls: grant and authorization checks in Foundry; bounded concurrency and evidence join here; strict MCP input/output allowlist; no credentials in model input.

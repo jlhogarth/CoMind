@@ -1,0 +1,7 @@
+# NCAP-001 read-only checkpoint demonstration
+
+Observed November 28, 2026. The November 26 RunBook handoff names issue #590, branch `issue-590-ncap-credit-funding-preflight`, draft PR #591, head `572a95443f591c8714aae271e55e29b0f1fda313`, tested tree `81f56cb907966bd2f063070685625996b06fe1d6` and 22 synthetic tests. The later RunBook addendum records head `dce3719d000ebf05c4bbb7d40e467117b42c6fdb`, tested tree `f58c494035b939657b764624be67e204ddf72600`, build and 28/28 focused synthetic tests. PR readback returned that later head with `draft=true`, `state=open`, `merged=false`. Branch provenance reports the same test scope and explicitly excludes database integration, grant funding and deployment.
+
+Recovered state: latest recorded exact-head evidence matches the then-current PR head. This is historical source readback, not a fresh build or CI run. Draft hold persists. Grant eligibility, paid funding and operational acceptance are unverified. Earlier RunBook named three CI gates passed and others in progress; current CI conclusion remains unknown.
+
+Smallest safe next step in owning lane: refresh head and owners of #550/#546, then inspect trusted grant evidence and existing FinOps reservation contract before implementation in issue #590. If head changes, revalidate on the new tree. Do not merge or deploy the fail-closed path while configured OpenAI responses would be denied. No lane mutation or paid execution occurred in this example.

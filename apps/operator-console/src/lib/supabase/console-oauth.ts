@@ -3,7 +3,7 @@ export const CONSOLE_OAUTH_RETURN_KEY = "comind.console.oauth.return";
 // Only routes in this Console can be restored after the exact Test callback.
 const consolePaths = new Set([
   "/", "/activity", "/agent-work", "/management-plane", "/rulebook",
-  "/integrations", "/continuous-excellence", "/cbe-control",
+  "/integrations", "/continuous-excellence", "/cbe-control", "/integrity", "/runbook",
 ]);
 
 export function consoleReturnPath(pathname: string): string | null {

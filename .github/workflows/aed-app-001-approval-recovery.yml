@@ -1,0 +1,82 @@
+name: AED-APP-001 Approval Interruption Recovery
+
+on:
+  pull_request:
+    paths:
+      - 'AGENTS.md'
+      - 'docs/governance/COMIND-DEVELOPMENT-ENVIRONMENT-CONTRACT.md'
+      - 'docs/governance/continuous-excellence-contract.md'
+      - 'docs/architecture/AED-AUTONOMOUS-EXECUTION-DEFIBRILLATOR.md'
+      - 'server/src/continuous-excellence/approval-interruption.ts'
+      - 'server/src/continuous-excellence/recovery.ts'
+      - 'server/test/approval-interruption.test.mjs'
+      - 'server/test/ce-002-recovery-reorientation.test.mjs'
+      - 'server/scripts/aed-approval-process-proof.mjs'
+      - 'server/test/approval-process-proof.test.mjs'
+      - 'server/src/runbook/lifecycle.ts'
+      - 'server/src/runbook/lifecycle-ledger.ts'
+      - '.github/workflows/aed-app-001-approval-recovery.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deterministic-recovery-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm run build
+        working-directory: server
+      - run: node --test test/approval-interruption.test.mjs test/ce-002-recovery-reorientation.test.mjs
+        working-directory: server
+  isolated-process-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: comind_approval_process_proof
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d comind_approval_process_proof"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AED_APPROVAL_PROOF_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/comind_approval_process_proof
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - run: npm run build
+        working-directory: server
+      - run: node --test test/approval-process-proof.test.mjs
+        working-directory: server
+      - name: Prove interruption, replacement, concurrency and independent continuation
+        run: node scripts/aed-approval-process-proof.mjs
+        working-directory: server
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aed-approval-process-proof
+          path: artifacts/aed-approval-process-proof.jsonl
+          if-no-files-found: error
+          retention-days: 30

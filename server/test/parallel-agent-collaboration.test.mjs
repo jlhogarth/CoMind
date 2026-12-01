@@ -181,3 +181,28 @@ test('invalid recovered receipt stops before any new claim', async () => {
   await assert.rejects(runParallelCollaboration(f.dependencies, tasks, 'agcol002', 2), { code: 'recovery_mismatch' });
   assert.deepEqual(f.started, []);
 });
+
+test('durable reviewer dissent prevents downstream authority even after restart', async () => {
+  const graph = [...tasks, {
+    ...tasks[2], key: 'handoff', profileId: 'profile-3', taskId: 'task-3', predecessors: ['reviewer'],
+  }];
+  const f = fixture();
+  f.dependencies.verifyEvidence = async (task, result) => ({
+    evidenceRef: result.resultRef,
+    review: task.key === 'reviewer' ? 'dissent' : undefined,
+    toolUsage: { latencyMs: 4, costUsd: 0 },
+  });
+  const dissent = await runParallelCollaboration(f.dependencies, graph, 'agcol002', 2);
+  assert.equal(dissent.status, 'blocked');
+  assert.deepEqual(dissent.blocked, ['handoff']);
+  assert.deepEqual(dissent.blockers.map(b => b.code), ['reviewer_dissent']);
+  assert.equal(f.authorized.some(([key]) => key === 'handoff'), false);
+  const completed = f.observed.filter(e => e.phase === 'completed');
+  assert.equal(completed.at(-1).receipt.review, 'dissent');
+  assert.deepEqual(completed.at(-1).receipt.toolUsage, { latencyMs: 4, costUsd: 0 });
+  const recovery = fixture();
+  recovery.dependencies.loadCompleted = async (_runKey, task) =>
+    completed.find(event => event.key === task.key)?.receipt ?? null;
+  assert.deepEqual(await runParallelCollaboration(recovery.dependencies, graph, 'agcol002', 2), dissent);
+  assert.deepEqual(recovery.started, []);
+});

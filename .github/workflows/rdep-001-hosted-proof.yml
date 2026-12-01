@@ -7,6 +7,9 @@ on:
       - 'server/src/research-department/public-pagination.mjs'
       - 'server/src/research-department/datacite-adapter.mjs'
       - 'server/src/research-department/public-topical.mjs'
+      - 'server/src/research-department/title-relevance-v2.mjs'
+      - 'server/test/research-title-relevance-v2.test.mjs'
+      - 'server/scripts/rdep-relevance-consumer.mjs'
       - 'server/scripts/rdep-topical-proof.mjs'
       - 'server/scripts/rdep-topical-consumer.mjs'
       - 'server/test/research-topical.test.mjs'
@@ -64,6 +67,9 @@ jobs:
       - name: Verify bounded topical query and metadata-only readback fixtures
         working-directory: server
         run: node --test test/research-topical.test.mjs
+      - name: Verify relevance benchmark v2
+        working-directory: server
+        run: node --test test/research-title-relevance-v2.test.mjs
       - name: Verify source-kind policy and denied authority expansion
         working-directory: server
         env:
@@ -190,6 +196,11 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-topical-consumer.mjs
+      - name: Independent relevance v2 readback of retained provider receipts
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-relevance-consumer.mjs
       - name: Independent PM consumer readback
         working-directory: server
         env:

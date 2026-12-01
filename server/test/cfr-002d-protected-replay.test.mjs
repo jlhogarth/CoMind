@@ -248,7 +248,8 @@ test('protected replay recovers a research-backed decision and routes contradict
   assert.equal(recoveredContext.uncertainty, uncertainty);
   const reconstructed = await restarted.read(a, 0, freshA);
   assert.equal(reconstructed.status, 200);
-  const resumedCheckpoint = JSON.parse((await reconstructed.json()).receipts[0].delta);
+  const reconstructedReceipts = (await reconstructed.json()).receipts;
+  const resumedCheckpoint = JSON.parse(reconstructedReceipts[0].delta);
   assert.deepEqual(resumedCheckpoint, checkpoint);
   const evaluated = evaluateDecisionReconsiderationTrigger(resumedCheckpoint, triggerId, [recoveredObservation], evaluationTime);
   const review = createDecisionReconsiderationReviewRequest(resumedCheckpoint, evaluated);
@@ -294,6 +295,31 @@ test('protected replay recovers a research-backed decision and routes contradict
   assert.deepEqual((await (await restarted.read(a, 3, freshA)).json()).receipts, []);
   const after = await ledgerSnapshot(db);
   assert.deepEqual(after, before);
+
+  await db.exec(`CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;
+    CREATE SCHEMA auth;
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+      SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid
+    $$;`);
+  await db.exec(await readFile(new URL('../../db/migrations/20261201_001_cfr_002d_test_replay.sql', import.meta.url), 'utf8'));
+  await db.query("UPDATE comind.cm_project SET slug='cfr-002d-hosted-test' WHERE project_id=$1", [projectId]);
+  const authOwner = randomUUID();
+  await db.query("UPDATE comind.cm_actor SET meta=jsonb_build_object('cfr_test_auth_user_id',$2::text) WHERE actor_id=$1", [actorA, authOwner]);
+  await db.query("UPDATE comind.cm_conversation SET source='cfr_002d_hosted_test' WHERE conv_id=$1", [a.conversationId]);
+  const scopedRead = async (role, identity, target) => db.transaction(async tx => {
+    assert.ok(['anon', 'authenticated'].includes(role));
+    await tx.exec('SET TRANSACTION READ ONLY');
+    await tx.exec('SET LOCAL ROLE ' + role);
+    await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [identity]);
+    const { rows: [record] } = await tx.query('SELECT public.operator_cfr_test_replay($1,$2) AS data',
+      [target.conversationId, target.generationId]);
+    return record.data;
+  });
+  assert.deepEqual((await scopedRead('authenticated', authOwner, a)).receipts, reconstructedReceipts);
+  assert.equal(await scopedRead('authenticated', randomUUID(), a), null);
+  assert.equal(await scopedRead('authenticated', authOwner, b), null);
+  assert.equal(await scopedRead('authenticated', authOwner, { ...a, generationId: b.generationId }), null);
+  await assert.rejects(scopedRead('anon', '', a), error => error.code === '42501');
 
   // This is a fixture disposition, with its synthetic authority explicit in the export.
   const packet = {

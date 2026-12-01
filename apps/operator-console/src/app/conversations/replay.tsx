@@ -3,12 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./conversation.module.css";
 
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
+import { isReplayId } from "@/lib/conversation-ui/replay-target";
+
+const hosted = process.env.NEXT_PUBLIC_CFR_TEST_REPLAY === "enabled" &&
+  process.env.NEXT_PUBLIC_SUPABASE_URL === "https://sbgfuanxiqepcoboxzcl.supabase.co";
 
 export function replayTarget(parameters: Pick<URLSearchParams, "get">) {
   const conversationId = parameters.get("replayConversationId");
   const generationId = parameters.get("replayGenerationId");
-  if (!conversationId || !generationId || !uuid.test(conversationId) || !uuid.test(generationId)) return null;
+  if (!conversationId || !generationId || !isReplayId(conversationId) || !isReplayId(generationId)) return null;
   return {
     generationId: generationId.toLowerCase(),
     path: `/api/cfr-002d/conversations/${conversationId.toLowerCase()}/turns/${generationId.toLowerCase()}/events`,
@@ -36,6 +40,7 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
   const [events, setEvents] = useState<SavedEvent[]>([]);
   const [status, setStatus] = useState("Load the saved response to begin.");
   const [loading, setLoading] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
   const inFlight = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -53,7 +58,12 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
     const onHide = () => { restored = true; clear(); };
     window.addEventListener("pageshow", onShow);
     window.addEventListener("pagehide", onHide);
+    const subscription = hosted ? getBrowserSupabaseClient().auth.onAuthStateChange((event, session) => {
+      setSignedIn(Boolean(session));
+      if (event === "SIGNED_OUT") clear();
+    }).data.subscription : null;
     return () => {
+      subscription?.unsubscribe();
       inFlight.current?.abort();
       window.removeEventListener("pageshow", onShow);
       window.removeEventListener("pagehide", onHide);
@@ -67,7 +77,15 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
     const after = events.at(-1)?.localSequence ?? 0;
     setLoading(true);
     try {
+      const bearer = hosted ? (await getBrowserSupabaseClient().auth.getSession()).data.session?.access_token : null;
+      if (request.signal.aborted) return;
+      if (hosted && !bearer) {
+        setEvents([]);
+        setStatus("Sign in to read this response.");
+        return;
+      }
       const response = await fetch(`${path}?after=${after}`, {
+        headers: bearer ? { Authorization: "Bearer " + bearer } : undefined,
         cache: "no-store", credentials: "same-origin", redirect: "error", signal: request.signal,
       });
       if (request.signal.aborted) return;
@@ -99,9 +117,33 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
     }
   }
 
+  async function signIn() {
+    try {
+      const redirectTo = new URL(window.location.pathname + window.location.search, window.location.origin).href;
+      const { error } = await getBrowserSupabaseClient().auth.signInWithOAuth({
+        provider: "google", options: { redirectTo },
+      });
+      if (error) throw error;
+    } catch {
+      setStatus("Google sign-in is unavailable for this Test preview.");
+    }
+  }
+
+  async function signOut() {
+    setEvents([]);
+    inFlight.current?.abort();
+    inFlight.current = null;
+    setLoading(false);
+    const { error } = await getBrowserSupabaseClient().auth.signOut();
+    setStatus(error ? "Sign-out could not be confirmed." : "Signed out.");
+  }
+
   return <main className={styles.replay}>
     <a className={styles.back} href="/conversations">Conversations</a>
     <h1>Saved response</h1>
+    {hosted && (signedIn ?
+      <button type="button" onClick={() => void signOut()}>Sign out</button> :
+      <button type="button" onClick={() => void signIn()}>Continue with Google</button>)}
     <p role="status">{loading ? "Reading saved events…" : status}</p>
     <button type="button" disabled={loading} onClick={() => void read()}>
       {events.length ? "Replay new events" : "Load saved events"}

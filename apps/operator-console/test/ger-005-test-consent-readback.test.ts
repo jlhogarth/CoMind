@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { currentTestConsent, confirmTestConsentWrite, confirmTestEligibility } from "../src/lib/ger-005-test/consent-readback";
+import { currentTestConsent, confirmTestConsentWrite, confirmTestEligibility, readTestEligibility } from "../src/lib/ger-005-test/consent-readback";
 
 const allow = { event_id: "11111111-1111-4111-8111-111111111111", decision: "allow", decided_at: "2026-11-29T23:00:00.000Z" } as const;
 const deny = { event_id: "22222222-2222-4222-8222-222222222222", decision: "deny", decided_at: "2026-11-29T23:00:01.000Z" } as const;
+
+test("eligibility readback can reconcile a newly denied or absent decision", () => {
+  assert.deepEqual(readTestEligibility([{ ...deny, item_value: null, source_ref: null }]), {
+    decision: deny, item: null,
+  });
+  assert.deepEqual(readTestEligibility([]), { decision: null, item: null });
+  assert.throws(() => readTestEligibility([{ ...deny, item_value: "2026-11-12", source_ref: "src:atlas:04" }]));
+});
 
 test("a concurrently superseding denial cannot confirm an earlier allow", () => {
   assert.throws(() => confirmTestConsentWrite([allow], [deny], "allow"), /could not be confirmed/);

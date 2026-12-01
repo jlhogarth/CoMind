@@ -39,3 +39,8 @@ export function confirmTestEligibility(value: unknown, expected: TestConsentDeci
   }
   return { itemValue: item_value, sourceRef: source_ref };
 }
+
+export function readTestEligibility(value: unknown) {
+  const decision = currentTestConsent(value);
+  return { decision, item: decision ? confirmTestEligibility(value, decision) : null };
+}

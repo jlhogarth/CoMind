@@ -1,27 +1,44 @@
 "use client";
 
-import { useState } from "react";
-import { confirmTestEligibility, type TestConsentDecision } from "../../lib/ger-005-test/consent-readback";
+import { useEffect, useRef, useState } from "react";
+import { readTestEligibility, type TestConsentDecision } from "../../lib/ger-005-test/consent-readback";
 import { getBrowserSupabaseClient } from "../../lib/supabase/browser";
 
-export function EligibilityReadback({ decision }: { decision: TestConsentDecision }) {
+export function EligibilityReadback({ onDecisionRead }: { onDecisionRead: (decision: TestConsentDecision | null) => void }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => {
+    pending.current?.abort();
+    clearTimeout(expiry.current);
+  }, []);
 
   async function checkEligibility() {
+    const request = new AbortController();
+    pending.current = request;
+    clearTimeout(expiry.current);
     setBusy(true);
     setMessage("");
     try {
-      const { data, error } = await getBrowserSupabaseClient().rpc("cm_ger005_test_twin_eligibility");
+      const { data, error } = await getBrowserSupabaseClient()
+        .rpc("cm_ger005_test_twin_eligibility").abortSignal(request.signal);
+      if (request.signal.aborted) return;
       if (error) throw error;
-      const item = confirmTestEligibility(data, decision);
-      setMessage(item
-        ? `1 eligible fictional item. Corrected Atlas release date ${item.itemValue}. Source ${item.sourceRef}.`
-        : "0 eligible fictional items.");
+      const { decision, item } = readTestEligibility(data);
+      onDecisionRead(decision);
+      if (item) {
+        const checked = new Date().toLocaleTimeString();
+        setMessage(`At ${checked}, 1 eligible fictional item. Corrected Atlas release date ${item.itemValue}. Source ${item.sourceRef}.`);
+        expiry.current = setTimeout(() => setMessage("Check again for current eligibility."), 60_000);
+      } else {
+        setMessage("0 eligible fictional items.");
+      }
     } catch {
-      setMessage("Eligibility could not be verified. Refresh the page and check again.");
+      if (!request.signal.aborted) setMessage("Eligibility could not be verified. Refresh the page and check again.");
     } finally {
-      setBusy(false);
+      if (!request.signal.aborted) setBusy(false);
     }
   }
 

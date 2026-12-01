@@ -10,6 +10,7 @@ import styles from "./sign-in.module.css";
 
 const TEST_PROJECT_URL = "https://sbgfuanxiqepcoboxzcl.supabase.co";
 const PURPOSE = "digital-twin-synthetic-test";
+const CONSENT_CHANNEL = "comind-ger-005-test-consent";
 
 function consentReturnUrl(): string {
   return new URL("/ger-005-test", window.location.origin).href;
@@ -27,10 +28,13 @@ export default function Ger005TestConsentPage() {
   const [current, setCurrent] = useState<TestConsentDecision | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [callbackPending, setCallbackPending] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const oauthExchange = useRef<Promise<void> | null>(null);
   const refreshGeneration = useRef(0);
+  const consentChannel = useRef<BroadcastChannel | null>(null);
+  const actionBlocked = busy || callbackPending;
   const available = process.env.NEXT_PUBLIC_SUPABASE_URL === TEST_PROJECT_URL;
   const canResetPassword = recoverySubject !== null && signedSubject === recoverySubject;
 
@@ -49,11 +53,13 @@ export default function Ger005TestConsentPage() {
       void googleSignInEnabled(controller.signal).then(setGoogleEnabled).catch(() => {});
       const code = url.searchParams.get("code");
       if (code && !oauthExchange.current) {
+        setCallbackPending(true);
         oauthExchange.current = exchangeGoogleSignIn(code, client).catch(() => {
           setMessage("Google sign-in could not be completed. Try again in this Safari tab.");
         }).finally(() => {
           url.searchParams.delete("code");
           window.history.replaceState(window.history.state, "", url.href);
+          setCallbackPending(false);
         });
       }
     }
@@ -75,6 +81,18 @@ export default function Ger005TestConsentPage() {
       }
     }
     let scheduledRefresh: ReturnType<typeof setTimeout> | undefined;
+    function scheduleRefresh() {
+      clearTimeout(scheduledRefresh);
+      scheduledRefresh = setTimeout(() => { void refresh(); }, 0);
+    }
+    function refreshWhenVisible() {
+      if (document.visibilityState === "visible") scheduleRefresh();
+    }
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(CONSENT_CHANNEL) : null;
+    consentChannel.current = channel;
+    channel?.addEventListener("message", scheduleRefresh);
     const { data } = client.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") {
         setRecoverySubject(session?.user.id ?? null);
@@ -87,13 +105,16 @@ export default function Ger005TestConsentPage() {
         setSignedSubject(null);
         setNewPassword("");
       }
-      clearTimeout(scheduledRefresh);
-      scheduledRefresh = setTimeout(() => { void refresh(); }, 0);
+      scheduleRefresh();
     });
     return () => {
       ++refreshGeneration.current;
       controller.abort();
       clearTimeout(scheduledRefresh);
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      channel?.close();
+      consentChannel.current = null;
       data.subscription.unsubscribe();
     };
   }, [available]);
@@ -234,22 +255,50 @@ export default function Ger005TestConsentPage() {
   }
 
   async function decide(decision: "allow" | "deny") {
-    setCurrent(null);
     ++refreshGeneration.current;
-    setBusy(true); setMessage("");
+    setBusy(true);
+    setMessage("");
     try {
       const client = getBrowserSupabaseClient();
       const { data: { user }, error: authError } = await client.auth.getUser();
-      if (!user || authError) { setSignedSubject(null); setMessage("Sign in again before deciding."); return; }
-      const result = await client.rpc("cm_ger005_test_consent_decide", { p_decision: decision });
-      if (result.error) { setMessage(result.error.message); return; }
+      if (!user || authError || user.id !== signedSubject) {
+        setSignedSubject(null);
+        setMessage("Sign in again before deciding.");
+        return;
+      }
+      const request = {
+        p_decision: decision,
+        p_expected_event_id: current?.event_id ?? null,
+        p_request_id: crypto.randomUUID(),
+      };
+      let result = await client.rpc("cm_ger005_test_consent_decide", request);
+      // An uncertain response can be reconciled using the same immutable request receipt.
+      if (result.error && result.status === 0) {
+        result = await client.rpc("cm_ger005_test_consent_decide", request);
+      }
       const readback = await client.rpc("cm_ger005_test_consent_current");
-      if (readback.error) { setSignedSubject(null); setCurrent(null); setMessage("Consent status is unavailable. Refresh before deciding again."); return; }
-      const confirmed = confirmTestConsentWrite(result.data, readback.data, decision);
-      setCurrent(confirmed);
-      setMessage("Decision recorded and read back from the Test database.");
-    } catch { setSignedSubject(null); setCurrent(null); setMessage("Test request could not be verified. Refresh before trying again."); }
-    finally { setBusy(false); }
+      if (readback.error) throw readback.error;
+      setCurrent(currentTestConsent(readback.data));
+      if (result.error) {
+        setMessage(result.error.code === "PT409"
+          ? "The decision changed. Review the current decision before choosing again."
+          : "This request could not be confirmed. The current decision is shown.");
+        return;
+      }
+      consentChannel.current?.postMessage("changed");
+      try {
+        confirmTestConsentWrite(result.data, readback.data, decision);
+        setMessage("Decision recorded and read back from the Test database.");
+      } catch {
+        setMessage("The decision was recorded and then changed. The current decision is shown.");
+      }
+    } catch {
+      setSignedSubject(null);
+      setCurrent(null);
+      setMessage("Test request could not be verified. Refresh before trying again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return <main className={styles.page}>
@@ -259,27 +308,27 @@ export default function Ger005TestConsentPage() {
       <h2>Reset your CoMind Test password</h2>
       {!canResetPassword ? <p role="status">Checking the signed Test account.</p> : <form method="post" className={styles.form} onSubmit={event => {
         event.preventDefault();
-        if (!busy && newPassword) void updatePassword();
+        if (!actionBlocked && newPassword) void updatePassword();
       }}>
         <label htmlFor="ger005-new-password">New Test password</label>{" "}
         <input id="ger005-new-password" name="new-password" type="password" autoComplete="new-password" enterKeyHint="done" required value={newPassword} onChange={event => setNewPassword(event.target.value)} />
-        <button type="submit" disabled={busy}>Save new Test password</button>
+        <button type="submit" disabled={actionBlocked}>Save new Test password</button>
       </form>}
     </> : signedSubject ? <>
       <p>Current decision: <strong>{current?.decision ?? "none"}</strong></p>
       {current && <p>Recorded {new Date(current.decided_at).toLocaleString()}. Evidence event: {current.event_id}</p>}
-      <button type="button" disabled={busy} onClick={() => void decide("allow")}>Allow fictional Test eligibility</button>{" "}
-      <button type="button" disabled={busy} onClick={() => void decide("deny")}>Deny or revoke</button>
-      {!busy && current && <EligibilityReadback key={`${signedSubject}:${current.event_id}`} decision={current} />}
-      {googleEnabled && <button type="button" disabled={busy} onClick={() => void startGoogleSignIn(true)}>Switch Google account</button>}
+      <button type="button" disabled={actionBlocked} onClick={() => void decide("allow")}>Allow fictional Test eligibility</button>{" "}
+      <button type="button" disabled={actionBlocked} onClick={() => void decide("deny")}>Deny or revoke</button>
+      {!actionBlocked && <EligibilityReadback key={signedSubject} onDecisionRead={setCurrent} />}
+      {googleEnabled && <button type="button" disabled={actionBlocked} onClick={() => void startGoogleSignIn(true)}>Switch Google account</button>}
     </> : <>
       <h2>Sign in to CoMind Test</h2>
-      {googleEnabled && <button type="button" disabled={busy} onClick={() => void startGoogleSignIn()}>Continue with Google</button>}
+      {googleEnabled && <button type="button" disabled={actionBlocked} onClick={() => void startGoogleSignIn()}>Continue with Google</button>}
       <form method="post" className={styles.form} onSubmit={event => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         const accountEmail = fields.get("username");
-        if (busy || typeof accountEmail !== "string" || !accountEmail.trim()) return;
+        if (actionBlocked || typeof accountEmail !== "string" || !accountEmail.trim()) return;
         const address = accountEmail.trim();
         setEmail(address);
         const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
@@ -296,14 +345,14 @@ export default function Ger005TestConsentPage() {
         if (typeof secret === "string" && secret) void signInWithPassword(address, secret);
       }}>
         <label htmlFor="ger005-email">Test account email</label>
-        <input id="ger005-email" name="username" type="email" autoComplete={passwordMode ? "username" : "email"} inputMode="email" autoCapitalize="none" spellCheck={false} enterKeyHint={passwordMode ? "next" : "go"} required disabled={!mounted} value={email} onChange={event => setEmail(event.target.value)} />
+        <input id="ger005-email" name="username" type="email" autoComplete={passwordMode ? "username" : "email"} inputMode="email" autoCapitalize="none" spellCheck={false} enterKeyHint={passwordMode ? "next" : "go"} required disabled={!mounted || actionBlocked} value={email} onChange={event => setEmail(event.target.value)} />
         {passwordMode ? <>
           <label htmlFor="ger005-password">CoMind Test password</label>
-          <input id="ger005-password" name="password" type="password" autoComplete="current-password" enterKeyHint="go" required disabled={!mounted} value={password} onChange={event => setPassword(event.target.value)} />
-          <button type="submit" disabled={!mounted || busy}>Sign in with password</button>
-          <button type="submit" value="reset" formNoValidate disabled={!mounted || busy}>Send password reset link</button>
-        </> : <button type="submit" disabled={!mounted || busy}>Email me a sign-in link</button>}
-        <button type="button" disabled={!mounted || busy} onClick={() => {
+          <input id="ger005-password" name="password" type="password" autoComplete="current-password" enterKeyHint="go" required disabled={!mounted || actionBlocked} value={password} onChange={event => setPassword(event.target.value)} />
+          <button type="submit" disabled={!mounted || actionBlocked}>Sign in with password</button>
+          <button type="submit" value="reset" formNoValidate disabled={!mounted || actionBlocked}>Send password reset link</button>
+        </> : <button type="submit" disabled={!mounted || actionBlocked}>Email me a sign-in link</button>}
+        <button type="button" disabled={!mounted || actionBlocked} onClick={() => {
           setPassword("");
           setPasswordMode(!passwordMode);
           setMessage("");
@@ -312,17 +361,18 @@ export default function Ger005TestConsentPage() {
       <details>
         <summary>Already have a link?</summary>
         <p>If your email opens a different browser, copy the newest link without opening it and paste it here.</p>
-        <label><input type="checkbox" checked={usingRecoveryLink} onChange={event => setUsingRecoveryLink(event.target.checked)} /> This is a password reset link</label>
+        <label><input type="checkbox" disabled={actionBlocked} checked={usingRecoveryLink} onChange={event => setUsingRecoveryLink(event.target.checked)} /> This is a password reset link</label>
         <form method="post" className={styles.form} onSubmit={event => {
           event.preventDefault();
-          if (!busy && verificationLink.trim()) void completeEmailLink();
+          if (!actionBlocked && verificationLink.trim()) void completeEmailLink();
         }}>
           <label htmlFor="ger005-verification">Unopened CoMind Test email link</label>
-          <input id="ger005-verification" name="verification-link" type="password" autoComplete="off" inputMode="url" enterKeyHint="go" required disabled={!mounted} value={verificationLink} onChange={event => setVerificationLink(event.target.value)} />
-          <button type="submit" disabled={!mounted || busy}>Verify unopened link</button>
+          <input id="ger005-verification" name="verification-link" type="password" autoComplete="off" inputMode="url" enterKeyHint="go" required disabled={!mounted || actionBlocked} value={verificationLink} onChange={event => setVerificationLink(event.target.value)} />
+          <button type="submit" disabled={!mounted || actionBlocked}>Verify unopened link</button>
         </form>
       </details>
     </>}
+    {callbackPending && <p role="status">Verifying Google sign-in.</p>}
     {message && <p role="status">{message}</p>}
   </main>;
 }

@@ -206,3 +206,17 @@ class ProvenanceTests(unittest.TestCase):
         with patch.dict(os.environ, {"DFG_DEV_COMMIT": "short"}, clear=True):
             with self.assertRaisesRegex(PublicationError, "full lowercase Git commit SHA"):
                 development_provenance()
+
+    def test_candidate_work_key_binds_receipt_name_and_runbook_source(self):
+        with TemporaryDirectory() as directory, patch.dict(
+                os.environ, {"DFG_WORK_KEY": "DFG-003"}, clear=True), \
+             patch("publish.prepare", side_effect=prepared):
+            drive = FixtureDrive(Path(directory))
+            with closing(open_state(Path(directory) / "state.sqlite3")) as connection:
+                publish(connection, drive, SOURCE, REQUEST, FOLDER)
+                events_for_runbook = runbook_events(connection, REQUEST)
+            names = [drive.metadata(f"fixture-id-{index}")["name"] for index in range(3)]
+        self.assertIn("DFG-003_fixture-run-001_receipt.json", names)
+        self.assertTrue(all(event["p_work_key"] == "DFG-003" for event in events_for_runbook))
+        self.assertTrue(all(event["p_source_ref"].startswith("docuforge:dfg-003:")
+                            for event in events_for_runbook))

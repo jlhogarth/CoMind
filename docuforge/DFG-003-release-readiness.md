@@ -17,15 +17,25 @@ Scope: Test release candidate and final approval package. Production remains unt
 - The DFG-003 code adds bounded retries for safe Drive reads and preassigned-ID
   creates, restrictive local state-file permissions, and integrity-checked
   SQLite backup/restore. Reservation and non-idempotent writes are not retried.
-- The local DFG suite passes all 29 tests, including process interruption and
+- The local DFG suite passes all 35 tests, including process interruption and
   resume, Drive retry boundaries, backup integrity, restore digest, active
-  publisher exclusion, private permissions, and symlink rejection.
-- `python scripts/check_no_placeholders.py .` reports no prohibited development
-  markers; `git diff --check` passes.
+  publisher exclusion, private permissions, symlink rejection, and candidate
+  lane provenance.
+- The DFG GitHub workflow completed on commit
+  `54a08b17c025b12036610b672e04094f7daca030`, including tests and a pinned
+  dependency audit that reported no known vulnerabilities. That run will be
+  superseded by the newest candidate commit after the additional lane-key test.
+- A local generated DOCX and four-page tagged PDF passed content and metadata
+  verification with Python 3.12.14, python-docx 1.2.0, pypdf 6.21.4, and
+  LibreOfficeDev 26.8.0.0.alpha0. The alpha converter is disclosed and is not a
+  Production toolchain recommendation.
+- `pip check`, `python scripts/check_no_placeholders.py .`, and `git diff --check`
+  pass.
 
 ## Not established yet
 
-- Exact-head GitHub CI and required review checks for the candidate commit.
+- Exact-head full CI and required independent review for the latest candidate
+  commit.
 - The bounded live Test harness against the candidate code. The current
   execution environment has no `DOCUFORGE_DRIVE_ACCESS_TOKEN`, approved Test
   folder binding, state directory, request ID, or source JSON. The successful

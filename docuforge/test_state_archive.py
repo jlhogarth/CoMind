@@ -2,6 +2,7 @@
 from contextlib import closing
 import os
 import json
+from hashlib import sha256
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -21,9 +22,15 @@ class StateArchiveTests(unittest.TestCase):
         os.chmod(self.state, 0o700)
         self.database = self.state / "publisher.sqlite3"
         with closing(open_state(self.database)) as connection:
+            manifest = {"artifacts": [{
+                "name": "source.bin", "bytes": 21,
+                "sha256": sha256(b"private fixture bytes").hexdigest(),
+            }]}
             connection.execute(
-                "INSERT INTO request (id, source_sha256, folder) VALUES (?, ?, ?)",
-                ("request-001", "a" * 64, "private-folder"),
+                "INSERT INTO request (id, source_sha256, folder, manifest, receipt) "
+                "VALUES (?, ?, ?, ?, ?)",
+                ("request-001", "a" * 64, "private-folder", json.dumps(manifest),
+                 json.dumps(manifest).encode()),
             )
             connection.execute(
                 "INSERT INTO artifact (request_id, name, payload) VALUES (?, ?, ?)",
@@ -82,7 +89,7 @@ class StateArchiveTests(unittest.TestCase):
     def test_backup_rejects_manifest_artifact_mismatch(self):
         with closing(open_state(self.database)) as connection:
             connection.execute(
-                "UPDATE request SET manifest=? WHERE id=?",
+                "UPDATE request SET manifest=?, receipt=NULL WHERE id=?",
                 (json.dumps({"artifacts": [{"name": "source.bin", "bytes": 21,
                                              "sha256": "0" * 64}]}), "request-001"),
             )

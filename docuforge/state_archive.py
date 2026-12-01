@@ -53,6 +53,7 @@ def _open_readonly(path: Path):
 
 
 def _validate_database(connection):
+    connection.row_factory = sqlite3.Row
     check = connection.execute("PRAGMA integrity_check").fetchone()
     if not check or check[0] != "ok":
         raise StateArchiveError("SQLite state integrity check failed")
@@ -66,17 +67,39 @@ def _validate_database(connection):
             raise StateArchiveError(f"SQLite state schema is incomplete for {table}")
     if connection.execute("PRAGMA foreign_key_check").fetchone():
         raise StateArchiveError("SQLite state contains a broken artifact or event reference")
-    for request in connection.execute("SELECT id, manifest FROM request WHERE manifest IS NOT NULL"):
+    for request in connection.execute(
+            "SELECT id, source_sha256, manifest, receipt FROM request"):
+        if (not isinstance(request["source_sha256"], str)
+                or not DIGEST.fullmatch(request["source_sha256"])):
+            raise StateArchiveError("SQLite state has an invalid source SHA-256")
+        rows = connection.execute(
+            "SELECT name, payload FROM artifact WHERE request_id=?", (request["id"],))
+        stored = {row["name"]: row["payload"] for row in rows}
+        if request["manifest"] is None:
+            if stored or request["receipt"] is not None:
+                raise StateArchiveError("SQLite state has artifacts without a stored manifest")
+            continue
         try:
             manifest = json.loads(request["manifest"])
             entries = manifest["artifacts"]
-            stored = {row["name"]: row["payload"] for row in connection.execute(
-                "SELECT name, payload FROM artifact WHERE request_id=?", (request["id"],))}
-        except (TypeError, ValueError, KeyError) as error:
+            if not isinstance(entries, list):
+                raise TypeError("artifacts must be a list")
+            if request["receipt"] is not None:
+                receipt = json.loads(bytes(request["receipt"]).decode("utf-8"))
+                if receipt != manifest:
+                    raise ValueError("receipt differs from manifest")
+        except (TypeError, ValueError, KeyError, UnicodeDecodeError) as error:
             raise StateArchiveError("SQLite state has a malformed stored manifest") from error
         expected_names = set()
         for entry in entries:
+            if (not isinstance(entry, dict) or not isinstance(entry.get("name"), str)
+                    or not isinstance(entry.get("bytes"), int) or isinstance(entry.get("bytes"), bool)
+                    or not isinstance(entry.get("sha256"), str)
+                    or not DIGEST.fullmatch(entry["sha256"])):
+                raise StateArchiveError("SQLite state has a malformed artifact manifest entry")
             name = entry["name"]
+            if name in expected_names:
+                raise StateArchiveError("SQLite state manifest contains duplicate artifact names")
             expected_names.add(name)
             payload = stored.get(name)
             if (not isinstance(payload, bytes) or len(payload) != entry.get("bytes")

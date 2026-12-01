@@ -53,9 +53,17 @@ export async function GET(request: NextRequest, context: Context) {
   return operate(request, context, { kind: "read" });
 }
 
+function sameTestOrigin(request: NextRequest) {
+  const host = request.headers.get("host")?.toLowerCase();
+  const origin = request.headers.get("origin");
+  if (!host || !origin) return false;
+  if (/^(?:localhost|127\.0\.0\.1)(?::[0-9]+)?$/.test(host)) return origin === "http://" + host;
+  return /^[a-z0-9-]+\.vercel\.app$/.test(host) && origin === "https://" + host;
+}
+
 export async function POST(request: NextRequest, context: Context) {
   if (!enabled()) return reply({ error: "Synthetic Test chat is unavailable." }, 503);
-  if (request.headers.get("origin") !== request.nextUrl.origin ||
+  if (!sameTestOrigin(request) ||
       request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return reply({ error: "A same-origin chat request is required." }, 403);
   }

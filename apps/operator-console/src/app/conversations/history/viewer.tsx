@@ -1,0 +1,159 @@
+"use client";
+
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
+import styles from "../conversation.module.css";
+
+type Match = { conversationId: string; title: string | null; updatedAt: string | null; messageCount: number };
+type Results = { matches: Match[]; more: boolean; conversationCount: number };
+type Detail = Match & {
+  importId: string;
+  certifiedAt: string;
+  attachmentCount: number;
+  topologyHash: string;
+  branches: { id: string; active: boolean }[];
+  selectedBranch: string | null;
+  nodes: { nodeId: string; parentId: string | null; role: string | null; messageId: string | null; text: string }[];
+};
+
+export function CertifiedHistory() {
+  const [token, setToken] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<Results | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [status, setStatus] = useState("Sign in to view the certified native export.");
+  const [busy, setBusy] = useState(false);
+  const subject = useRef<string | null>(null);
+  const active = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const reset = () => {
+      active.current?.abort();
+      active.current = null;
+      setBusy(false);
+      setMatches(null);
+      setDetail(null);
+      setQuery("");
+    };
+    const { data: { subscription } } = getBrowserSupabaseClient().auth.onAuthStateChange((_event, session) => {
+      const user = session?.user.id ?? null;
+      if (user !== subject.current) reset();
+      subject.current = user;
+      setToken(session?.access_token ?? null);
+      setStatus(session ? "Search by conversation title, or leave it blank to see the latest conversations." :
+        "Sign in to view the certified native export.");
+    });
+    window.addEventListener("pagehide", reset);
+    return () => {
+      window.removeEventListener("pagehide", reset);
+      active.current?.abort();
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  async function signIn() {
+    try {
+      const redirectTo = new URL("/conversations/history", window.location.origin).href;
+      const { error } = await getBrowserSupabaseClient().auth.signInWithOAuth({ provider: "google", options: { redirectTo } });
+      if (error) throw error;
+    } catch {
+      setStatus("Google sign-in is unavailable for this Test preview.");
+    }
+  }
+
+  async function signOut() {
+    const { error } = await getBrowserSupabaseClient().auth.signOut();
+    if (error) setStatus("Sign-out failed. Try again before switching accounts.");
+  }
+
+  async function load(intent: { search: string } | { conversation: string; branch?: string }) {
+    if (!token || active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    try {
+      const reply = await fetch("/api/chist/history", {
+        method: "POST", cache: "no-store", redirect: "error", signal: controller.signal,
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify(intent),
+      });
+      const data = await reply.json();
+      if (controller.signal.aborted) return;
+      if (!reply.ok) {
+        if ([401, 404].includes(reply.status)) {
+          setMatches(null);
+          setDetail(null);
+        }
+        throw new Error(data.error);
+      }
+      if ("search" in intent) {
+        const results = data as Results;
+        setMatches(results);
+        setDetail(null);
+        setStatus(results.matches.length
+          ? results.more ? "First 20 matches shown. Refine the title to narrow the results." : "Search results are ready."
+          : "No matching conversation titles.");
+      } else {
+        setDetail(data as Detail);
+        setStatus("Certified source conversation loaded.");
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setStatus(error instanceof Error ? error.message : "Certified history is unavailable.");
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  function search(event: FormEvent) {
+    event.preventDefault();
+    void load({ search: query });
+  }
+
+  return <main className={styles.replay}>
+    <h1>Certified conversation history</h1>
+    <p>Read-only native ChatGPT export</p>
+    {token
+      ? <button type="button" onClick={() => void signOut()}>Sign out</button>
+      : <button type="button" onClick={() => void signIn()}>Continue with Google</button>}
+    <p role="status">{busy ? "Reading certified history…" : status}</p>
+    {token && <form className={styles.testTurnComposer} onSubmit={search}>
+      <label htmlFor="history-title">Conversation title</label>
+      <input id="history-title" type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)} />
+      <button type="submit" disabled={busy}>Search history</button>
+    </form>}
+    {matches && <section aria-label="Search results">
+      <p>{matches.conversationCount.toLocaleString()} conversations in the certified export</p>
+      <ul className={styles.historyResults}>{matches.matches.map(match => <li key={match.conversationId}>
+        <button type="button" disabled={busy} onClick={() => void load({ conversation: match.conversationId })}>
+          {match.title || "Untitled conversation"}
+        </button>
+        <span>{match.messageCount} messages</span>
+      </li>)}</ul>
+    </section>}
+    {detail && <section aria-label="Archived conversation" className={styles.historyDetail}>
+      <h2>{detail.title || "Untitled conversation"}</h2>
+      <p>Certified {new Date(detail.certifiedAt).toLocaleDateString()} · {detail.attachmentCount} attachment references</p>
+      {detail.branches.length > 0 && <label>Archived branch{" "}
+        <select value={detail.selectedBranch ?? ""} disabled={busy}
+          onChange={event => void load({ conversation: detail.conversationId, branch: event.target.value })}>
+          {detail.branches.map((branch, index) => <option key={branch.id} value={branch.id}>
+            {branch.active ? "Active at export" : "Alternate branch " + (index + 1)}
+          </option>)}
+        </select>
+      </label>}
+      <ol className={styles.historyMessages}>{detail.nodes.filter(node => node.messageId).map(node => <li key={node.nodeId}>
+        <strong>{node.role ?? "Unknown role"}</strong>
+        {node.text && <p>{node.text}</p>}
+      </li>)}</ol>
+      <details><summary>Source provenance</summary>
+        <p>Certified import {detail.importId}</p>
+        <p>Source conversation {detail.conversationId}</p>
+        <p>Branch tip {detail.selectedBranch ?? "Unavailable"}</p>
+        <p>Topology hash {detail.topologyHash}</p>
+      </details>
+    </section>}
+  </main>;
+}

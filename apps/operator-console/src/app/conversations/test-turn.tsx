@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { isReplayId } from "@/lib/conversation-ui/replay-target";
+import { testTurnEnabled, testTurnOAuthRedirect } from "@/lib/conversation-ui/test-turn-oauth";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
 import styles from "./conversation.module.css";
 
@@ -16,9 +17,7 @@ type Turn = {
 
 export function testTurnTarget(parameters: Pick<URLSearchParams, "get">) {
   const id = parameters.get("testConversationId");
-  return process.env.NEXT_PUBLIC_CFR_TEST_TURN === "enabled" &&
-    process.env.NEXT_PUBLIC_SUPABASE_URL === "https://sbgfuanxiqepcoboxzcl.supabase.co" &&
-    id && isReplayId(id) ? id.toLowerCase() : null;
+  return testTurnEnabled() && id && isReplayId(id) ? id.toLowerCase() : null;
 }
 
 function parseTurn(value: Partial<Turn>, id: string): Turn {
@@ -91,7 +90,7 @@ export function TestTurn({ conversationId }: { conversationId: string }) {
 
   async function signIn() {
     try {
-      const destination = new URL(window.location.pathname + window.location.search, window.location.origin).href;
+      const destination = testTurnOAuthRedirect(window.location.origin, conversationId);
       const { error } = await getBrowserSupabaseClient().auth.signInWithOAuth({
         provider: "google", options: { redirectTo: destination },
       });

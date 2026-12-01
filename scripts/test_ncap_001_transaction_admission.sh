@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+: "${DATABASE_URL:?An isolated local comind_ci DATABASE_URL is required}"
+DATABASE_URL="${DATABASE_URL}" python3 <<'PY'
+import os
+from urllib.parse import urlparse
+u = urlparse(os.environ['DATABASE_URL'])
+if u.scheme not in ('postgres','postgresql') or u.hostname not in ('localhost','127.0.0.1','::1','db') or u.path != '/comind_ci':
+    raise SystemExit('Refusing to run NCAP fixtures outside isolated local comind_ci')
+PY
+test "$(psql "${DATABASE_URL}" -X -Atc 'SELECT current_database()')" = comind_ci
+
+# Reuse the accepted complete PostgreSQL 17 Test substrate and its own proofs.
+bash "${repository_root}/scripts/test_cint_finops_003_provider_runtime_bridge.sh"
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261129_001_ncap_test_transaction_admission.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261129_001_ncap_test_transaction_admission.sql"
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261129_002_ncap_dispatch_claim_serialization.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261129_002_ncap_dispatch_claim_serialization.sql"
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261130_001_ncap_test_assistant_settlement.sql"
+done
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261130_002_ncap_test_settlement_recovery.sql"
+done
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261130_003_ncap_test_dispatch_recovery.sql"
+done
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261130_004_ncap_dispatch_approval_recheck.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261129_002_ncap_dispatch_claim_serialization.sql"
+
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
+DO $$
+DECLARE
+  v_project uuid;
+  v_org uuid;
+  v_person uuid;
+  v_capability uuid;
+  v_provider bigint;
+  v_envelope bigint;
+  v_binding uuid;
+  v_conversation uuid;
+  v_proposal uuid;
+  v_request uuid;
+  v_decision uuid;
+  v_case record;
+  v_denied boolean;
+  v_dispatch record;
+BEGIN
+  SELECT project_id,org_id INTO v_project,v_org FROM comind.cm_project
+    WHERE project_code='CINT'::citext;
+  SELECT id INTO v_provider FROM public.comind_service_providers WHERE provider_code='openai';
+  INSERT INTO comind.cm_actor(org_id,kind,handle,display_name)
+    VALUES(v_org,'person','ncap-ci-'||gen_random_uuid()::text,'Synthetic NCAP owner')
+    RETURNING actor_id INTO v_person;
+  INSERT INTO comind.cm_org_member(org_id,actor_id,role)
+    VALUES(v_org,v_person,'owner');
+  INSERT INTO comind.cm_foundry_capability
+    (capability_code,description,action,target_kind,max_authority,risk_class,cost_bearing,adapter)
+    VALUES ('ncap.test.cash.'||replace(gen_random_uuid()::text,'-',''),
+      'Isolated Test cash approval','admit','paid_api_proposal','C2','moderate',true,'ncap.test')
+    RETURNING capability_id INTO v_capability;
+  FOR v_case IN SELECT * FROM (VALUES
+    ('race','synthetic-model','group',10.00,6.00,2),
+    ('hosted-http','gpt-6-luna','single',0.01,0.01,1),
+    ('member-change-race','synthetic-model','single',1.00,1.00,1),
+    ('dispatch-approval','synthetic-model','single',1.00,1.00,1)
+  ) AS cases(name,model,scope_kind,cap,request_cap,request_limit)
+  LOOP
+    INSERT INTO public.comind_workflow_cost_envelopes
+      (objective,environment,soft_limit_amount,hard_limit_amount,
+       permitted_provider_codes,stop_conditions,status)
+      VALUES ('Synthetic NCAP Test ' || v_case.name,'test',v_case.cap*0.8,v_case.cap,
+        '["openai"]'::jsonb,'["stop at Test scope limit"]'::jsonb,'authorized')
+      RETURNING id INTO v_envelope;
+    INSERT INTO comind.cm_conversation (org_id,project_id,source,title)
+      VALUES(v_org,v_project,'synthetic_ncap_ci','Synthetic NCAP Test ' || v_case.name)
+      RETURNING conv_id INTO v_conversation;
+    SELECT comind.cm_bind_budget_authority_envelope(
+      v_envelope,'conversation',v_project,NULL,NULL,NULL,v_conversation) INTO v_binding;
+    INSERT INTO comind.cm_paid_api_access_proposal
+      (project_id,purpose,expected_benefit,success_criteria,provider_id,model_or_service,
+       pricing_source_url,pricing_verified_at,pricing_snapshot,expected_cost,max_spend,
+       max_requests,max_input_tokens,max_output_tokens,max_total_tokens,max_tool_calls,
+       max_retries,stop_conditions,proposal_status)
+      VALUES(v_project,'Synthetic NCAP Test','Verify scoped admission',
+        '["verify the exact synthetic scope"]'::jsonb,v_provider,v_case.model,
+        'https://example.invalid/ncap-fixture',clock_timestamp(),
+        '{"synthetic":true}'::jsonb,0,v_case.cap,v_case.request_limit,1000,1000,2000,0,0,
+        '["bounded Test"]'::jsonb,'draft')
+      RETURNING proposal_id INTO v_proposal;
+    INSERT INTO comind.cm_foundry_authorization_request
+      (requesting_actor_id,capability_id,project_id,authority_level,environment,
+       target_kind,target_ref,reason,status,expires_at)
+      VALUES(v_person,v_capability,v_project,'C2','isolated','paid_api_proposal',
+        v_proposal::text,'Synthetic Test only','approved',clock_timestamp()+interval '1 hour')
+      RETURNING authorization_request_id INTO v_request;
+    INSERT INTO comind.cm_foundry_authorization_decision
+      (authorization_request_id,decision,decided_by_actor_id,decision_basis,effective_until)
+      VALUES(v_request,'approved',v_person,'Synthetic bounded approval',clock_timestamp()+interval '1 hour')
+      RETURNING authorization_decision_id INTO v_decision;
+    UPDATE comind.cm_paid_api_access_proposal SET
+      proposal_status='approved',authorization_request_id=v_request,
+      authorization_decision_id=v_decision,approved_at=clock_timestamp(),
+      approval_expires_at=clock_timestamp()+CASE WHEN v_case.name='dispatch-approval'
+        THEN interval '10 seconds' ELSE interval '1 hour' END,
+      approval_source_system='synthetic_ci',approval_source_ref='ncap-ci'
+      WHERE proposal_id=v_proposal;
+    INSERT INTO comind.cm_ncap_test_control
+      (proposal_id,binding_id,authorization_decision_id,scope_kind,funding_kind,
+       api_organization_id,api_project_id,max_request_usd,max_parallel,
+       starts_at,expires_at)
+      VALUES(v_proposal,v_binding,v_decision,v_case.scope_kind,'cash',
+       'synthetic-org','synthetic-project',v_case.request_cap,v_case.request_limit,
+       clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes');
+    INSERT INTO public.ncap_ci_fixture VALUES(v_case.name,v_proposal);
+  END LOOP;
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'race';
+  SELECT binding_id INTO STRICT v_binding FROM comind.cm_ncap_test_control
+    WHERE proposal_id = v_proposal;
+  SELECT envelope_id INTO STRICT v_envelope FROM comind.cm_budget_authority_binding
+    WHERE binding_id = v_binding;
+
+  -- An otherwise approved decision from a person needs current owner membership.
+  DELETE FROM comind.cm_org_member WHERE org_id = v_org AND actor_id = v_person;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('0',64),'responses.create','root','synthetic-model',
+      1,100,100,0,'synthetic-org','synthetic-project');
+    RAISE EXCEPTION 'Person without owner membership admitted';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Exact current human Test cash approval is missing' THEN RAISE; END IF;
+  END;
+  IF EXISTS (SELECT 1 FROM comind.cm_ncap_test_claim WHERE proposal_id = v_proposal)
+    OR EXISTS (SELECT 1 FROM comind.cm_paid_api_execution WHERE proposal_id = v_proposal)
+    OR EXISTS (SELECT 1 FROM public.comind_cost_reservations WHERE envelope_id = v_envelope) THEN
+    RAISE EXCEPTION 'Missing owner denial persisted a claim, execution, or reservation';
+  END IF;
+  INSERT INTO comind.cm_org_member(org_id,actor_id,role) VALUES(v_org,v_person,'owner');
+  RAISE NOTICE 'NCAP denied Test admission without owner membership before any reservation';
+
+  -- Denials must leave no paid reservation, execution or claim.
+  v_denied := false;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('a',64),'responses.create','root','synthetic-model',
+      1,100,100,0,'wrong-org','synthetic-project');
+  EXCEPTION WHEN OTHERS THEN v_denied := true; END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'Wrong organization admitted'; END IF;
+  v_denied := false;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('b',64),'responses.create','root','synthetic-model',
+      7,100,100,0,'synthetic-org','synthetic-project');
+  EXCEPTION WHEN OTHERS THEN v_denied := true; END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'Per-request ceiling admitted'; END IF;
+  v_denied := false;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('c',64),'responses.create','root','synthetic-model',
+      1,100,100,0,'synthetic-org','wrong-project');
+  EXCEPTION WHEN OTHERS THEN v_denied := true; END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'Wrong project admitted'; END IF;
+  UPDATE comind.cm_ncap_test_control SET funding_kind='grant' WHERE proposal_id=v_proposal;
+  v_denied := false;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('f',64),'responses.create','root','synthetic-model',
+      1,100,100,0,'synthetic-org','synthetic-project');
+  EXCEPTION WHEN OTHERS THEN v_denied := true; END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'Unverified grant route admitted'; END IF;
+  UPDATE comind.cm_ncap_test_control SET funding_kind='cash' WHERE proposal_id=v_proposal;
+  IF EXISTS(SELECT 1 FROM comind.cm_ncap_test_claim WHERE proposal_id=v_proposal) THEN
+    RAISE EXCEPTION 'Denied Test request persisted a claim';
+  END IF;
+
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'dispatch-approval';
+  SELECT * INTO STRICT v_dispatch FROM comind.cm_ncap_admit_test_request(v_proposal,
+    'sha256:'||repeat('9',64),'responses.create','root','synthetic-model',
+    1,100,100,0,'synthetic-org','synthetic-project');
+  UPDATE comind.cm_org_member SET role='member' WHERE org_id=v_org AND actor_id=v_person;
+  IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Dispatch allowed after loss of approving owner membership';
+  END IF;
+  UPDATE comind.cm_org_member SET role='owner' WHERE org_id=v_org AND actor_id=v_person;
+
+  -- Wait for the fixture's real signed expiry; approved scope is immutable.
+  PERFORM pg_sleep_until((SELECT approval_expires_at FROM comind.cm_paid_api_access_proposal
+    WHERE proposal_id=v_proposal));
+  IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Dispatch allowed after the exact proposal approval expired';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM comind.cm_ncap_test_claim c
+    JOIN public.comind_cost_reservations r ON r.id=c.reservation_id
+    WHERE c.execution_id=v_dispatch.execution_id AND c.state='admitted'
+      AND c.dispatched_at IS NULL AND r.status='reserved'
+  ) THEN
+    RAISE EXCEPTION 'Denied dispatch changed claim state or released reserved exposure';
+  END IF;
+  RAISE NOTICE 'NCAP denied dispatch after owner loss or approval expiry and retained the reservation';
+
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'member-change-race';
+  PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+    'sha256:'||repeat('8',64),'responses.create','root','synthetic-model',
+    1,100,100,0,'synthetic-org','synthetic-project');
+END;
+$$;
+SQL
+proposal_id="$(psql "${DATABASE_URL}" -X -Atc "SELECT proposal_id FROM public.ncap_ci_fixture WHERE name='race'")"
+race_dir="$(mktemp -d)"
+trap 'rm -rf "${race_dir}"' EXIT
+reserve() {
+  local suffix="$1"
+  psql "${DATABASE_URL}" -X -Atq -v ON_ERROR_STOP=1 >"${race_dir}/${suffix}.out" 2>"${race_dir}/${suffix}.err" <<SQL
+SELECT execution_id FROM comind.cm_ncap_admit_test_request(
+  '${proposal_id}'::uuid,'sha256:'||repeat('${suffix}',64),
+  'responses.create','root','synthetic-model',6,100,100,0,
+  'synthetic-org','synthetic-project');
+SQL
+}
+reserve d & pid_a=$!
+reserve e & pid_b=$!
+wait "${pid_a}" && status_a=0 || status_a=$?
+wait "${pid_b}" && status_b=0 || status_b=$?
+if [[ "$((status_a+status_b))" -ne 3 ]]; then
+  echo "Expected one successful and one denied concurrent admission" >&2
+  cat "${race_dir}"/*.err >&2
+  exit 1
+fi
+node "${repository_root}/server/scripts/ncap-test-dispatch-race.mjs"
+test "$(NCAP_TEST_SETTLEMENT_DATABASE_URL="${DATABASE_URL}" node \
+  "${repository_root}/server/scripts/ncap-recover-test-settlements.mjs" --unconfirmed-dispatches "${proposal_id}" 1)" = '[]'
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261130_003_ncap_test_dispatch_recovery.sql"
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+DECLARE v_proposal uuid := (SELECT proposal_id FROM public.ncap_ci_fixture WHERE name='race');
+        v_claim comind.cm_ncap_test_claim%ROWTYPE;
+        v_epoch bigint;
+        v_denied boolean;
+BEGIN
+  IF (SELECT count(*) FROM comind.cm_ncap_test_claim WHERE proposal_id=v_proposal) <> 1
+    OR (SELECT e.reserved_cost FROM public.comind_workflow_cost_envelopes e
+        JOIN comind.cm_budget_authority_binding b ON b.envelope_id=e.id
+        JOIN comind.cm_ncap_test_control c ON c.binding_id=b.binding_id
+        WHERE c.proposal_id=v_proposal) <> 6 THEN
+    RAISE EXCEPTION 'Concurrent Test claims or held exposure inconsistent';
+  END IF;
+  SELECT * INTO v_claim FROM comind.cm_ncap_test_claim WHERE proposal_id=v_proposal;
+  v_denied := false;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      v_claim.fingerprint,'responses.create','root','synthetic-model',
+      6,100,100,0,'synthetic-org','synthetic-project');
+  EXCEPTION WHEN OTHERS THEN v_denied:=true; END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'Duplicate dispatch admitted'; END IF;
+  -- The controlled two-session race already dispatched exactly once.
+  IF comind.cm_ncap_claim_test_dispatch(v_claim.execution_id,0) THEN
+    RAISE EXCEPTION 'Duplicate dispatch claim admitted';
+  END IF;
+  IF NOT comind.cm_ncap_mark_test_uncertain(v_claim.execution_id) THEN
+    RAISE EXCEPTION 'Uncertain exposure not retained';
+  END IF;
+  SELECT comind.cm_ncap_stop_test_scope(v_proposal,0,'paused') INTO v_epoch;
+  IF v_epoch <> 1 OR comind.cm_ncap_claim_test_dispatch(v_claim.execution_id,0) THEN
+    RAISE EXCEPTION 'Pause failed to fence dispatch';
+  END IF;
+  IF (SELECT reserved_cost FROM public.comind_workflow_cost_envelopes e
+      JOIN comind.cm_budget_authority_binding b ON b.envelope_id=e.id
+      JOIN comind.cm_ncap_test_control c ON c.binding_id=b.binding_id
+      WHERE c.proposal_id=v_proposal) <> 6 THEN
+    RAISE EXCEPTION 'Uncertain provider exposure released on pause';
+  END IF;
+  RAISE NOTICE 'NCAP isolated admission, duplicate, pause and uncertain exposure passed';
+END;
+$$;
+SQL
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261130_001_ncap_test_assistant_settlement.sql"
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261130_002_ncap_test_settlement_recovery.sql"
+
+# Let the first worker disconnect before commit, then use a fresh process.
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM comind.cm_ncap_recover_test_settlements(
+      (SELECT proposal_id FROM public.ncap_ci_fixture WHERE name = 'race'),1)
+    WHERE receipt_id IS NOT NULL AND error_sqlstate IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Interrupted worker did not reach the pre-commit settlement';
+  END IF;
+END;
+$$;
+SQL
+worker=(node "${repository_root}/server/scripts/ncap-recover-test-settlements.mjs" "${proposal_id}" 1)
+NCAP_TEST_SETTLEMENT_DATABASE_URL="${DATABASE_URL}" "${worker[@]}" >"${race_dir}/worker-a.json" & worker_a=$!
+NCAP_TEST_SETTLEMENT_DATABASE_URL="${DATABASE_URL}" "${worker[@]}" >"${race_dir}/worker-b.json" & worker_b=$!
+wait "${worker_a}"
+wait "${worker_b}"
+node --input-type=module - "${race_dir}/worker-a.json" "${race_dir}/worker-b.json" <<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const rows = process.argv.slice(2).flatMap(path => JSON.parse(readFileSync(path, 'utf8')));
+assert.equal(rows.length, 1);
+assert.ok(rows[0].receipt_id);
+assert.equal(rows[0].error_sqlstate, null);
+JS
+test "$(NCAP_TEST_SETTLEMENT_DATABASE_URL="${DATABASE_URL}" "${worker[@]}")" = '[]'
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+DECLARE
+  v_claim comind.cm_ncap_test_claim%ROWTYPE;
+BEGIN
+  SELECT c.* INTO STRICT v_claim FROM comind.cm_ncap_test_claim c
+    JOIN public.ncap_ci_fixture f ON f.proposal_id = c.proposal_id WHERE f.name = 'race';
+  IF v_claim.state <> 'reconciled'
+    OR (SELECT count(*) FROM comind.cm_api_cost_receipt WHERE execution_id = v_claim.execution_id) <> 1
+    OR (SELECT count(*) FROM public.comind_usage_events WHERE reservation_id = v_claim.reservation_id) <> 1
+    OR NOT EXISTS (SELECT 1 FROM comind.cm_ncap_test_settlement_intent
+      WHERE execution_id = v_claim.execution_id AND settled_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'Replacement worker did not settle once after disconnect';
+  END IF;
+  RAISE NOTICE 'NCAP competing recovery workers committed one durable receipt after interruption';
+END;
+$$;
+SQL
+node "${repository_root}/server/scripts/ncap-test-hosted-http.mjs"

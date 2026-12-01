@@ -18,6 +18,7 @@ on:
       - 'server/scripts/rdep-delivery-ack-consumer.mjs'
       - 'server/scripts/rdep-delivery-reconcile.mjs'
       - 'server/scripts/rdep-delivery-wrong-ack-live.mjs'
+      - 'server/scripts/rdep-managed-delivery-retry.mjs'
       - 'server/src/research-department/public-topical.mjs'
       - 'server/src/research-department/title-relevance-v2.mjs'
       - 'server/test/research-title-relevance-v2.test.mjs'
@@ -322,6 +323,21 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-delivery-ack-consumer.mjs
+      - name: Observe a managed Test wait deadline and stop the process
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-managed-delivery-retry.mjs withhold
+          result=$?
+          test "$result" -eq 0 || test "$result" -eq 137
+      - name: Recover the managed Test retry in a replacement process
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-managed-delivery-retry.mjs recover
       - name: Reject wrong live ACKs and retain accepted receipt
         working-directory: server
         env:
@@ -364,3 +380,8 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-delivery-reconcile.mjs
+      - name: Independently reconcile managed Test retry and original receipt
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-managed-delivery-retry.mjs verify

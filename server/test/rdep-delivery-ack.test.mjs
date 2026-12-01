@@ -17,7 +17,7 @@ function fixture(){
     if(sql.startsWith('UPDATE')){
       writes++;
       const next=JSON.parse(args[1]);
-      if(sql.includes("notes->'rdepDelivery' IS NULL")){
+      if(sql.includes("IS NULL")){
         if(row.notes.rdepDelivery)return{rows:[]};
       }else if(JSON.stringify(row.notes.rdepDelivery)!==JSON.stringify(JSON.parse(args[3])))return{rows:[]};
       row.notes.rdepDelivery=next;

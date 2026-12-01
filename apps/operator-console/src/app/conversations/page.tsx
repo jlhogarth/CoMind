@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ProtectedReplay, replayTarget } from "./replay";
 import { filterConversations, orderConversationEvents, recoveryLabel, exposedReasoningLabel, type ConversationEvent, type ConversationSummary } from "@/lib/conversation-ui/model";
 import styles from "./conversation.module.css";
 
@@ -15,12 +17,14 @@ const events: ConversationEvent[] = [
   { conversationId: "cfr-002d-synthetic-2", eventId: "evt-3", sequence: 1, role: "user", content: "Record the continuity control case.", durable: true, source: "comind" },
 ];
 
-export default function ConversationsPage() {
+function ConversationView() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(conversations[0].conversationId);
   const visible = useMemo(() => filterConversations(conversations, query), [query]);
   const current = conversations.find((row) => row.conversationId === selected) ?? conversations[0];
   const timeline = orderConversationEvents(events, current.conversationId);
+  const target = replayTarget(useSearchParams());
+  if (target) return <ProtectedReplay key={target.path} {...target} />;
 
   return <main className={styles.shell}>
     <aside className={styles.sidebar}>
@@ -43,4 +47,8 @@ export default function ConversationsPage() {
       <section className={styles.activity}><h3>Recovery and reasoning activity</h3><p>Durable capture and recovery state are explicit. Reasoning text is shown only when the provider exposes a summary artifact. Raw hidden reasoning is never claimed.</p></section>
     </section>
   </main>;
+}
+
+export default function ConversationsPage() {
+  return <Suspense><ConversationView /></Suspense>;
 }

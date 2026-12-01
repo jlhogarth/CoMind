@@ -130,7 +130,7 @@ async function startReplayApp(db, identities) {
     });
   }
 
-  return { app, read, tokens: sessions.map(([token]) => token) };
+  return { app, origin, read, tokens: sessions.map(([token]) => token) };
 }
 
 async function ledgerSnapshot(db) {
@@ -201,9 +201,20 @@ test('protected replay recovers a research-backed decision and routes contradict
   assert.equal(evaluateDecisionReconsiderationTrigger(checkpoint, triggerId, [], evaluationTime).status, 'UNRESOLVED');
   assert.equal((await first.read(a, acknowledgement, firstB)).status, 404);
 
+  const consoleOrigin = process.env.CFR_002D_CONSOLE_TEST_ORIGIN;
+  let browser;
+  if (consoleOrigin) {
+    const { openReplayBrowser } = await import('./cfr-002d-console-browser.mjs');
+    browser = await openReplayBrowser(t, consoleOrigin, a);
+    browser.useSession(first.origin, firstA);
+    await browser.read('Load saved events', 'Saved response recovered.', 1);
+    assert.deepEqual(JSON.parse((await browser.contents())[0]), checkpoint);
+  }
+
   // The reader is down while the gateway durably captures the later evidence.
   await first.app.close();
   app = undefined;
+  await browser?.read('Replay new events', 'Replay could not be read. Try again.', 1);
   const observation = {
     observationId: 'observation:drb-november-30-late-receipt', triggerId, conditionId,
     assertionMode: 'explicit_evidence', disposition: 'observed', observedAt,
@@ -247,6 +258,20 @@ test('protected replay recovers a research-backed decision and routes contradict
   assert.equal(resumedCheckpoint.selectedOptionRef, 'alternative:sole-github-schedule');
   assert.ok(review.evidenceRefs.includes(guidance));
   assert.ok(review.evidenceRefs.includes(scheduledRun));
+
+  if (browser) {
+    browser.useSession(restarted.origin, freshA);
+    await browser.read('Replay new events', 'Saved response recovered.', 3);
+    const evidence = (await browser.contents()).map(JSON.parse);
+    assert.deepEqual(evidence, [checkpoint, observation, { uncertainty }]);
+    await browser.read('Replay new events', 'No new saved events.', 3);
+    browser.useSession(restarted.origin, freshB);
+    await browser.read('Replay new events', 'Saved response is unavailable for this account.', 0);
+    browser.useSession(restarted.origin, freshA);
+    await browser.reload();
+    await browser.read('Load saved events', 'Saved response recovered.', 3);
+    await browser.verify();
+  }
 
   const bRead = await restarted.read(b, 0, freshB);
   assert.equal(bRead.status, 200);

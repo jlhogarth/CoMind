@@ -301,7 +301,7 @@ test('protected replay recovers a research-backed decision and routes contradict
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid
     $$;`);
-  await db.exec(await readFile(new URL('../../db/migrations/20261201_001_cfr_002d_test_replay.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../../db/operations/cfr_002d_test_replay_install.sql', import.meta.url), 'utf8'));
   await db.query("UPDATE comind.cm_project SET slug='cfr-002d-hosted-test' WHERE project_id=$1", [projectId]);
   const authOwner = randomUUID();
   await db.query("UPDATE comind.cm_actor SET meta=jsonb_build_object('cfr_test_auth_user_id',$2::text) WHERE actor_id=$1", [actorA, authOwner]);

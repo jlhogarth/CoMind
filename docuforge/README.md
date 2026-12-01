@@ -57,6 +57,51 @@ Keep the local state backed up for the approved retention period. Running the
 same request against a fresh or different state directory loses its retry
 guarantee. This is a single-host, on-demand runner for internal Test artifacts.
 
+### Test state backup and restore
+
+The SQLite state contains the generated DOCX/PDF bytes, manifest, receipt,
+Drive IDs, and event history. Treat it as private source content. The runner
+stores the database as operator-owned mode `0600` inside an operator-owned mode
+`0700` directory. Backups are plain SQLite files, also mode `0600`; keep them
+only in an access-controlled, encrypted storage location approved for the
+source classification. Do not put backup files in Git, CI artifacts, or a
+public Drive folder. DFG-003 has not defined an approved retention duration;
+that decision is required before a Production service stores real user content.
+
+Stop the publisher before taking an operational backup. The command takes the
+same exclusive `publisher.lock`, checks SQLite integrity and supported schema,
+and verifies stored artifact bytes against any recorded manifest before using
+SQLite's online backup API. It will not overwrite a backup:
+
+```sh
+umask 077
+mkdir -m 700 -p "$DFG_BACKUP_DIR"
+python docuforge/state_archive.py backup "$DFG_STATE_DIR" \
+  "$DFG_BACKUP_DIR/docuforge-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+```
+
+Record the returned SHA-256 in the private operational record beside the
+backup reference. Restore into a new empty state directory using the digest
+from that independently retained record:
+
+```sh
+python docuforge/state_archive.py restore \
+  "$DFG_BACKUP_FILE" "$DFG_BACKUP_SHA256" "$DFG_RESTORE_STATE_DIR"
+```
+
+Restore refuses a missing or mismatched digest, invalid SQLite state, insecure
+file/directory permissions, or an existing `publisher.sqlite3`. It validates
+the restored database before linking it into place. A successful restore
+proves state integrity only; it does not prove Drive credentials, destination
+permissions, or that remote files still exist. Reconcile those facts by saved
+Drive IDs and authenticated metadata/readback before resuming a request.
+
+Before Production, an operator must test the approved encrypted backup location
+and recovery host, define retention and deletion evidence, and document who can
+access or restore state. The current implementation checks local permissions
+but does not encrypt backups, rotate keys, schedule backups, or perform remote
+retention/deletion.
+
 The `events --runbook` command emits named arguments for the existing
 `comind_pm.record_runbook_event` writer. The governed relay can use each stable
 `p_source_ref` to reconcile an uncertain append before replaying. Emit and append

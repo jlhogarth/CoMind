@@ -35,6 +35,9 @@ def store(connection, request_id, stage, *, detail=None):
 
 
 def open_state(path):
+    path = Path(path)
+    if path.is_symlink():
+        raise PublicationError("The DocuForge state database must not be a symbolic link")
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA foreign_keys = ON")
     connection.executescript("""
@@ -51,6 +54,7 @@ def open_state(path):
             occurred_at TEXT NOT NULL, stage TEXT NOT NULL, detail TEXT NOT NULL
         );
     """)
+    os.chmod(path, 0o600)
     connection.row_factory = sqlite3.Row
     return connection
 

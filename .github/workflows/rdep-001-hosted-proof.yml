@@ -1,0 +1,387 @@
+name: RDEP-001 protected hosted Test proof
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/src/research-department/public-acquisition.mjs'
+      - 'server/src/research-department/public-pagination.mjs'
+      - 'server/src/research-department/datacite-adapter.mjs'
+      - 'server/src/research-department/datacite-live.mjs'
+      - 'server/test/datacite-live.test.mjs'
+      - 'server/scripts/rdep-datacite-proof.mjs'
+      - 'server/scripts/rdep-datacite-consumer.mjs'
+      - 'server/scripts/rdep-datacite-source-consumer.mjs'
+      - 'server/src/research-department/delivery-ack.mjs'
+      - 'server/test/rdep-delivery-ack.test.mjs'
+      - 'server/test/rdep-delivery-timeout.integration.mjs'
+      - 'server/scripts/rdep-delivery-proof.mjs'
+      - 'server/scripts/rdep-delivery-ack-consumer.mjs'
+      - 'server/scripts/rdep-delivery-reconcile.mjs'
+      - 'server/scripts/rdep-delivery-wrong-ack-live.mjs'
+      - 'server/scripts/rdep-managed-delivery-retry.mjs'
+      - 'server/src/research-department/public-topical.mjs'
+      - 'server/src/research-department/title-relevance-v2.mjs'
+      - 'server/test/research-title-relevance-v2.test.mjs'
+      - 'server/scripts/rdep-relevance-consumer.mjs'
+      - 'server/scripts/rdep-topical-proof.mjs'
+      - 'server/scripts/rdep-topical-consumer.mjs'
+      - 'server/test/research-topical.test.mjs'
+      - 'server/test/research-datacite-adapter.test.mjs'
+      - 'server/scripts/rdep-hosted-proof.mjs'
+      - 'server/scripts/rdep-consumer-verify.mjs'
+      - 'server/scripts/rdep-hosted-context.mjs'
+      - 'server/scripts/rdep-new-source-proof.mjs'
+      - 'server/scripts/rdep-adversarial-proof.mjs'
+      - 'server/scripts/rdep-pagination-proof.mjs'
+      - '.github/workflows/rdep-001-hosted-proof.yml'
+      - 'db/migrations/20261129_001_rdep_001_provider_registry_doi_identity.sql'
+      - 'db/migrations/20261129_002_rdep_001_pm_delivery_identity.sql'
+      - 'db/migrations/20261129_003_rdep_001_scoped_test_operator.sql'
+      - 'db/migrations/20261129_004_rdep_001_scoped_rls.sql'
+      - 'db/migrations/20261130_005_rdep_001_verified_source_kind.sql'
+      - 'db/migrations/20261201_006_rdep_001_datacite_conditional_visibility.sql'
+      - 'db/migrations/rollback_20261201_006_rdep_001_datacite_conditional_visibility.sql'
+      - 'server/test/rdep-provider-visibility.integration.mjs'
+      - 'db/migrations/20261201_007_rdep_001_datacite_candidate_read.sql'
+      - 'db/migrations/rollback_20261201_007_rdep_001_datacite_candidate_read.sql'
+      - 'server/test/rdep-datacite-candidate-policy.integration.mjs'
+      - 'db/migrations/verify_20261130_005_rdep_001_verified_source_kind.sql'
+      - 'server/test/rdep-source-kind-policy.integration.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rdep-001-test-pr-593
+  cancel-in-progress: false
+
+jobs:
+  isolated-delivery-timeout:
+    if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rdep_delivery_timeout_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rdep_delivery_timeout_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Prepare the isolated PM delivery
+        run: node test/rdep-delivery-timeout.integration.mjs prepare
+      - name: Reject wrong ACKs and force a process stop after the wait deadline
+        shell: bash
+        run: |
+          set +e
+          node test/rdep-delivery-timeout.integration.mjs withhold
+          result=$?
+          test "$result" -eq 137
+      - name: Recover and acknowledge from a replacement process
+        run: node test/rdep-delivery-timeout.integration.mjs recover
+      - name: Independently reconcile the single acknowledgment and PM edge
+        run: node test/rdep-delivery-timeout.integration.mjs verify
+  source-kind-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rdep_source_kind_policy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rdep_source_kind_policy_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - name: Verify disabled DataCite adapter boundary
+        working-directory: server
+        run: node --test test/research-datacite-adapter.test.mjs
+      - name: Verify bounded DataCite transport and recovery fixtures
+        working-directory: server
+        run: node --test test/datacite-live.test.mjs
+      - name: Verify durable delivery ACK and uncertain write fixtures
+        working-directory: server
+        run: node --test test/rdep-delivery-ack.test.mjs
+      - name: Verify bounded topical query and metadata-only readback fixtures
+        working-directory: server
+        run: node --test test/research-topical.test.mjs
+      - name: Verify relevance benchmark v2
+        working-directory: server
+        run: node --test test/research-title-relevance-v2.test.mjs
+      - name: Verify source-kind policy and denied authority expansion
+        working-directory: server
+        env:
+          RDEP_POLICY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rdep_source_kind_policy_test
+        run: node test/rdep-source-kind-policy.integration.mjs
+      - name: Verify conditional DataCite visibility and rollback
+        working-directory: server
+        env:
+          RDEP_POLICY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rdep_source_kind_policy_test
+        run: node test/rdep-provider-visibility.integration.mjs
+      - name: Verify scoped DataCite candidate read and rollback
+        working-directory: server
+        env:
+          RDEP_POLICY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rdep_source_kind_policy_test
+        run: node test/rdep-datacite-candidate-policy.integration.mjs
+  bounded-proof:
+    needs: source-kind-policy
+    if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked server dependencies
+        working-directory: server
+        run: npm ci
+      - name: Install and verify Supabase CA
+        shell: bash
+        run: |
+          set -euo pipefail
+          ca_path="$RUNNER_TEMP/supabase-prod-ca-2021.crt"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
+            --output "$ca_path"
+          expected='807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA'
+          actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test "$actual" = "$expected"
+          echo "NODE_EXTRA_CA_CERTS=$ca_path" >> "$GITHUB_ENV"
+      - name: Controlled adversarial fixtures through read-only Test role
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-adversarial-proof.mjs
+      - name: Require durable topical query interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-topical-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume topical query from canonical metadata receipt
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-topical-proof.mjs resume
+      - name: Require durable DataCite metadata interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-datacite-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume DataCite metadata from canonical Test receipt
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-datacite-proof.mjs resume
+      - name: Require expected interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-hosted-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Require durable first-page interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-pagination-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume next page from canonical cursor checkpoint
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-pagination-proof.mjs resume
+      - name: Resume from canonical Test state
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-hosted-proof.mjs resume
+      - name: Require new-source concurrent acquisition interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-new-source-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume new source and advance the captured session
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-new-source-proof.mjs resume
+      - name: Require durable downstream delivery preparation interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-delivery-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume prepared delivery without ACK or duplicate dispatch
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-delivery-proof.mjs resume
+
+  consumer-readback:
+    needs: bounded-proof
+    if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked server dependencies
+        working-directory: server
+        run: npm ci
+      - name: Install and verify Supabase CA
+        shell: bash
+        run: |
+          set -euo pipefail
+          ca_path="$RUNNER_TEMP/supabase-prod-ca-2021.crt"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
+            --output "$ca_path"
+          expected='807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA'
+          actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test "$actual" = "$expected"
+          echo "NODE_EXTRA_CA_CERTS=$ca_path" >> "$GITHUB_ENV"
+      - name: Independent topical metadata receipt readback
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-topical-consumer.mjs
+      - name: Independent relevance v2 readback of retained provider receipts
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-relevance-consumer.mjs
+      - name: Independent DataCite metadata receipt readback
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-datacite-consumer.mjs
+      - name: Independent DataCite candidate source and rights readback
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-datacite-source-consumer.mjs
+      - name: Acknowledge the prepared downstream source binding
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-delivery-ack-consumer.mjs
+      - name: Observe a managed Test wait deadline and stop the process
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-managed-delivery-retry.mjs withhold
+          result=$?
+          test "$result" -eq 0 || test "$result" -eq 137
+      - name: Recover the managed Test retry in a replacement process
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-managed-delivery-retry.mjs recover
+      - name: Reject wrong live ACKs and retain accepted receipt
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-delivery-wrong-ack-live.mjs
+      - name: Independent PM consumer readback
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-consumer-verify.mjs
+
+
+  delivery-reconcile:
+    needs: consumer-readback
+    if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked server dependencies
+        working-directory: server
+        run: npm ci
+      - name: Install and verify Supabase CA
+        shell: bash
+        run: |
+          set -euo pipefail
+          ca_path="$RUNNER_TEMP/supabase-prod-ca-2021.crt"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
+            --output "$ca_path"
+          expected='807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA'
+          actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test "$actual" = "$expected"
+          echo "NODE_EXTRA_CA_CERTS=$ca_path" >> "$GITHUB_ENV"
+      - name: Independent read-only downstream ACK reconciliation
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-delivery-reconcile.mjs
+      - name: Independently reconcile managed Test retry and original receipt
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-managed-delivery-retry.mjs verify

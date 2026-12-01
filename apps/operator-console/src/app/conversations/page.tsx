@@ -3,6 +3,7 @@
 import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ProtectedReplay, replayTarget } from "./replay";
+import { TestTurn, testTurnTarget } from "./test-turn";
 import { filterConversations, orderConversationEvents, recoveryLabel, exposedReasoningLabel, type ConversationEvent, type ConversationSummary } from "@/lib/conversation-ui/model";
 import styles from "./conversation.module.css";
 
@@ -23,7 +24,10 @@ function ConversationView() {
   const visible = useMemo(() => filterConversations(conversations, query), [query]);
   const current = conversations.find((row) => row.conversationId === selected) ?? conversations[0];
   const timeline = orderConversationEvents(events, current.conversationId);
-  const target = replayTarget(useSearchParams());
+  const parameters = useSearchParams();
+  const testConversation = testTurnTarget(parameters);
+  const target = replayTarget(parameters);
+  if (testConversation) return <TestTurn key={testConversation} conversationId={testConversation} />;
   if (target) return <ProtectedReplay key={target.path} {...target} />;
 
   return <main className={styles.shell}>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { CONSOLE_OAUTH_RETURN_KEY, consoleReturnPath, operatorOAuthRedirect, readConsoleReturnPath } from "@/lib/supabase/console-oauth";
 
@@ -8,7 +9,9 @@ export function ConsoleOperatorSignIn() {
   const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const testProject = process.env.NEXT_PUBLIC_SUPABASE_URL === "https://sbgfuanxiqepcoboxzcl.supabase.co";
+  const pathname = usePathname();
+  const testProject = pathname !== "/conversations" &&
+    process.env.NEXT_PUBLIC_SUPABASE_URL === "https://sbgfuanxiqepcoboxzcl.supabase.co";
 
   useEffect(() => {
     if (!testProject) return;

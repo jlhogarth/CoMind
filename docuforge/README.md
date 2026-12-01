@@ -22,6 +22,13 @@ The pinned Python packages and recorded converter version make the build
 environment auditable; they do not promise byte-for-byte identical output
 across all platforms.
 
+The DFG pull-request workflow runs the complete DocuForge test suite and audits
+the fully pinned direct and transitive Python requirements for published
+vulnerability advisories without resolving floating packages. A
+passing audit is a point-in-time check against the advisory data available to
+the runner, not a guarantee against unknown vulnerabilities or host operating
+system issues.
+
 ## Private Drive publication
 
 Use the authorized destination under CoMind / 04_Product_Modules / DocuForge / DFG-001. Verify the folder ID, hierarchy and sharing before use. Search by exact filename before upload. For a retry, compare the existing authenticated download with the local digest and stop on a mismatch or an ambiguous duplicate. Upload binary Office and PDF files without converting them. Read metadata and download each stored file into a clean directory under its original filename. Obtain the receipts through the authenticated connector, and keep signed transfer references outside the manifest.

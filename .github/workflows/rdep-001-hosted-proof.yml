@@ -11,6 +11,11 @@ on:
       - 'server/scripts/rdep-datacite-proof.mjs'
       - 'server/scripts/rdep-datacite-consumer.mjs'
       - 'server/scripts/rdep-datacite-source-consumer.mjs'
+      - 'server/src/research-department/delivery-ack.mjs'
+      - 'server/test/rdep-delivery-ack.test.mjs'
+      - 'server/scripts/rdep-delivery-proof.mjs'
+      - 'server/scripts/rdep-delivery-ack-consumer.mjs'
+      - 'server/scripts/rdep-delivery-reconcile.mjs'
       - 'server/src/research-department/public-topical.mjs'
       - 'server/src/research-department/title-relevance-v2.mjs'
       - 'server/test/research-title-relevance-v2.test.mjs'
@@ -78,6 +83,9 @@ jobs:
       - name: Verify bounded DataCite transport and recovery fixtures
         working-directory: server
         run: node --test test/datacite-live.test.mjs
+      - name: Verify durable delivery ACK and uncertain write fixtures
+        working-directory: server
+        run: node --test test/rdep-delivery-ack.test.mjs
       - name: Verify bounded topical query and metadata-only readback fixtures
         working-directory: server
         run: node --test test/research-topical.test.mjs
@@ -204,6 +212,21 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-new-source-proof.mjs resume
+      - name: Require durable downstream delivery preparation interruption
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: bash
+        run: |
+          set +e
+          node scripts/rdep-delivery-proof.mjs interrupt
+          result=$?
+          test "$result" -eq 75
+      - name: Resume prepared delivery without ACK or duplicate dispatch
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-delivery-proof.mjs resume
 
   consumer-readback:
     needs: bounded-proof
@@ -250,9 +273,45 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-datacite-source-consumer.mjs
+      - name: Acknowledge the prepared downstream source binding
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-delivery-ack-consumer.mjs
       - name: Independent PM consumer readback
         working-directory: server
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-consumer-verify.mjs
 
+
+  delivery-reconcile:
+    needs: consumer-readback
+    if: ${{ github.event.pull_request.number == 593 && github.event.pull_request.head.repo.full_name == 'jlhogarth/CoMind' && github.event.pull_request.head.ref == 'issue-592-rdep-001-research-first-build' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked server dependencies
+        working-directory: server
+        run: npm ci
+      - name: Install and verify Supabase CA
+        shell: bash
+        run: |
+          set -euo pipefail
+          ca_path="$RUNNER_TEMP/supabase-prod-ca-2021.crt"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
+            --output "$ca_path"
+          expected='807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA'
+          actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test "$actual" = "$expected"
+          echo "NODE_EXTRA_CA_CERTS=$ca_path" >> "$GITHUB_ENV"
+      - name: Independent read-only downstream ACK reconciliation
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-delivery-reconcile.mjs

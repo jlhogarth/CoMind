@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 import fcntl
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -42,6 +42,11 @@ def _regular_private_file(path: Path):
     info = path.stat()
     if info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise StateArchiveError("State database or backup must be operator-owned and private")
+
+
+def _file_sha256(path: Path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
 
 
 def _open_readonly(path: Path):
@@ -154,7 +159,7 @@ def backup(state_dir: Path, destination: Path):
                 os.unlink(temporary)
             except FileNotFoundError:
                 pass
-    return sha256(destination.read_bytes()).hexdigest()
+    return _file_sha256(destination)
 
 
 def restore(source: Path, expected_sha256: str, state_dir: Path):
@@ -163,7 +168,7 @@ def restore(source: Path, expected_sha256: str, state_dir: Path):
     if not DIGEST.fullmatch(expected_sha256):
         raise StateArchiveError("A recorded SHA-256 digest is required for state restore")
     _regular_private_file(source)
-    if sha256(source.read_bytes()).hexdigest() != expected_sha256:
+    if _file_sha256(source) != expected_sha256:
         raise StateArchiveError("State backup SHA-256 does not match the recorded digest")
     with closing(_open_readonly(source)) as archive:
         _validate_database(archive)

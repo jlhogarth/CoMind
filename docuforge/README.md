@@ -108,6 +108,39 @@ access or restore state. The current implementation checks local permissions
 but does not encrypt backups, rotate keys, schedule backups, or perform remote
 retention/deletion.
 
+### Operator response, stop, and rollback
+
+DocuForge is an on-demand, single-host runner. There is no background worker,
+automatic alert, service manager, or availability target. After each run, inspect
+the request journal and export its events to the existing RunBook:
+
+```sh
+python docuforge/publish.py --state-dir "$DFG_STATE_DIR" events \
+  "$DFG_REQUEST_ID" --runbook
+```
+
+On any blocked stage, retain the private state and request ID. Do not create a
+replacement request or delete Drive objects to make a retry look clean. Check
+the recorded stage and exact Drive IDs, read back metadata and bytes, then
+correct the root cause. For authentication or destination permission failures,
+stop and obtain the already-authorized identity or folder access. For timeout
+or uncertain upload, reconcile by the preassigned ID and authenticated bytes;
+resume only with the same request ID, source, destination, and state directory.
+For a missing or mismatched previously verified object, stop and escalate for
+operator review; the runner intentionally will not recreate it. For corrupt or
+stale state, preserve a copy for investigation, validate a separately recorded
+backup digest, and restore only to a new empty private state directory. Never
+blindly retry ID reservation or replay against a different state directory.
+
+To stop a run, interrupt the local process and wait for it to exit so its
+exclusive lock is released. Keep the state and Drive artifacts intact. This
+Test release has no persistent service to roll back. If a candidate causes a
+regression before merge, stop using that candidate and return to the last
+reviewed commit; keep its state unchanged and reconcile remote Drive state
+before resuming. No automated database migration or remote deletion is part of
+this lane. Production rollback, alerts, service supervision, recovery objectives,
+and on-call ownership require a separately approved hosted design.
+
 The `events --runbook` command emits named arguments for the existing
 `comind_pm.record_runbook_event` writer. The governed relay can use each stable
 `p_source_ref` to reconcile an uncertain append before replaying. Emit and append

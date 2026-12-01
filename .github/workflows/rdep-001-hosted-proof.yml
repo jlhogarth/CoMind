@@ -10,6 +10,7 @@ on:
       - 'server/test/datacite-live.test.mjs'
       - 'server/scripts/rdep-datacite-proof.mjs'
       - 'server/scripts/rdep-datacite-consumer.mjs'
+      - 'server/scripts/rdep-datacite-source-consumer.mjs'
       - 'server/src/research-department/public-topical.mjs'
       - 'server/src/research-department/title-relevance-v2.mjs'
       - 'server/test/research-title-relevance-v2.test.mjs'
@@ -244,6 +245,11 @@ jobs:
         env:
           SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: node scripts/rdep-datacite-consumer.mjs
+      - name: Independent DataCite candidate source and rights readback
+        working-directory: server
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: node scripts/rdep-datacite-source-consumer.mjs
       - name: Independent PM consumer readback
         working-directory: server
         env:

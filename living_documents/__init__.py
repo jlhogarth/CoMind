@@ -149,11 +149,11 @@ class LivingDocument:
         if digest(destination.read_bytes()) != representation["sha256"]:
             raise IOError("snapshot_readback_failed")
         receipt = {"document_id": representation["document_id"], "sha256": representation["sha256"],
-                   "bytes": len(payload), "source_revisions": representation["source_revisions"],
+                   "bytes": len(payload), "source_revisions": deepcopy(cached["source_revisions"]),
                    "style_version": self.manifest["style_version"],
                    "template_version": self.manifest["template_version"],
                    "policy_version": self.manifest["policy_version"], "provider": "local_L1",
                    "manifest_sha256": representation["manifest_sha256"],
                    "verified_local_readback": True}
-        self.events.append({"event": "snapshot_verified", "receipt": receipt})
+        self.events.append({"event": "snapshot_verified", "receipt": deepcopy(receipt)})
         return receipt

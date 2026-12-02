@@ -170,7 +170,8 @@ class LivingProof(unittest.TestCase):
                     doc.render(revoked, "technical")
                 with self.assertRaises(PermissionError):
                     doc.snapshot(revoked, editions[1], destination)
-            receipt = doc.snapshot(renewed, doc.render(renewed, "technical", depth=2), destination)
+            authorized = doc.render(renewed, "technical", depth=2)
+            receipt = doc.snapshot(renewed, authorized, destination)
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
             package = build_manifest(manifest["document_id"], "1", receipt["source_revisions"],
@@ -178,6 +179,14 @@ class LivingProof(unittest.TestCase):
             self.assertTrue(verify_manifest(package, root))
             self.assertEqual(package["sources"], receipt["source_revisions"])
             self.assertEqual(package["artifacts"][0]["sha256"], receipt["sha256"])
+            recorded_receipt = doc.events[-1]["receipt"]
+            expected_receipt = copy.deepcopy(recorded_receipt)
+            authorized["source_revisions"][0]["revision"] = "synthetic-render-mutation"
+            self.assertEqual(receipt["source_revisions"], expected_receipt["source_revisions"])
+            receipt["source_revisions"][1]["sha256"] = "synthetic-receipt-mutation"
+            receipt["sha256"] = "synthetic-artifact-mutation"
+            self.assertEqual(recorded_receipt, expected_receipt)
+            self.assertEqual(recorded_receipt["sha256"], digest(destination.read_bytes()))
             guidance_source.write_text("Synthetic changed guidance", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "source_revision_changed"):
                 doc.render(renewed, "technical", depth=2)

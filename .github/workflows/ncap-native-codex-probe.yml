@@ -1,0 +1,61 @@
+name: NCAP native Codex recovery probe
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/ncap_native_codex_probe.py'
+      - '.github/workflows/ncap-native-codex-probe.yml'
+  push:
+    branches: ['issue-600-ncap-native-codex-probe']
+    paths:
+      - 'scripts/ncap_native_codex_probe.py'
+      - '.github/workflows/ncap-native-codex-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ncap-native-codex-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-restart:
+    if: github.repository == 'jlhogarth/CoMind'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned stable CLI without provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/ncap-codex" --ignore-scripts --no-audit --no-fund @openai/codex@0.172.0
+          echo "$RUNNER_TEMP/ncap-codex/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Verify exact source and sandbox prerequisite
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha || github.sha }}'
+          git rev-parse HEAD
+          codex --version
+          bwrap --ro-bind / / --unshare-net /bin/true
+      - name: Run native session restart without inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 -I -S scripts/ncap_native_codex_probe.py --history-mode legacy | tee evidence/native-codex-probe.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ncap-native-codex-probe
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 7

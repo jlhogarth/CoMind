@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from docuforge.manifest import build_manifest, verify_manifest
-from living_documents import LivingDocument, Reader, digest
+from living_documents import LivingDocument, Reader, canonical, digest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -172,6 +172,16 @@ class LivingProof(unittest.TestCase):
                     doc.snapshot(revoked, editions[1], destination)
             authorized = doc.render(renewed, "technical", depth=2)
             receipt = doc.snapshot(renewed, authorized, destination)
+            expected_context = {
+                "subject": "synthetic-operator", "scope_revision": "grant-v2",
+                "allowed_classes": ["public"], "allowed_sources": sorted([run, guidance]),
+            }
+            self.assertEqual(receipt["reader_authority"], {
+                "scope_revision": "grant-v2", "sha256": digest(canonical(expected_context)),
+            })
+            self.assertNotEqual(receipt["reader_authority"]["sha256"],
+                                digest(canonical({**expected_context, "scope_revision": "grant-v1"})))
+            self.assertNotIn("synthetic-operator", json.dumps(receipt))
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
             package = build_manifest(manifest["document_id"], "1", receipt["source_revisions"],
@@ -184,6 +194,7 @@ class LivingProof(unittest.TestCase):
             authorized["source_revisions"][0]["revision"] = "synthetic-render-mutation"
             self.assertEqual(receipt["source_revisions"], expected_receipt["source_revisions"])
             receipt["source_revisions"][1]["sha256"] = "synthetic-receipt-mutation"
+            receipt["reader_authority"]["scope_revision"] = "synthetic-authority-mutation"
             receipt["sha256"] = "synthetic-artifact-mutation"
             self.assertEqual(recorded_receipt, expected_receipt)
             self.assertEqual(recorded_receipt["sha256"], digest(destination.read_bytes()))

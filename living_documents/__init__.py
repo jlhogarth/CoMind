@@ -27,6 +27,11 @@ class Reader:
     allowed_classes: frozenset[str]
     scope_revision: str
 
+    def authority_context(self) -> dict:
+        return {"subject": self.subject, "scope_revision": self.scope_revision,
+                "allowed_sources": sorted(self.allowed_sources),
+                "allowed_classes": sorted(self.allowed_classes)}
+
 
 class LivingDocument:
     """A local L1 proof. Caller supplies a trusted reader from the existing auth layer."""
@@ -92,9 +97,7 @@ class LivingDocument:
         m = self.manifest
         key = digest(canonical({"document_id": m["document_id"], "source_revisions":
             [(s["id"], s["revision"], s["sha256"]) for s in sources],
-            "audience": audience, "subject": reader.subject,
-            "allowed_classes": sorted(reader.allowed_classes),
-            "allowed_sources": sorted(reader.allowed_sources), "scope_revision": reader.scope_revision,
+            "audience": audience, **reader.authority_context(),
             "manifest_sha256": digest(canonical(m)),
             "policy_version": m["policy_version"], "style_version": m["style_version"],
             "template_version": m["template_version"], "language": language,
@@ -150,6 +153,10 @@ class LivingDocument:
             raise IOError("snapshot_readback_failed")
         receipt = {"document_id": representation["document_id"], "sha256": representation["sha256"],
                    "bytes": len(payload), "source_revisions": deepcopy(cached["source_revisions"]),
+                   "reader_authority": {
+                       "scope_revision": reader.scope_revision,
+                       "sha256": digest(canonical(reader.authority_context())),
+                   },
                    "style_version": self.manifest["style_version"],
                    "template_version": self.manifest["template_version"],
                    "policy_version": self.manifest["policy_version"], "provider": "local_L1",

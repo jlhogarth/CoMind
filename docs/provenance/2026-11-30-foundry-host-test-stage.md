@@ -79,6 +79,29 @@ exercise authentication or compute on Railway or newly provisioned Supabase.
 The branch CI builds both images and checks restart and cutoff with a
 disposable volume on GitHub's runner.
 
+## December 5 hosted admission result
+
+Railway verified TLS 1.3 to the isolated Supabase direct endpoint with
+certificate and hostname validation. An independent browser operation
+removed the probe deployments. The subsequent Test canary started the
+worker and its private Temporal service, but the worker reached admission
+after the ten-minute CLEAR freshness window. Independent Supabase readback
+found zero attempts, contexts, lease events, and terminal outcomes. Both
+deployments were removed, the exact grant revoked and the scoped login
+disabled. The prior approval decision remains immutable.
+
+For a successor request, stage the exact binding and absolute cutoff with
+the role disabled. Start the reviewed worker and wait for the log showing
+that it is waiting for the scoped login. Start the private Temporal
+service during the same bounded window. Record the independent fresh
+decision and single-task grant and enable the scoped login only after the
+provider shows the deployments are running. Before arming a new workflow,
+the worker waits for that precise admission, then checks the current PR
+revision again. Keep the ten-minute freshness requirement and the
+original absolute cutoff. Reconcile the predecessor's exact unclaimed
+lease before using it. An expired request remains part of history and
+cannot supply current authority.
+
 ## Activation and reversal
 
 1. Confirm the separate $0 Supabase project and independently read back

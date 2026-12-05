@@ -76,6 +76,21 @@ try {
   );
   assert.equal(freshRequest.rowCount, 1);
 
+  // A previously expired decision stays immutable and must not block a newly reviewed request.
+  const expiredRequest = await one(`INSERT INTO comind.cm_foundry_authorization_request(
+       requesting_profile_id, requesting_actor_id, capability_id, project_id, task_id,
+       authority_level, environment, target_kind, target_ref, reason, status, requested_at, expires_at)
+     SELECT requesting_profile_id, requesting_actor_id, capability_id, project_id, task_id,
+       authority_level, environment, target_kind, target_ref, 'Prior expired canary', 'expired',
+       clock_timestamp() - interval '20 minutes', clock_timestamp() - interval '10 minutes'
+     FROM comind.cm_foundry_authorization_request WHERE authorization_request_id = $1
+     RETURNING authorization_request_id`, [requestId]);
+  await query(`INSERT INTO comind.cm_foundry_authorization_decision(
+       authorization_request_id, decision, decided_by_actor_id, decision_basis, decided_at, effective_until)
+     SELECT $2, 'approved', decided_by_actor_id, 'Historical expired decision',
+       clock_timestamp() - interval '20 minutes', clock_timestamp() - interval '10 minutes'
+     FROM comind.cm_foundry_authorization_decision WHERE authorization_request_id = $1`,
+    [requestId, expiredRequest.authorization_request_id]);
   const roleScript = await readFile(new URL('../../db/test/foundry-ops-569-runner.sql', import.meta.url), 'utf8');
   const roleSql = roleScript.slice(roleScript.indexOf('DO $bootstrap$'), roleScript.lastIndexOf('COMMIT;'));
   const sql = await admin.connect();

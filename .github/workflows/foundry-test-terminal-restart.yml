@@ -8,6 +8,7 @@ on:
       - 'server/Dockerfile.foundry-host-*'
       - 'server/scripts/foundry-host-temporal*.sh'
       - 'server/test/aed-foundry-host-task.integration.mjs'
+      - 'server/test/foundry-host-admission-window.test.mjs'
       - 'db/test/foundry-ops-569-runner.sql'
       - 'server/src/foundry-lifecycle.ts'
       - 'server/src/foundry-runtime.ts'
@@ -58,6 +59,8 @@ jobs:
       - name: Build exact candidate
         working-directory: server
         run: npm ci --no-audit --no-fund && npm run build
+      - name: Verify the hosted readiness window
+        run: node --test server/test/foundry-host-admission-window.test.mjs
       - name: Install canonical Foundry substrate on the isolated service
         shell: bash
         run: |

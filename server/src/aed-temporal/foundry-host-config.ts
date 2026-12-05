@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import type { FoundryTerminalTestBinding } from './foundry-test-terminal.js';
 
@@ -47,6 +48,26 @@ export function hostedFoundryDeadline(stopAt: string, now = Date.now()): number 
     throw new Error('Foundry Test cutoff must allow startup and be at most 30 minutes away');
   }
   return stop;
+}
+
+export async function waitForHostedFoundryPrerequisite(
+  check: () => Promise<void>,
+  deadline: number,
+  stopping: () => boolean,
+  now = Date.now,
+  wait: (milliseconds: number) => Promise<void> = delay,
+): Promise<boolean> {
+  while (!stopping() && now() < deadline) {
+    try {
+      await check();
+      return !stopping() && now() < deadline;
+    } catch {
+      const remaining = deadline - now();
+      if (stopping() || remaining <= 0) return false;
+      await wait(Math.min(remaining, 2_000));
+    }
+  }
+  return false;
 }
 
 export function hostedFoundryTaskQueue(taskId: string): string {

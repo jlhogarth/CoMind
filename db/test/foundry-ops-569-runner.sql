@@ -18,7 +18,7 @@ DECLARE
   predicate text;
 BEGIN
   IF current_database() <> 'postgres' OR current_setting('server_version_num')::int / 10000 <> 17
-     OR (SELECT count(*) FROM comind.cm_foundry_authorization_request) <> 1 THEN
+     OR (SELECT count(*) FROM comind.cm_foundry_authorization_request WHERE status IN ('pending', 'approved')) <> 1 THEN
     RAISE EXCEPTION 'Requires the dedicated Foundry Test database with a single authorization request';
   END IF;
   SELECT ar.project_id, ar.authorization_request_id, d.authorization_decision_id, ar.requesting_profile_id,
@@ -32,6 +32,7 @@ BEGIN
     JOIN comind.cm_foundry_capability_grant g
       ON g.profile_id = ar.requesting_profile_id AND g.capability_id = c.capability_id AND g.project_id = p.project_id
    WHERE ar.task_id = task AND ar.environment = 'isolated' AND ar.authority_level = 'C1'
+     AND ar.status = 'approved' AND d.decision = 'approved' AND g.revoked_at IS NULL
      AND c.adapter = 'lifecycle_test' AND NOT c.cost_bearing
      AND ar.target_ref ~ '^synthetic:issue569:hosted:[a-f0-9]{32}$'
      AND c.capability_code = replace(ar.target_ref, 'synthetic:issue569:hosted:', 'foundry.test.issue569.hosted.');

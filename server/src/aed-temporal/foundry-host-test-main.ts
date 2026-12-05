@@ -7,7 +7,7 @@ import { NativeConnection, Runtime, Worker } from '@temporalio/worker';
 import type { QueryFunction } from '../db.js';
 import {
   FOUNDRY_HOST_DRAIN_MS, FOUNDRY_HOST_NAMESPACE, createHostedFoundryPool, hostedFoundryConfiguration,
-  hostedFoundryTaskQueue, hostedFoundryWorkflowId,
+  hostedFoundryTaskQueue, hostedFoundryWorkflowId, waitForHostedFoundryPrerequisite,
 } from './foundry-host-config.js';
 import {
   executeHostedFoundryTestTask, verifyHostedFoundryAdmission, verifyHostedFoundryDatabase, verifyHostedFoundryRevision,
@@ -44,7 +44,9 @@ async function main(): Promise<void> {
   let native: NativeConnection | undefined;
   let temporal: Connection | undefined;
   try {
-    await verifyHostedFoundryDatabase(query);
+    console.log(JSON.stringify({ event: 'foundry_host_waiting_for_scoped_login', workflowId, stopAt }));
+    if (!await waitForHostedFoundryPrerequisite(() => verifyHostedFoundryDatabase(query),
+      cutoff - FOUNDRY_HOST_DRAIN_MS, () => stopReason !== undefined)) return;
     await verifyHostedFoundryRevision(binding);
     if (stopReason) return;
     startupStep = 'temporal_connection';
@@ -93,10 +95,14 @@ async function main(): Promise<void> {
       throw new Error('Foundry Test history does not match the exact binding');
     }
     if (!previous) {
-      await verifyHostedFoundryAdmission(query, binding);
-      if (stopReason || cutoff - Date.now() <= FOUNDRY_HOST_DRAIN_MS + 65_000) {
-        throw new Error('Remaining Foundry Test window cannot safely arm the workflow');
-      }
+      // Build time must not consume the approval freshness window. Wait for the
+      // independent operator to attach fresh CLEAR before arming new work.
+      console.log(JSON.stringify({ event: 'foundry_host_waiting_for_clear', workflowId, stopAt }));
+      const admissionCutoff = cutoff - FOUNDRY_HOST_DRAIN_MS - 65_000;
+      if (!await waitForHostedFoundryPrerequisite(() => verifyHostedFoundryAdmission(query, binding),
+        admissionCutoff, () => stopReason !== undefined)) return;
+      await verifyHostedFoundryRevision(binding);
+      if (stopReason || Date.now() >= admissionCutoff) return;
       try {
         await client.workflow.start('foundryTestTerminalWorkflow', {
           workflowId, taskQueue, workflowIdReusePolicy: 'REJECT_DUPLICATE', workflowExecutionTimeout: '65s',

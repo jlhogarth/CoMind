@@ -12,6 +12,14 @@ A candidate requires a current authoritative lane readback with no active owner 
 
 At the same registered destination and turn, require either a visible interruption or two distinct idle observations at least one minute apart with the same unanswered user message and unchanged prior assistant tail. Both must be after the expected deadline. The newest lane readback must be at least as recent as the relevant thread read. Fresh evidence is limited to 15 minutes. If the thread is still generating, completed the reply, has a different current user message, or is unavailable, hold or exclude as appropriate. These Test observations describe visible and recorded behavior. The provider's internal execution state remains unverified.
 
+## Read the handoff and worker trace
+
+Run `db/verification/aed_chatgpt_stall_source_audit.sql` through the authorized read-only CoMind Test route. It reports the next missing evidence for each registered COMIND lane. A terminal lane needs no wake. An open lane first needs a recorded human origin, an expected-progress deadline, independently verified progress, and current lane and thread observations. When those are present, run the exact-turn correlator for that work key to check that they describe the same request and conversation.
+
+The return trace follows the latest recorded CBE authority event to its exact event-keyed Foundry lease and any matching final receipt. A dispatch row shows recorded intent. A current lease shows ownership, while semantic progress requires its own evidence. A missing claim or receipt calls for exact-ID readback before any replay. Evidence from another lane, an unlinked deployment, and silence do not establish a stall. The audit does not issue authority or send a wake.
+
+December 5 read-only CoMind Test verification returned `terminal_lane` for DFG-002. NOTEBOOK-001 remains marked in progress, with one historical completed thread observation and no typed origin request, expected-progress deadline, verified progress, authorized dispatch or matching lease. Its next check is `origin_request_missing`. This diagnoses where monitored continuity stops. It does not determine the current provider-side state of the conversation.
+
 ## How to collect and correlate
 
 Reuse the private RunBook timeline and existing authenticated CBE browser readback. The observer verifies the target account and observed URL before collecting visible status and stable message IDs on the active path of the exact registered Test conversation. A project redirect on `chatgpt.com` is the same destination only when the project route's conversation UUID equals the registered direct UUID. Capture an actual interruption marker if the client exposes it. An ambiguous path, missing IDs, sign-in wall, or unrendered status is unavailable. Keep raw credentials and transcripts out of the timeline and PR.

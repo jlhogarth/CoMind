@@ -46,7 +46,8 @@ async function main(): Promise<void> {
   try {
     console.log(JSON.stringify({ event: 'foundry_host_waiting_for_scoped_login', workflowId, stopAt }));
     if (!await waitForHostedFoundryPrerequisite(() => verifyHostedFoundryDatabase(query),
-      cutoff - FOUNDRY_HOST_DRAIN_MS, () => stopReason !== undefined)) return;
+      cutoff - FOUNDRY_HOST_DRAIN_MS, () => stopReason !== undefined, undefined, undefined,
+      reason => console.log(JSON.stringify({ event: 'foundry_host_database_readiness', workflowId, reason })))) return;
     await verifyHostedFoundryRevision(binding);
     if (stopReason) return;
     startupStep = 'temporal_connection';

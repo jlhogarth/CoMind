@@ -50,18 +50,39 @@ export function hostedFoundryDeadline(stopAt: string, now = Date.now()): number 
   return stop;
 }
 
+// Emit fixed labels only. Driver errors can contain credentials or endpoints.
+export function hostedFoundryReadinessReason(error: unknown): string {
+  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+  if (code === '28P01' || code === '28000') return 'database_authentication';
+  if (code === '42501') return 'database_permission';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'database_dns';
+  if (code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'ETIMEDOUT' ||
+      code === 'ENETUNREACH' || code === 'EHOSTUNREACH') return 'database_transport';
+  if (code === 'ERR_TLS_CERT_ALTNAME_INVALID' || code === 'CERT_HAS_EXPIRED' ||
+      code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+      code === 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY') return 'database_tls';
+  return 'prerequisite_failed';
+}
+
 export async function waitForHostedFoundryPrerequisite(
   check: () => Promise<void>,
   deadline: number,
   stopping: () => boolean,
   now = Date.now,
   wait: (milliseconds: number) => Promise<void> = delay,
+  report?: (reason: string) => void,
 ): Promise<boolean> {
+  let previousReason: string | undefined;
   while (!stopping() && now() < deadline) {
     try {
       await check();
       return !stopping() && now() < deadline;
-    } catch {
+    } catch (error) {
+      const reason = hostedFoundryReadinessReason(error);
+      if (reason !== previousReason) {
+        report?.(reason);
+        previousReason = reason;
+      }
       const remaining = deadline - now();
       if (stopping() || remaining <= 0) return false;
       await wait(Math.min(remaining, 2_000));

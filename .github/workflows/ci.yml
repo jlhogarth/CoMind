@@ -25,6 +25,8 @@ jobs:
         run: |
           cd server
           npm run build
+      - name: Verify shared Console decision review
+        run: node server/scripts/build-replay-decision-review.mjs --check
       - name: Run server tests
         run: |
           cd server

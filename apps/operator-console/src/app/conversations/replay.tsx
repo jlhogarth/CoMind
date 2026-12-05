@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import styles from "./conversation.module.css";
 
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
@@ -15,9 +16,17 @@ export function replayTarget(parameters: Pick<URLSearchParams, "get">) {
   if (!conversationId || !generationId || !isReplayId(conversationId) || !isReplayId(generationId)) return null;
   return {
     generationId: generationId.toLowerCase(),
+    reviewDecision: parameters.get("reviewDecision") === "1",
     path: `/api/cfr-002d/conversations/${conversationId.toLowerCase()}/turns/${generationId.toLowerCase()}/events`,
   };
 }
+
+const decisionSchema = z.object({
+  state: z.enum(["awaiting_evidence", "independent_review_required", "trigger_unresolved"]),
+  selectedOptionRef: z.string(),
+  uncertainty: z.string().optional(),
+  evidenceRefs: z.array(z.string()).optional(),
+});
 
 type SavedEvent = { localSequence: number; providerEventType: string; delta: string | null };
 
@@ -36,7 +45,8 @@ function parseReplay(value: unknown, generationId: string, after: number): Saved
   });
 }
 
-export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<typeof replayTarget>>) {
+export function ProtectedReplay({ path, generationId, reviewDecision }: NonNullable<ReturnType<typeof replayTarget>>) {
+  const [decision, setDecision] = useState<z.infer<typeof decisionSchema> | null>(null);
   const [events, setEvents] = useState<SavedEvent[]>([]);
   const [status, setStatus] = useState("Load the saved response to begin.");
   const [loading, setLoading] = useState(false);
@@ -48,6 +58,7 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
       inFlight.current?.abort();
       inFlight.current = null;
       setEvents([]);
+      setDecision(null);
       setLoading(false);
       setStatus("Load the saved response to verify your access.");
     };
@@ -60,7 +71,7 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
     window.addEventListener("pagehide", onHide);
     const subscription = hosted ? getBrowserSupabaseClient().auth.onAuthStateChange((event, session) => {
       setSignedIn(Boolean(session));
-      if (event === "SIGNED_OUT") clear();
+      if (event === "SIGNED_OUT" || event === "SIGNED_IN") clear();
     }).data.subscription : null;
     return () => {
       subscription?.unsubscribe();
@@ -70,32 +81,37 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
     };
   }, []);
 
-  async function read() {
+  async function read(view: "events" | "decision-review" = "events") {
     if (inFlight.current) return;
     const request = new AbortController();
     inFlight.current = request;
     const after = events.at(-1)?.localSequence ?? 0;
     setLoading(true);
+    if (view === "decision-review") setDecision(null);
     try {
       const bearer = hosted ? (await getBrowserSupabaseClient().auth.getSession()).data.session?.access_token : null;
       if (request.signal.aborted) return;
       if (hosted && !bearer) {
         setEvents([]);
+        setDecision(null);
         setStatus("Sign in to read this response.");
         return;
       }
-      const response = await fetch(`${path}?after=${after}`, {
+      const query = view === "events" ? `after=${after}` : "view=decision-review";
+      const response = await fetch(`${path}?${query}`, {
         headers: bearer ? { Authorization: "Bearer " + bearer } : undefined,
         cache: "no-store", credentials: "same-origin", redirect: "error", signal: request.signal,
       });
       if (request.signal.aborted) return;
       if ([401, 403, 404].includes(response.status)) {
         setEvents([]);
+        setDecision(null);
         setStatus(response.status === 401 ? "Sign in to read this response." : "Saved response is unavailable for this account.");
         return;
       }
       if (response.status === 409) {
         setEvents([]);
+        setDecision(null);
         setStatus("Saved response could not be verified. Load again from the beginning.");
         return;
       }
@@ -103,8 +119,14 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
         setStatus("Replay is unavailable. Try again when the connection returns.");
         return;
       }
-      const next = parseReplay(await response.json(), generationId, after);
+      const payload: unknown = await response.json();
       if (request.signal.aborted) return;
+      if (view === "decision-review") {
+        setDecision(decisionSchema.parse(payload));
+        setStatus("Decision review recovered.");
+        return;
+      }
+      const next = parseReplay(payload, generationId, after);
       setEvents([...events, ...next]);
       setStatus(next.length ? "Saved response recovered." : "No new saved events.");
     } catch {
@@ -131,6 +153,7 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
 
   async function signOut() {
     setEvents([]);
+    setDecision(null);
     inFlight.current?.abort();
     inFlight.current = null;
     setLoading(false);
@@ -148,6 +171,18 @@ export function ProtectedReplay({ path, generationId }: NonNullable<ReturnType<t
     <button type="button" disabled={loading} onClick={() => void read()}>
       {events.length ? "Replay new events" : "Load saved events"}
     </button>
+    {reviewDecision && <button type="button" disabled={loading} onClick={() => void read("decision-review")}>
+      Load decision review
+    </button>}
+    {decision && <section aria-label="Decision review">
+      <h2>{decision.state === "independent_review_required" ? "Independent review required" :
+        decision.state === "awaiting_evidence" ? "Waiting for evidence" : "Review trigger unresolved"}</h2>
+      <p>Original decision <strong>{decision.selectedOptionRef}</strong></p>
+      {decision.uncertainty && <p>{decision.uncertainty}</p>}
+      {decision.evidenceRefs?.length ? <ul aria-label="Evidence references">
+        {decision.evidenceRefs.map(reference => <li key={reference}>{reference}</li>)}
+      </ul> : null}
+    </section>}
     <ol aria-label="Saved events">{events.map(event => <li key={event.localSequence}>
       {event.delta ?? "Response completed."}
     </li>)}</ol>

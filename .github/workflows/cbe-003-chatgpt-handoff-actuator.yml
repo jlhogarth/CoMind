@@ -4,9 +4,18 @@ on:
   pull_request:
     paths:
       - 'server/src/browser-executor/chatgpt-handoff.ts'
+      - 'server/lib/chatgpt-conversation-identity.*'
       - 'server/src/browser-executor/chatgpt-handoff-runtime.ts'
       - 'server/src/browser-executor/chatgpt-handoff-cli.ts'
       - 'server/src/browser-executor/lease.ts'
+      - 'server/src/browser-executor/dispatch-worker*.ts'
+      - 'server/src/browser-executor/self-hosted-dispatch.ts'
+      - 'server/test/cbe-dispatch-worker.test.mjs'
+      - 'server/test/aed-correlate-chatgpt-stall.test.mjs'
+      - 'server/scripts/aed-correlate-chatgpt-stall.mjs'
+      - 'server/scripts/cbe-record-thread-observation.mjs'
+      - 'server/test/cbe-record-thread-observation.test.mjs'
+      - 'db/verification/aed_chatgpt_stall_*.sql'
       - 'server/test/chatgpt-handoff.test.mjs'
       - 'server/test/chatgpt-handoff-runtime.test.mjs'
       - 'server/scripts/cbe-chatgpt-live-proof.mjs'
@@ -22,6 +31,22 @@ jobs:
   governed-chatgpt-actuator-proof:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cbe_obs_isolated_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cbe_obs_isolated_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CBE_OBSERVATION_ISOLATED_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cbe_obs_isolated_test
     defaults:
       run:
         working-directory: server
@@ -37,4 +62,4 @@ jobs:
       - name: Build server
         run: npm run build
       - name: Verify ChatGPT handoff engine and MP-006 runtime mapping
-        run: node --test test/chatgpt-handoff.test.mjs test/chatgpt-handoff-runtime.test.mjs
+        run: node --test test/chatgpt-handoff.test.mjs test/chatgpt-handoff-runtime.test.mjs test/cbe-dispatch-worker.test.mjs test/aed-correlate-chatgpt-stall.test.mjs test/cbe-record-thread-observation.test.mjs

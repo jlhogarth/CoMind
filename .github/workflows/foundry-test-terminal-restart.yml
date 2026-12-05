@@ -1,0 +1,143 @@
+name: Foundry Test Terminal Restart
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/foundry-test-terminal-restart.yml'
+      - 'server/src/aed-temporal/**'
+      - 'server/Dockerfile.foundry-host-*'
+      - 'server/scripts/foundry-host-temporal*.sh'
+      - 'server/test/aed-foundry-host-task.integration.mjs'
+      - 'server/test/foundry-host-admission-window.test.mjs'
+      - 'db/test/foundry-ops-569-runner.sql'
+      - 'server/src/foundry-lifecycle.ts'
+      - 'server/src/foundry-runtime.ts'
+      - 'server/src/rulebook-*.ts'
+      - 'server/src/providers/rulebook-execution-preflight.ts'
+      - 'db/migrations/*_drule_002_successor_control_plane*.sql'
+      - 'db/sql/20261028_drule_002_successor_control_seed.sql'
+      - 'server/test/aed-foundry-test-terminal.integration.mjs'
+      - 'server/test/support/foundry-lifecycle-fixture.mjs'
+      - 'server/test/support/foundry-test-terminal-worker.mjs'
+      - 'server/package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  terminal-restart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.6-pg17-bookworm
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: comind_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d comind_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      FOUNDRY_TEST_ONLY: 'true'
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/comind_ci
+      TEMPORAL_ADDRESS: 127.0.0.1:7233
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Build exact candidate
+        working-directory: server
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Verify the hosted readiness window
+        run: node --test server/test/foundry-host-admission-window.test.mjs
+      - name: Install canonical Foundry substrate on the isolated service
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/test_foundry_agent_substrate.sh
+          for migration in \
+            20261008_008_foundry_runtime_orchestration \
+            20261009_009_foundry_work_lease_kernel \
+            20261021_011_foundry_work_lease_rpc_acl_hardening \
+            20261021_012_foundry_work_lease_rpc_search_path_hardening; do
+            psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "db/migrations/$migration.sql"
+          done
+          for migration in \
+            20261006_001_comind_pm_ledger \
+            20261006_002_comind_pm_ledger_hardening \
+            20261028_003_drule_002_successor_control_plane \
+            20261028_004_drule_002_successor_control_plane_hardening; do
+            psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "db/migrations/$migration.sql"
+          done
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f db/sql/20261028_drule_002_successor_control_seed.sql
+      - name: Verify the restricted hosted path on a disposable database
+        shell: bash
+        env:
+          FOUNDRY_HOST_TEST_LOOPBACK_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+          FOUNDRY_HOST_TEST_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          FOUNDRY_HOST_TEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # The job owns this disposable PostgreSQL instance. Mirror the hosted
+          # database name without weakening the hosted role or runtime guard.
+          test "$DATABASE_URL" = postgresql://postgres:postgres@127.0.0.1:5432/comind_ci
+          psql postgresql://postgres:postgres@127.0.0.1:5432/template1 -X -v ON_ERROR_STOP=1 \
+            -c 'ALTER DATABASE postgres RENAME TO comind_ci_initial_empty'
+          psql postgresql://postgres:postgres@127.0.0.1:5432/template1 -X -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE postgres TEMPLATE comind_ci'
+          mkdir -p artifacts/foundry-terminal-restart
+          timeout --kill-after=5s 45s node server/test/aed-foundry-host-task.integration.mjs \
+            | tee artifacts/foundry-terminal-restart/scoped-host-task.json
+      - name: Prove one terminal result across real worker interruption
+        working-directory: server
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof_dir="$(mktemp -d "$RUNNER_TEMP/foundry-terminal-restart.XXXXXX")"
+          bundle="$proof_dir/temporal.tgz"
+          curl -fLsS --max-time 60 -o "$bundle" https://github.com/temporalio/cli/releases/download/v1.9.1/temporal_cli_1.9.1_linux_amd64.tar.gz
+          echo "09a0326a51db84d02735e53542b9ebd8c4758daf47482a9ab0abce15844e60d5  $bundle" | sha256sum -c -
+          tar -xzf "$bundle" -C "$proof_dir" temporal
+          "$proof_dir/temporal" server start-dev --ip 127.0.0.1 --headless \
+            --db-filename "$proof_dir/temporal.db" >"$proof_dir/temporal.log" 2>&1 &
+          temporal_pid=$!
+          cleanup() {
+            kill "$temporal_pid" 2>/dev/null || true
+            wait "$temporal_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=false
+          for attempt in $(seq 1 60); do
+            if timeout 1s "$proof_dir/temporal" operator cluster health --address "$TEMPORAL_ADDRESS" >/dev/null 2>&1; then ready=true; break; fi
+            if ! kill -0 "$temporal_pid" 2>/dev/null; then cat "$proof_dir/temporal.log"; exit 1; fi
+            sleep 0.25
+          done
+          test "$ready" = true
+          mkdir -p ../artifacts/foundry-terminal-restart
+          timeout --kill-after=5s 90s node test/aed-foundry-test-terminal.integration.mjs \
+            | tee ../artifacts/foundry-terminal-restart/receipt.json
+      - name: Build both host images and verify Temporal persistence and cutoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -t comind/foundry-ops-569-temporal:ci -f server/Dockerfile.foundry-host-temporal server
+          docker build --platform linux/amd64 -t comind/foundry-ops-569-worker:ci -f server/Dockerfile.foundry-host-worker server
+          bash server/scripts/foundry-host-temporal-container-proof.sh artifacts/foundry-terminal-restart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foundry-test-terminal-restart
+          path: artifacts/foundry-terminal-restart/receipt.json
+          if-no-files-found: error
+          retention-days: 14

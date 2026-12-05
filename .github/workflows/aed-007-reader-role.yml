@@ -6,11 +6,22 @@ on:
       - 'db/migrations/20261105_001_aed_007_reader_role.sql'
       - 'db/verification/20261105_001_aed_007_reader_role.sql'
       - '.github/workflows/aed-007-reader-role.yml'
+      - 'server/scripts/aed_provider_health.py'
+      - 'server/scripts/aed_monitor_store.py'
+      - 'server/test/aed_provider_health_tests/**'
 
 permissions:
   contents: read
 
 jobs:
+  provider-health-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify offline provider health and AED intervention separation
+        run: python3 -B server/test/aed_provider_health_tests/run_tests.py
+
   reader-role:
     runs-on: ubuntu-latest
     timeout-minutes: 8

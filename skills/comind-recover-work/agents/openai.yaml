@@ -1,0 +1,4 @@
+interface:
+  display_name: "CoMind Recover Work"
+  short_description: "Reconcile interrupted CoMind work safely"
+  default_prompt: "Use $comind-recover-work to recover the last verified CoMind development checkpoint."

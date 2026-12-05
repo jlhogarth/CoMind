@@ -12,7 +12,6 @@ permissions:
 
 jobs:
   verify:
-    # Playwright 1.56 browser dependencies support Ubuntu 24.04.
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -49,10 +48,16 @@ jobs:
         run: node test/control-plane.browser.mjs
         env:
           CONTROL_PLANE_BROWSER_SCREENSHOT: artifacts/control-plane-browser.png
+      - name: Test Agent Operations sign-in and authorization UI in Chromium
+        run: node test/agent-operations.browser.mjs
       - name: Test Activity HUD pagination and filters in Chromium
         run: npm run browser-test
         env:
           ACTIVITY_HUD_BROWSER_SCREENSHOT: artifacts/activity-hud-browser.png
+      - name: Test Integrity Console navigation and authority boundaries in Chromium
+        run: node test/integrity-console.browser.mjs
+        env:
+          INTEGRITY_BROWSER_SCREENSHOT: artifacts/integrity-console-browser.png
       - name: Upload Operator Console browser screenshots
         if: success()
         uses: actions/upload-artifact@v4
@@ -61,6 +66,8 @@ jobs:
           path: |
             apps/operator-console/artifacts/control-plane-browser.png
             apps/operator-console/artifacts/activity-hud-browser.png
+            apps/operator-console/artifacts/agent-operations-browser.png
+            apps/operator-console/artifacts/integrity-console-browser.png
           if-no-files-found: error
           retention-days: 7
       - name: Build

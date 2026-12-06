@@ -267,6 +267,36 @@ test('normal HTTP assistant route reaches bounded budget only after RuleBook all
   assert.deepEqual(counters, { token: 1, budget: 1, provider: 0 });
 });
 
+test('default configured HTTP route records failure without provider traffic when funding is unbound', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Unbound funding must not reach the OpenAI API');
+  });
+  const routeQuery = createRouteQuery({
+    message: 'Summarize the accepted project checkpoint.',
+    humanApproved: true,
+  });
+  const checkedControls = [];
+  const terminalStates = [];
+  let budgetReservations = 0;
+  const queryFn = async (text, params) => {
+    if (text.includes('comind_pm.governance_preflight')) checkedControls.push(params[0]);
+    if (text.includes('cm_reserve_paid_provider_execution')) budgetReservations += 1;
+    if (text.includes('WITH terminalized AS (') && text.includes('SET status=$3')) {
+      terminalStates.push(params[2]);
+    }
+    return routeQuery(text, params);
+  };
+
+  const assistantProvider = createConfiguredAssistantProvider({ queryFn });
+  const response = await runRoute(queryFn, assistantProvider);
+
+  assert.equal(response.statusCode, 502);
+  assert.ok(checkedControls.includes('DRULE-C13'));
+  assert.deepEqual(terminalStates, ['failed']);
+  assert.equal(budgetReservations, 0);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
 test('metered quality gate constructs only governed draft, verifier, and repair providers', () => {
   const moduleUrl = new URL('../dist/assistant-provider.js', import.meta.url).href;
   const script = `

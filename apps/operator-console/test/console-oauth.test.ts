@@ -25,7 +25,7 @@ test("return destination rejects stale and external values", () => {
 });
 
 test("an operational case uses the existing hosted callback and restores only a case UUID", () => {
-  const origin = "https://preview.example.com";
+  const origin = "https://comindactivityhudcolab-dycy2ru14-joseph-hogarths-projects.vercel.app";
   const path = "/conversations/cases/550e8400-e29b-41d4-a716-446655440000";
   const url = new URL(operatorOAuthRedirect(origin, path));
   assert.equal(url.origin, origin);

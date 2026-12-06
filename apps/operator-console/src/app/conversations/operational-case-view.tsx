@@ -57,23 +57,11 @@ export function OperationalCaseView({ caseId }: { caseId: string }) {
     };
   }, [caseId]);
 
-  async function signIn() {
-    try {
-      const { error } = await getBrowserSupabaseClient().auth.signInWithOAuth({
-        provider: "google",
-        options: { redirectTo: new URL(window.location.pathname, window.location.origin).href },
-      });
-      if (error) setView({ state: "unavailable" });
-    } catch {
-      setView({ state: "unavailable" });
-    }
-  }
-
   return <main className={styles.replay}>
     <p className={styles.eyebrow}>Protected CoMind Test</p>
     <h1>Scheduler decision review</h1>
     {view.state === "loading" && <p role="status">Opening the Test case…</p>}
-    {view.state === "signed-out" && <button type="button" onClick={() => void signIn()}>Continue with Google</button>}
+    {view.state === "signed-out" && <p>Sign in with the authorized Test account to open this case.</p>}
     {view.state === "forbidden" && <p role="status">This Test case is unavailable to this account.</p>}
     {view.state === "unavailable" && <p role="status">The current Test evidence is unavailable. Reload to try again.</p>}
     {view.state === "ready" && <CaseDetails data={view.data} />}

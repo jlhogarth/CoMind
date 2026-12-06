@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
+import { answerFromBranch, type BranchAnswer } from "@/lib/chist/branch-answer";
 import styles from "../conversation.module.css";
 
 type Match = { conversationId: string; title: string | null; updatedAt: string | null; messageCount: number };
@@ -16,11 +17,60 @@ type Detail = Match & {
   nodes: { nodeId: string; parentId: string | null; role: string | null; messageId: string | null; text: string }[];
 };
 
+type Turn = { question: string; answer: BranchAnswer | null };
+
+function archiveMessageAnchor(nodeId: string) {
+  return "archived-message-" + nodeId;
+}
+
+function BranchContinuation({ detail }: { detail: Detail }) {
+  const [question, setQuestion] = useState("");
+  const [turns, setTurns] = useState<Turn[]>([]);
+
+  function ask(event: FormEvent) {
+    event.preventDefault();
+    const text = question.trim();
+    if (!text) return;
+    const answer = answerFromBranch(text, detail.nodes);
+    setTurns(current => [...current, { question: text, answer }]);
+    setQuestion("");
+  }
+
+  return <section aria-label="Branch continuation">
+    <h3>Ask this branch</h3>
+    <p>Questions use this branch only. Try “What did we decide and why?”</p>
+    <div role="log" aria-label="Branch answers">
+      {turns.map(({ question: asked, answer }, index) => <article key={index}>
+        <h4>{asked}</h4>
+        {answer ? <>
+          <p><strong>Decision</strong></p>
+          <blockquote>{answer.decision.excerpt}</blockquote>
+          <a href={"#" + encodeURIComponent(archiveMessageAnchor(answer.decision.nodeId))}>Open decision source</a>
+          {answer.rationale ? <>
+            <p><strong>Rationale</strong></p>
+            {answer.rationale.excerpt === answer.decision.excerpt
+              ? <p>The decision source also states the rationale.</p>
+              : <blockquote>{answer.rationale.excerpt}</blockquote>}
+            <a href={"#" + encodeURIComponent(archiveMessageAnchor(answer.rationale.nodeId))}>Open rationale source</a>
+          </> : <p>This branch did not state a rationale alongside the decision.</p>}
+        </> : <p>No explicit decision matching this question was found in the selected branch.</p>}
+      </article>)}
+    </div>
+    <form className={styles.testTurnComposer} onSubmit={ask}>
+      <label htmlFor="history-branch-question">Ask about a decision</label>
+      <input id="history-branch-question" value={question} maxLength={300}
+        onChange={event => setQuestion(event.target.value)} />
+      <button type="submit" disabled={!question.trim()}>Ask branch</button>
+    </form>
+  </section>;
+}
+
 export function CertifiedHistory() {
   const [token, setToken] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<Results | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [continuing, setContinuing] = useState(false);
   const [status, setStatus] = useState("Sign in to view the certified native export.");
   const [busy, setBusy] = useState(false);
   const subject = useRef<string | null>(null);
@@ -34,6 +84,7 @@ export function CertifiedHistory() {
       setMatches(null);
       setDetail(null);
       setQuery("");
+      setContinuing(false);
     };
     const { data: { subscription } } = getBrowserSupabaseClient().auth.onAuthStateChange((_event, session) => {
       const user = session?.user.id ?? null;
@@ -71,6 +122,7 @@ export function CertifiedHistory() {
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
+    setContinuing(false);
     try {
       const reply = await fetch("/api/chist/history", {
         method: "POST", cache: "no-store", redirect: "error", signal: controller.signal,
@@ -144,7 +196,11 @@ export function CertifiedHistory() {
           </option>)}
         </select>
       </label>}
-      <ol className={styles.historyMessages}>{detail.nodes.filter(node => node.messageId).map(node => <li key={node.nodeId}>
+      {detail.selectedBranch && !continuing &&
+        <button type="button" disabled={busy} onClick={() => setContinuing(true)}>Continue from this branch</button>}
+      {continuing && <BranchContinuation detail={detail} />}
+      <ol className={styles.historyMessages}>{detail.nodes.filter(node => node.messageId).map(node =>
+        <li key={node.nodeId} id={archiveMessageAnchor(node.nodeId)} tabIndex={-1}>
         <strong>{node.role ?? "Unknown role"}</strong>
         {node.text && <p>{node.text}</p>}
       </li>)}</ol>

@@ -116,7 +116,8 @@ test('funding, revoked or wrong session, shutdown, and bounded retries fail clos
 
 test('coverage result is submitted by exact provider call and turn IDs under a stable idempotency header', async t => {
   const { db, store, loadEvidence } = await fixture(t);
-  const coverage = { ...action, name: 'get_monitor_coverage', arguments: { surface: 'all', detail: 'summary' } };
+  const coverage = { ...action, call_id: 'exec_fixture', name: 'get_monitor_coverage',
+    arguments: { surface: 'all', detail: 'summary' } };
   const requests = [];
   const client = agentsClient({
     apiKey: 'test-only',

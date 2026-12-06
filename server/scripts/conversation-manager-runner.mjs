@@ -10,8 +10,8 @@ const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 const API_DEADLINE_MS = 8_000;
 const MAX_SESSION_SPEND_CENTS = 25;
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const id = (value, prefix) => typeof value === 'string' && value.startsWith(prefix)
-  && /^[a-zA-Z0-9_-]{1,160}$/.test(value);
+const opaqueId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(value);
+const id = (value, prefix) => opaqueId(value) && value.startsWith(prefix);
 
 export const monitorGapFunction = {
   name: 'record_monitor_gap',
@@ -99,8 +99,9 @@ export function agentsClient({ apiKey, fetcher = fetch, signal }) {
 
 function functionActions(session) {
   if (!Array.isArray(session.required_actions)) throw new Error('Invalid provider action inventory.');
+  // The API owns the identifier format. Hosted function calls can use an exec_ identifier.
   return session.required_actions.filter(action => action.type === 'function_call'
-    && id(action.turn_id, 'turn_') && id(action.call_id, 'call_') && typeof action.name === 'string');
+    && opaqueId(action.turn_id) && opaqueId(action.call_id) && typeof action.name === 'string');
 }
 
 function funded(session) {

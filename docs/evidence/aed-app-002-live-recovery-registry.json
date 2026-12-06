@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "observedDate": "2026-11-30",
+  "observedDate": "2026-12-06",
   "authority": "CoMind L4A Development/Test; no Production or paid activation",
   "routes": [
     {
@@ -385,6 +385,28 @@
         "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
         "reason": "Isolated synthetic process proof only; no resident provider trigger or workload identity.",
         "wakeCondition": "Existing runtime owners bind and independently accept their actual Test routes; do not promote from this fixture."
+      }
+    },
+    {
+      "routeId": "openai-agents-comind-manager-test",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/630",
+      "routeState": "unknown_access_blocked",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [],
+      "verifiedAt": "2026-12-06",
+      "limitation": "The Platform Function request and source evidence were independently observed. A hosted application credential, durable consumer and restart receipt are still unverified.",
+      "nextAction": "Commission one enrolled, capped Test session against the dedicated runner and verify the exact tool response, restart and stop.",
+      "lastObservedDate": "2026-12-06",
+      "sourceAccess": "canonical_comind_data",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/630",
+        "reason": "Deployable code does not establish an authorized host or a live provider response.",
+        "wakeCondition": "Scoped Test identities, isolated host, and provider and PostgreSQL readback are available for the same bounded session."
       }
     }
   ],

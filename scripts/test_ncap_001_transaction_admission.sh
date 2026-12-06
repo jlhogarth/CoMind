@@ -37,12 +37,20 @@ for _ in 1 2; do
   psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
     -f "${repository_root}/db/migrations/20261130_003_ncap_test_dispatch_recovery.sql"
 done
+dispatch_verifier="${repository_root}/db/migrations/verify_20261130_004_ncap_dispatch_approval_recheck.sql"
+if previous_dispatch_result=$(psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${dispatch_verifier}" 2>&1); then
+  echo 'NCAP dispatch approval recheck verifier accepted the previous function' >&2
+  exit 1
+fi
+if [[ "${previous_dispatch_result}" != *'NCAP dispatch approval recheck body or security configuration differs from 20261130_004'* ]]; then
+  printf '%s\n' "${previous_dispatch_result}" >&2
+  exit 1
+fi
 for _ in 1 2; do
   psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
     -f "${repository_root}/db/migrations/20261130_004_ncap_dispatch_approval_recheck.sql"
 done
-psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
-  -f "${repository_root}/db/migrations/verify_20261129_002_ncap_dispatch_claim_serialization.sql"
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${dispatch_verifier}"
 
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);

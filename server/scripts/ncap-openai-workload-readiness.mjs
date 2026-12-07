@@ -3,13 +3,13 @@ import OpenAI from 'openai';
 
 const repo = 'jlhogarth/CoMind';
 const ref = 'refs/heads/issue-590-ncap-credit-funding-preflight';
-const workflow = `${repo}/.github/workflows/openai-live-smoke.yml@${ref}`;
+const workflow = `${repo}/.github/workflows/openai-api-key-readiness.yml@${ref}`;
 const audience = 'https://api.openai.com/v1';
 const model = 'gpt-6-luna';
 const tokenExchange = 'https://auth.openai.com/oauth/token';
 const modelMetadata = `${audience}/models/${model}`;
 
-export async function verifyNcapWorkloadIdentity(environment, transport = fetch) {
+export function createNcapWorkloadClient(environment, { transport = fetch, canary = false } = {}) {
   const {
     GITHUB_EVENT_NAME: event,
     GITHUB_REPOSITORY: repository,
@@ -37,11 +37,13 @@ export async function verifyNcapWorkloadIdentity(environment, transport = fetch)
   // SDK auth refresh can repeat a 401 even with maxRetries=0. Count attempted
   // network calls before transport so the first error leaves no replay.
   const sent = new Set();
+  const responseEndpoint = `${audience}/responses`;
   async function fetchOnce(input, init) {
     const request = new Request(input, { ...init, redirect: 'error' });
     const allowed = request.method === 'GET' && request.url === modelMetadata
       || request.method === 'POST' && request.url === tokenExchange
-      || request.method === 'GET' && request.url === identityUrl.href;
+      || request.method === 'GET' && request.url === identityUrl.href
+      || canary && request.method === 'POST' && request.url === responseEndpoint;
     if (!allowed || sent.has(request.url)) {
       throw new Error('NCAP readiness transport denied an unexpected or repeated request');
     }
@@ -49,7 +51,7 @@ export async function verifyNcapWorkloadIdentity(environment, transport = fetch)
     return transport(request);
   }
 
-  const client = new OpenAI({
+  return new OpenAI({
     apiKey: null,
     adminAPIKey: null,
     baseURL: audience,
@@ -77,6 +79,10 @@ export async function verifyNcapWorkloadIdentity(environment, transport = fetch)
       },
     },
   });
+}
+
+export async function verifyNcapWorkloadIdentity(environment, transport = fetch) {
+  const client = createNcapWorkloadClient(environment, { transport });
   const response = await client.models.retrieve(model);
   if (response.id !== model) throw new Error('NCAP Test model identity did not match');
   return response.id;

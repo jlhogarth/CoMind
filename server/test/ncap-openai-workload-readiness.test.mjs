@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyNcapWorkloadIdentity } from '../scripts/ncap-openai-workload-readiness.mjs';
+import { createNcapWorkloadClient, verifyNcapWorkloadIdentity } from '../scripts/ncap-openai-workload-readiness.mjs';
 
 const ref = 'refs/heads/issue-590-ncap-credit-funding-preflight';
 const fixture = {
   GITHUB_EVENT_NAME: 'workflow_dispatch',
   GITHUB_REPOSITORY: 'jlhogarth/CoMind',
   GITHUB_REF: ref,
-  GITHUB_WORKFLOW_REF: `jlhogarth/CoMind/.github/workflows/openai-live-smoke.yml@${ref}`,
+  GITHUB_WORKFLOW_REF: `jlhogarth/CoMind/.github/workflows/openai-api-key-readiness.yml@${ref}`,
   ACTIONS_ID_TOKEN_REQUEST_URL: 'https://pipelines.actions.githubusercontent.com/example?job=synthetic',
   ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'synthetic-request-token',
   OPENAI_IDENTITY_PROVIDER_ID: 'synthetic-provider',
@@ -70,4 +70,20 @@ test('NCAP federation blocks SDK authentication refresh after the first rejectio
   const mock = fakeTransport(401);
   await assert.rejects(verifyNcapWorkloadIdentity(fixture, mock.fetch));
   assert.deepEqual(mock.requests, expectedRequests);
+});
+
+test('NCAP Responses transport permits one request only in explicit canary mode', async () => {
+  const request = { model: 'gpt-6-luna', input: 'Reply with the word READY.' };
+  const read = fakeTransport();
+  await assert.rejects(createNcapWorkloadClient(fixture, { transport: read.fetch }).responses.create(request));
+  assert.deepEqual(read.requests, expectedRequests.slice(0, 2));
+
+  const live = fakeTransport(401);
+  const client = createNcapWorkloadClient(fixture, { transport: live.fetch, canary: true });
+  await assert.rejects(client.responses.create(request));
+  await assert.rejects(client.responses.create(request));
+  assert.deepEqual(live.requests, [
+    ...expectedRequests.slice(0, 2),
+    ['POST', 'https://api.openai.com/v1/responses'],
+  ]);
 });

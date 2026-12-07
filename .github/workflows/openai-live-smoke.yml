@@ -2,23 +2,6 @@ name: Guarded OpenAI Live Smoke
 
 on:
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Verification to perform
-        type: choice
-        default: guarded-smoke
-        options:
-          - guarded-smoke
-          - ncap-federated-readiness
-      identity_provider_id:
-        description: NCAP Test OpenAI workload identity provider ID
-        type: string
-      service_account_id:
-        description: NCAP Test OpenAI service account ID
-        type: string
-      project_id:
-        description: NCAP bounded OpenAI Test project ID
-        type: string
 
 permissions:
   contents: read
@@ -29,7 +12,6 @@ concurrency:
 
 jobs:
   verify:
-    if: inputs.mode != 'ncap-federated-readiness'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -88,35 +70,3 @@ jobs:
           echo "Guarded OpenAI live smoke passed against isolated comind_runtime." >> "${GITHUB_STEP_SUMMARY}"
           echo "Paid smoke bounds: one logical request, zero retries, gpt-6-luna, low reasoning, max 128 output tokens." >> "${GITHUB_STEP_SUMMARY}"
           echo "No live Supabase database was used." >> "${GITHUB_STEP_SUMMARY}"
-
-  ncap-federated-readiness:
-    if: >-
-      inputs.mode == 'ncap-federated-readiness' &&
-      github.repository == 'jlhogarth/CoMind' &&
-      github.ref == 'refs/heads/issue-590-ncap-credit-funding-preflight'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Install locked SDK
-        working-directory: server
-        run: npm ci --ignore-scripts
-      - name: Prove exact NCAP Test workload identity
-        working-directory: server
-        env:
-          OPENAI_IDENTITY_PROVIDER_ID: ${{ inputs.identity_provider_id }}
-          OPENAI_SERVICE_ACCOUNT_ID: ${{ inputs.service_account_id }}
-          OPENAI_NCAP_TEST_PROJECT_ID: ${{ inputs.project_id }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node --test test/ncap-openai-workload-readiness.test.mjs
-          node scripts/ncap-openai-workload-readiness.mjs

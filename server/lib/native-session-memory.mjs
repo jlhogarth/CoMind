@@ -23,7 +23,8 @@ export function sessionRequest(binding, context, model, input) {
       { type: "history", store_id: binding.historyStoreId },
       { type: "programmatic_tool_calling", enabled: false }
     ] },
-    environment: { type: "none" }, stream: true, input
+    // Provider budget is best effort. The caller still owns the pre-dispatch funding gate.
+    spend_control: { limit: 1 }, environment: { type: "none" }, stream: true, input
   };
 }
 

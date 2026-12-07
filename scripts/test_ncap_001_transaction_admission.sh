@@ -52,6 +52,13 @@ for _ in 1 2; do
 done
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${dispatch_verifier}"
 
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+    -f "${repository_root}/db/migrations/20261206_001_ncap_proposal_approver.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
+  -f "${repository_root}/db/migrations/verify_20261206_001_ncap_proposal_approver.sql"
+
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
 DO $$
@@ -59,7 +66,10 @@ DECLARE
   v_project uuid;
   v_org uuid;
   v_person uuid;
+  v_delegate uuid;
   v_capability uuid;
+  v_delegated_capability uuid;
+  v_grant_expiry timestamptz;
   v_provider bigint;
   v_envelope bigint;
   v_binding uuid;
@@ -84,11 +94,19 @@ BEGIN
     VALUES ('ncap.test.cash.'||replace(gen_random_uuid()::text,'-',''),
       'Isolated Test cash approval','admit','paid_api_proposal','C2','moderate',true,'ncap.test')
     RETURNING capability_id INTO v_capability;
+  INSERT INTO comind.cm_actor(org_id,kind,handle,display_name)
+    VALUES(v_org,'person','ncap-ci-delegate-'||gen_random_uuid()::text,'Synthetic NCAP proposal approver')
+    RETURNING actor_id INTO v_delegate;
+  SELECT capability_id INTO STRICT v_delegated_capability FROM comind.cm_foundry_capability
+    WHERE capability_code = 'ncap.test.one_response';
   FOR v_case IN SELECT * FROM (VALUES
     ('race','synthetic-model','group',10.00,6.00,2),
     ('hosted-http','gpt-6-luna','single',0.01,0.01,1),
     ('member-change-race','synthetic-model','single',1.00,1.00,1),
-    ('dispatch-approval','synthetic-model','single',1.00,1.00,1)
+    ('dispatch-approval','synthetic-model','single',1.00,1.00,1),
+    ('delegate-approved','gpt-6-luna','single',0.01,0.01,1),
+    ('delegate-revoked','gpt-6-luna','single',0.01,0.01,1),
+    ('delegate-unbound','gpt-6-luna','single',0.01,0.01,1)
   ) AS cases(name,model,scope_kind,cap,request_cap,request_limit)
   LOOP
     INSERT INTO public.comind_workflow_cost_envelopes
@@ -110,24 +128,31 @@ BEGIN
       VALUES(v_project,'Synthetic NCAP Test','Verify scoped admission',
         '["verify the exact synthetic scope"]'::jsonb,v_provider,v_case.model,
         'https://example.invalid/ncap-fixture',clock_timestamp(),
-        '{"synthetic":true}'::jsonb,0,v_case.cap,v_case.request_limit,1000,1000,2000,0,0,
+        '{"synthetic":true}'::jsonb,0,v_case.cap,v_case.request_limit,1000,
+        CASE WHEN v_case.name LIKE 'delegate-%' THEN 64 ELSE 1000 END,
+        CASE WHEN v_case.name LIKE 'delegate-%' THEN 1064 ELSE 2000 END,0,0,
         '["bounded Test"]'::jsonb,'draft')
       RETURNING proposal_id INTO v_proposal;
     INSERT INTO comind.cm_foundry_authorization_request
       (requesting_actor_id,capability_id,project_id,authority_level,environment,
        target_kind,target_ref,reason,status,expires_at)
-      VALUES(v_person,v_capability,v_project,'C2','isolated','paid_api_proposal',
+      VALUES(v_person,
+        CASE WHEN v_case.name LIKE 'delegate-%' THEN v_delegated_capability ELSE v_capability END,
+        v_project,'C2','isolated','paid_api_proposal',
         v_proposal::text,'Synthetic Test only','approved',clock_timestamp()+interval '1 hour')
       RETURNING authorization_request_id INTO v_request;
     INSERT INTO comind.cm_foundry_authorization_decision
       (authorization_request_id,decision,decided_by_actor_id,decision_basis,effective_until)
-      VALUES(v_request,'approved',v_person,'Synthetic bounded approval',clock_timestamp()+interval '1 hour')
+      VALUES(v_request,'approved',
+        CASE WHEN v_case.name LIKE 'delegate-%' THEN v_delegate ELSE v_person END,
+        'Synthetic bounded approval',clock_timestamp()+interval '1 hour')
       RETURNING authorization_decision_id INTO v_decision;
     UPDATE comind.cm_paid_api_access_proposal SET
       proposal_status='approved',authorization_request_id=v_request,
       authorization_decision_id=v_decision,approved_at=clock_timestamp(),
       approval_expires_at=clock_timestamp()+CASE WHEN v_case.name='dispatch-approval'
-        THEN interval '10 seconds' ELSE interval '1 hour' END,
+        THEN interval '10 seconds' WHEN v_case.name LIKE 'delegate-%'
+        THEN interval '15 minutes' ELSE interval '1 hour' END,
       approval_source_system='synthetic_ci',approval_source_ref='ncap-ci'
       WHERE proposal_id=v_proposal;
     INSERT INTO comind.cm_ncap_test_control
@@ -137,6 +162,12 @@ BEGIN
       VALUES(v_proposal,v_binding,v_decision,v_case.scope_kind,'cash',
        'synthetic-org','synthetic-project',v_case.request_cap,v_case.request_limit,
        clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes');
+    IF v_case.name IN ('delegate-approved', 'delegate-revoked') THEN
+      v_grant_expiry := clock_timestamp()+interval '20 minutes';
+      INSERT INTO comind.cm_ncap_test_proposal_approver
+        (proposal_id,approver_actor_id,authority_ref,expires_at)
+      VALUES (v_proposal,v_delegate,'synthetic-ncap-ci',v_grant_expiry);
+    END IF;
     INSERT INTO public.ncap_ci_fixture VALUES(v_case.name,v_proposal);
   END LOOP;
   SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'race';
@@ -223,6 +254,46 @@ BEGIN
     RAISE EXCEPTION 'Denied dispatch changed claim state or released reserved exposure';
   END IF;
   RAISE NOTICE 'NCAP denied dispatch after owner loss or approval expiry and retained the reservation';
+
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'delegate-approved';
+  v_denied := false;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('1',64),'responses.create','verifier','gpt-6-luna',
+      0.000132,1000,64,0,'synthetic-org','synthetic-project');
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'Exact current human Test cash approval is missing' THEN RAISE; END IF;
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'Delegated approval allowed a quality-gate request'; END IF;
+  SELECT * INTO STRICT v_dispatch FROM comind.cm_ncap_admit_test_request(v_proposal,
+    'sha256:'||repeat('2',64),'responses.create','root','gpt-6-luna',
+    0.000132,1000,64,0,'synthetic-org','synthetic-project');
+  IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) IS DISTINCT FROM true
+    OR EXISTS (SELECT 1 FROM comind.cm_org_member WHERE org_id=v_org AND actor_id=v_delegate) THEN
+    RAISE EXCEPTION 'Test proposal binding could not dispatch without organization membership';
+  END IF;
+
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'delegate-revoked';
+  SELECT * INTO STRICT v_dispatch FROM comind.cm_ncap_admit_test_request(v_proposal,
+    'sha256:'||repeat('3',64),'responses.create','root','gpt-6-luna',
+    0.000132,1000,64,0,'synthetic-org','synthetic-project');
+  UPDATE comind.cm_ncap_test_proposal_approver SET revoked_at=clock_timestamp() WHERE proposal_id=v_proposal;
+  IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Test proposal binding dispatched after revocation';
+  END IF;
+
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'delegate-unbound';
+  v_denied := false;
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('4',64),'responses.create','root','gpt-6-luna',
+      0.000132,1000,64,0,'synthetic-org','synthetic-project');
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'Exact current human Test cash approval is missing' THEN RAISE; END IF;
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'Test proposal binding crossed to another proposal'; END IF;
 
   SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'member-change-race';
   PERFORM comind.cm_ncap_admit_test_request(v_proposal,

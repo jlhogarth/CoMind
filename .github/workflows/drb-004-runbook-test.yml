@@ -3,13 +3,18 @@ on:
   schedule:
     - cron: '7 9 * * 1'
       timezone: America/Indiana/Indianapolis
+  push:
+    branches: [main]
+    paths: ['scripts/pro_terms/**', '.github/workflows/drb-004-runbook-test.yml']
+  pull_request:
+    paths: ['scripts/pro_terms/**', '.github/workflows/drb-004-runbook-test.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: drb-004-test-runbook
+  group: drb-004-test-runbook${{ github.event_name == 'pull_request' && github.ref || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -50,3 +55,52 @@ jobs:
           DRB_RUNBOOK_DATABASE_URL: ${{ secrets.DRB_RUNBOOK_DATABASE_URL }}
           DRB_RUNBOOK_DATABASE_CA: ${{ secrets.DRB_RUNBOOK_DATABASE_CA }}
         run: node dist/runbook/lifecycle-once.js
+
+  pro-terms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s scripts/pro_terms
+      - name: Compare official Pro terms
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/pro_terms/watch.py prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-pro-terms-${{ github.run_attempt }}
+          path: |
+            snapshot.json
+            report.json
+          retention-days: 90
+          if-no-files-found: error
+
+  publish-pro-terms:
+    needs: pro-terms
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/pro_terms
+      - uses: actions/download-artifact@v4
+        with:
+          name: official-pro-terms-${{ github.run_attempt }}
+      - name: Notify and advance the verified observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/pro_terms/watch.py publish

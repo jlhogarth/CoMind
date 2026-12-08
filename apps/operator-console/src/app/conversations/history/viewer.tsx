@@ -38,12 +38,12 @@ function BranchContinuation({ detail }: { detail: Detail }) {
 
   return <section aria-label="Branch continuation">
     <h3>Ask this branch</h3>
-    <p>Questions use this branch only. Try “What did we decide and why?”</p>
+    <p>Answers cite explicit choices in owner messages on this branch. Governed approvals are recorded separately. Try “What did we decide and why?”</p>
     <div role="log" aria-label="Branch answers">
       {turns.map(({ question: asked, answer }, index) => <article key={index}>
         <h4>{asked}</h4>
         {answer ? <>
-          <p><strong>Decision</strong></p>
+          <p><strong>Archived owner statement</strong></p>
           <blockquote>{answer.decision.excerpt}</blockquote>
           <a href={"#" + encodeURIComponent(archiveMessageAnchor(answer.decision.nodeId))}>Open decision source</a>
           {answer.rationale ? <>
@@ -53,7 +53,7 @@ function BranchContinuation({ detail }: { detail: Detail }) {
               : <blockquote>{answer.rationale.excerpt}</blockquote>}
             <a href={"#" + encodeURIComponent(archiveMessageAnchor(answer.rationale.nodeId))}>Open rationale source</a>
           </> : <p>This branch did not state a rationale alongside the decision.</p>}
-        </> : <p>No explicit decision matching this question was found in the selected branch.</p>}
+        </> : <p>No explicit owner decision matching this question was found in the selected branch.</p>}
       </article>)}
     </div>
     <form className={styles.testTurnComposer} onSubmit={ask}>

@@ -12,49 +12,89 @@ export type BranchAnswer = {
   rationale: Citation | null;
 };
 
-const decisionCue = /\b(?:we (?:decided|agreed|chose|selected|approved|settled on)|i (?:decided|agreed|chose|selected|approved)|the (?:decision|choice) (?:is|was)|(?:final )?decision\s*:)/i;
-const rationaleCue = /\b(?:because\b|(?:rationale|reason|why)\s*:)/i;
+// read_history delivers one authorized path in ancestor-to-leaf order.
+// These excerpts are conversational evidence. They cannot create or verify
+// a comind_pm.pm_decision_records entry or establish signing authority.
+const commitment = /^(?:(?:i|we) (?:approved?|decided|agreed|chose|selected|rejected|declined|settled on)|the (?:decision|choice) (?:is|was)|(?:final )?decision\s*:)\s+(.+)/i;
+const replacement = /^(?:i|we) replace (.+?) with (.+)/i;
+const withdrawal = /^(?:i|we) (?:(?:withdraw|revoke|rescind) (?:the |my |our )?(?:approval|decision)(?: for| of| to)?|no longer approve) (.+)/i;
+const unresolved = /^(?:(?:that )?(?:we |i )?(?:would|could|should consider|may)|tbd|undecided|unknown|pending|to be (?:decided|determined))\b/i;
+const uncertain = /[?]|\b(?:if|unless|whether|hypothetically|might|maybe|subject to|pending approval)\b/i;
+const inlineReason = /\bbecause\s+(?=\S)/i;
+const reasonLine = /^(?:because\s+|(?:rationale|reason|why)\s*:\s*)\S/i;
 const genericWords = new Set(
-  "about and are branch can choice chosen conversation decide decided decision did does for from give have how made on our please tell that the this was were what which why with would you".split(" "),
+  "about and are branch can choice chosen conversation decide decided decision decisions did does for from give have how made most latest current on our please tell that the this was were what which why with would you approve approved approval".split(" "),
 );
 
-function questionTerms(question: string): string[] {
-  return [...new Set((question.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+function terms(text: string): string[] {
+  return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
     .filter(word => word.length >= 3 && !genericWords.has(word)))];
 }
 
+// Empty entries preserve boundaries so a rationale cannot cross a quoted
+// message or code sample. Strip entire quoted lines before sentence splitting.
 function messageLines(text: string): string[] {
-  return text.replace(/```[\s\S]*?(?:```|$)/g, "")
-    .split(/\n+|(?<=[.!?])\s+/)
-    .map(line => line.trim())
-    .filter(line => line && !line.startsWith(">"));
+  const lines: string[] = [];
+  let fence = "";
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const marker = /^(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && marker === line) fence = "";
+      lines.push("");
+    } else if (marker || line.startsWith(">") || /^(?: {4}|\t)/.test(raw)) {
+      fence = marker ?? "";
+      lines.push("");
+    } else {
+      lines.push(...line.split(/(?<=[.!?])\s+/));
+    }
+  }
+  return lines;
+}
+
+function subjectKey(text: string): string {
+  return text.toLowerCase().split(/\bbecause\b/)[0].trim()
+    .replace(/^(?:to |the |a |an )+/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 export function answerFromBranch(question: string, nodes: readonly BranchMessage[]): BranchAnswer | null {
-  const terms = questionTerms(question);
-  let best: { answer: BranchAnswer; matches: number; owner: boolean } | null = null;
-
+  // This projection contains neither ledger records nor point-in-time snapshots.
+  if (!question.trim() || /\b(?:signed|governed|binding authority|authoritative|ledger|as of|before|originally|first|at the time)\b/i.test(question)) return null;
+  const requested = terms(question);
+  const specific = requested.filter(term => !["plan", "option", "approach", "proposal"].includes(term));
+  const topics = specific.length ? specific : requested;
+  const active = new Map<string, { topics: Set<string>; answer: BranchAnswer }>();
   for (const node of nodes) {
-    if (!node.messageId || (node.role !== "user" && node.role !== "assistant")) continue;
+    if (!node.messageId || node.role !== "user") continue;
     const lines = messageLines(node.text);
     for (const [index, line] of lines.entries()) {
-      if (!decisionCue.test(line) || line.endsWith("?")) continue;
-      const next = lines[index + 1];
-      const reason = rationaleCue.test(line) ? line : next && rationaleCue.test(next) && !decisionCue.test(next) ? next : null;
-      const evidence = new Set(((line + " " + (reason ?? "")).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []));
-      const matches = terms.filter(term => evidence.has(term)).length;
-      if (terms.length && matches === 0) continue;
-      const owner = node.role === "user";
-      if (best && (best.matches > matches || (best.matches === matches && best.owner && !owner))) continue;
-      best = {
+      if (uncertain.test(line)) continue;
+      const withdrawn = withdrawal.exec(line);
+      if (withdrawn) {
+        active.delete(subjectKey(withdrawn[1]));
+        continue;
+      }
+      const revised = replacement.exec(line);
+      const choice = revised?.[2] ?? commitment.exec(line)?.[1];
+      if (!choice || unresolved.test(choice)) continue;
+      const key = subjectKey(choice);
+      if (!key) continue;
+      if (revised) active.delete(subjectKey(revised[1]));
+      const next = lines[index + 1] ?? "";
+      const reason = inlineReason.test(line) ? line : reasonLine.test(next) && !uncertain.test(next) ? next : null;
+      // Refresh insertion order even when an owner re-approves an older choice.
+      active.delete(key);
+      active.set(key, {
+        topics: new Set(terms((revised ? revised[1] + " " + choice : choice).split(inlineReason)[0])),
         answer: {
           decision: { nodeId: node.nodeId, excerpt: line },
           rationale: reason ? { nodeId: node.nodeId, excerpt: reason } : null,
         },
-        matches,
-        owner,
-      };
+      });
     }
   }
-  return best?.answer ?? null;
+  for (const candidate of [...active.values()].reverse()) {
+    if (!topics.length || topics.some(term => candidate.topics.has(term))) return candidate.answer;
+  }
+  return null;
 }

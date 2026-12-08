@@ -20,6 +20,8 @@ on:
       - 'server/scripts/ncap-test-dispatch-race.mjs'
       - 'server/scripts/ncap-recover-test-settlements.mjs'
       - 'server/scripts/ncap-test-hosted-http.mjs'
+      - 'db/migrations/20261208_001_ncap_memory_pair.sql'
+      - 'db/migrations/verify_20261208_001_ncap_memory_pair.sql'
       - 'scripts/test_ncap_001_transaction_admission.sh'
       - 'server/src/routes/assistant.ts'
       - 'server/test/assistant-routes.test.mjs'

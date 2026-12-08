@@ -59,6 +59,11 @@ done
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 \
   -f "${repository_root}/db/migrations/verify_20261206_001_ncap_proposal_approver.sql"
 
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/20261208_001_ncap_memory_pair.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/verify_20261208_001_ncap_memory_pair.sql"
+
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
 DO $$
@@ -104,6 +109,7 @@ BEGIN
     ('hosted-http','gpt-6-luna','single',0.01,0.01,1),
     ('member-change-race','synthetic-model','single',1.00,1.00,1),
     ('dispatch-approval','synthetic-model','single',1.00,1.00,1),
+    ('delegate-memory','gpt-6-luna','group',1.00,0.50,2),
     ('delegate-approved','gpt-6-luna','single',0.01,0.01,1),
     ('delegate-revoked','gpt-6-luna','single',0.01,0.01,1),
     ('delegate-unbound','gpt-6-luna','single',0.01,0.01,1)
@@ -130,14 +136,14 @@ BEGIN
         'https://example.invalid/ncap-fixture',clock_timestamp(),
         '{"synthetic":true}'::jsonb,0,v_case.cap,v_case.request_limit,1000,
         CASE WHEN v_case.name LIKE 'delegate-%' THEN 64 ELSE 1000 END,
-        CASE WHEN v_case.name LIKE 'delegate-%' THEN 1064 ELSE 2000 END,0,0,
+        CASE WHEN v_case.name LIKE 'delegate-%' THEN 1064 ELSE 2000 END,CASE WHEN v_case.name='delegate-memory' THEN 4 ELSE 0 END,0,
         '["bounded Test"]'::jsonb,'draft')
       RETURNING proposal_id INTO v_proposal;
     INSERT INTO comind.cm_foundry_authorization_request
       (requesting_actor_id,capability_id,project_id,authority_level,environment,
        target_kind,target_ref,reason,status,expires_at)
       VALUES(v_person,
-        CASE WHEN v_case.name LIKE 'delegate-%' THEN v_delegated_capability ELSE v_capability END,
+        CASE WHEN v_case.name='delegate-memory' THEN (SELECT capability_id FROM comind.cm_foundry_capability WHERE capability_code='ncap.test.memory_pair') WHEN v_case.name LIKE 'delegate-%' THEN v_delegated_capability ELSE v_capability END,
         v_project,'C2','isolated','paid_api_proposal',
         v_proposal::text,'Synthetic Test only','approved',clock_timestamp()+interval '1 hour')
       RETURNING authorization_request_id INTO v_request;
@@ -160,9 +166,9 @@ BEGIN
        api_organization_id,api_project_id,max_request_usd,max_parallel,
        starts_at,expires_at)
       VALUES(v_proposal,v_binding,v_decision,v_case.scope_kind,'cash',
-       'synthetic-org','synthetic-project',v_case.request_cap,v_case.request_limit,
+       'synthetic-org','synthetic-project',v_case.request_cap,CASE WHEN v_case.name='delegate-memory' THEN 1 ELSE v_case.request_limit END,
        clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes');
-    IF v_case.name IN ('delegate-approved', 'delegate-revoked') THEN
+    IF v_case.name IN ('delegate-approved', 'delegate-revoked', 'delegate-memory') THEN
       v_grant_expiry := clock_timestamp()+interval '20 minutes';
       INSERT INTO comind.cm_ncap_test_proposal_approver
         (proposal_id,approver_actor_id,authority_ref,expires_at)
@@ -255,6 +261,21 @@ BEGIN
   END IF;
   RAISE NOTICE 'NCAP denied dispatch after owner loss or approval expiry and retained the reservation';
 
+  SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name='delegate-memory';
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('a',64),'responses.create','root','gpt-6-luna',
+      0.50,1000,64,0,'synthetic-org','synthetic-project');
+    RAISE EXCEPTION 'Memory grant allowed Responses API';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Exact current human Test cash approval is missing' THEN RAISE; END IF;
+  END;
+  SELECT * INTO STRICT v_dispatch FROM comind.cm_ncap_admit_test_request(v_proposal,
+    'sha256:'||repeat('b6',32),'agents.sessions.create','root','gpt-6-luna',
+    0.50,1000,64,2,'synthetic-org','synthetic-project');
+  IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'Memory Test dispatch was denied';
+  END IF;
   SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name = 'delegate-approved';
   v_denied := false;
   BEGIN

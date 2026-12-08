@@ -68,5 +68,5 @@ const past = owner("past", "We approved a staged rollout because capacity is lim
 check("original keyword-rich contradictory recap", [past, recap], rollout, past, past.text);
 check("withdrawn old choice cannot reappear after replacement", [older, replacement,
   owner("stop", "I revoke approval for a pilot.")], rollout, null);
-check("unresolved decision label", [owner("tbd", "Decision: TBD.")], ask, null);
+check("unresolved decision label", [owner("pending", "Decision: Undecided.")], ask, null);
 check("no longer approved", [older, owner("stop", "I no longer approve the staged rollout plan.")], rollout, null);

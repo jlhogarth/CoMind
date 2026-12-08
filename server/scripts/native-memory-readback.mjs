@@ -1,5 +1,6 @@
 // Read an enrolled synthetic Test source by its provider reference. No model calls.
 import { verifyOriginal } from "../lib/native-session-memory.mjs";
+import { verifyRecall } from "../lib/native-session-recall.mjs";
 import { createHash } from "node:crypto";
 
 const projectId = "proj_tfOEmAph5NxtoQSFYytn2QBa";
@@ -10,7 +11,9 @@ function required(name) {
 }
 
 async function main() {
-  const [session_id, item_id] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  if (![2, 4].includes(args.length)) throw new Error("Supply source session/item and optionally recall session/user item");
+  const [session_id, item_id, recallSession, recallUserItem] = args;
   if (!session_id || !item_id) throw new Error("Expected source session ID and item ID");
   const token = required("OPENAI_API_KEY");
   const ownerId = required("COMIND_TEST_OWNER_ID");
@@ -27,6 +30,12 @@ async function main() {
     if (!response.ok) throw new Error("Agents API returned HTTP " + response.status);
     return response.json();
   };
+  if (recallSession) {
+    const result = await verifyRecall(binding, { ownerId, projectId },
+      { session_id, item_id, recall_user_item_id: recallUserItem }, recallSession, read);
+    console.log(JSON.stringify(result));
+    return;
+  }
   const source = await verifyOriginal(binding, { ownerId, projectId }, { session_id, item_id }, read);
   const digest = createHash("sha256").update(JSON.stringify(source.content)).digest("hex");
   console.log(JSON.stringify({ projectId, sessionId: source.sessionId, itemId: source.itemId, contentSha256: digest }));

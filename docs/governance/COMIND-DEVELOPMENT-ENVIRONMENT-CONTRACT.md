@@ -137,6 +137,12 @@ When terminal handoff is unavoidable, the lane must state the exact reason it co
 
 This rule does not authorize bypassing credentials, MFA, Production gates, financial approvals, destructive-operation gates, legal or corporate approvals, publication gates, or any other mandatory human boundary. It changes execution preference and operator-friction handling only. It does not expand L4A authority.
 
+## Operator sign-in for Development and Test
+
+Apply this rule across CoMind Development and Test. Complete authorized work using approved connectors, scoped service identities, existing authenticated sessions, and authorized runners. Prepare acceptance on a route where Joseph already has authenticated access. Keep physical-device participation focused on the product behavior being verified.
+
+When a platform requires a fresh human sign-in, first check whether an approved session or supported alternative can satisfy the same acceptance criteria. If none can, record the exact gate and the last verified result. If Joseph has made no manual sign-in a condition of authorization, pause the dependent work until a compliant route is available or Joseph changes the condition. Preserve required MFA, access controls, credential custody, and approval boundaries.
+
 ## L4A Bounded Autonomous Development Authority
 
 Joseph's standing L4A Bounded Autonomous Development Authority is part of this contract when a durable granted authorization is present in the canonical CoMind evidence system. L4A permits autonomous non-Production development, recovery, issue/branch/PR progression, qualifying merge, evidence capture, and dependency-valid continuation without routine human approval.

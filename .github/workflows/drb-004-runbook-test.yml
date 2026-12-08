@@ -71,6 +71,9 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m unittest discover -s scripts/pro_terms
+      - name: Exercise the local reviewer on a synthetic Pro change
+        if: github.event_name == 'pull_request'
+        run: python scripts/pro_terms/check_reviewer.py
       - name: Compare official Pro terms
         env:
           GH_TOKEN: ${{ github.token }}

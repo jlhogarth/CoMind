@@ -24,3 +24,37 @@ export const operationalCaseSchema = z.strictObject({
 });
 
 export type OperationalCase = z.infer<typeof operationalCaseSchema>;
+
+export function operationalReviewEnabled() {
+  return operationalCaseEnabled() && process.env.GER_006_OPERATIONAL_TEST_REVIEW === "enabled";
+}
+
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const reviewSource = {
+  sourceDigest: digest,
+  sourceRevision: z.string().regex(/^[0-9a-f]{40}$/),
+};
+
+export const operationalDisposition = z.enum(["revise", "defer"]);
+export const operationalReviewRequest = z.strictObject({
+  caseDigest: digest,
+  sourceDigest: digest,
+  disposition: operationalDisposition,
+});
+export const operationalReviewSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("held"), ...reviewSource }),
+  z.strictObject({ state: z.literal("ready"), ...reviewSource }),
+  z.strictObject({
+    state: z.literal("signed"), ...reviewSource,
+    receiptId: z.uuid(),
+    receiptDigest: digest,
+    disposition: operationalDisposition,
+    decidedAt: z.iso.datetime({ offset: true }),
+  }),
+]);
+export type OperationalReview = z.infer<typeof operationalReviewSchema>;
+
+export const operationalCaseViewSchema = operationalCaseSchema.extend({
+  review: operationalReviewSchema.optional(),
+});
+export type OperationalCaseViewData = z.infer<typeof operationalCaseViewSchema>;

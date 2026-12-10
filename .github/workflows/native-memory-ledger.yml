@@ -62,7 +62,12 @@ jobs:
               text=True, capture_output=True, timeout=35
           )
           if result.returncode:
-              raise SystemExit("Test ledger TLS or read-only query failed")
+              categories = ("certificate verify failed", "does not match host", "authentication failed",
+                            "permission denied", "timeout", "could not translate", "connection refused",
+                            "tenant or user not found", "does not exist", "syntax error", "network is unreachable",
+                            "root certificate file", "unsupported", "server closed", "circuit breaker")
+              reason = next((key for key in categories if key in result.stderr.lower()), "unclassified")
+              raise SystemExit(f"Test ledger connection or query failed ({reason})")
           matched, current, claims, receipts, grants = result.stdout.strip().split("|")
           if matched != "t" or grants != "t":
               raise SystemExit("Test proposal or execution privileges did not match")

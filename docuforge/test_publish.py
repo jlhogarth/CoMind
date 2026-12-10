@@ -116,6 +116,49 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(replay["receipt_readback"]["sha256"], result["receipt_readback"]["sha256"])
         self.prepare.assert_not_called()
 
+    def interrupt_receipt(self, after_create):
+        pid = os.fork()
+        if pid == 0:
+            create = self.drive.create
+
+            def interrupt(file_id, *args):
+                if file_id != "fixture-id-2":
+                    return create(file_id, *args)
+                if after_create:
+                    create(file_id, *args)
+                os._exit(71)
+
+            self.drive.create = interrupt
+            self.run_request()
+            os._exit(72)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 71)
+        self.assertEqual(self.read_events()[-1]["stage"], "receipt_pending")
+
+    def test_receipt_lost_ack_reuses_original_bytes(self):
+        self.interrupt_receipt(True)
+        original = (self.root / "fixture-id-2").read_bytes()
+        with patch.object(self.drive, "create", side_effect=AssertionError("duplicate")):
+            resumed = self.run_request()
+            replay = self.run_request()
+        self.assertEqual(resumed["receipt_readback"]["sha256"], digest(original))
+        self.assertEqual(resumed["manifest"], replay["manifest"])
+        self.assertEqual((self.root / "reserve").read_text().splitlines(), ["reserve"])
+
+    def test_corrupt_pending_receipt_cannot_be_published(self):
+        self.interrupt_receipt(False)
+        with closing(open_state(self.db)) as conn:
+            original = json.loads(conn.execute("SELECT receipt FROM request").fetchone()[0])
+            for field, value in (("file_id", "wrong-id"), ("readback_sha256", "a" * 64)):
+                with self.subTest(field=field):
+                    changed = json.loads(json.dumps(original))
+                    changed["artifacts"][0]["drive"][field] = value
+                    conn.execute("UPDATE request SET receipt=?", ((json.dumps(changed, indent=2, sort_keys=True) + "\n").encode(),))
+                    conn.commit()
+                    with self.assertRaisesRegex(PublicationError, "receipt differs"):
+                        self.run_request()
+                    self.assertIsNone(self.drive.metadata("fixture-id-2"))
+
     def test_tampering_is_a_block_and_never_creates_replacement(self):
         self.run_request()
         (self.root / "fixture-id-0").write_bytes(b"synthetic WORD")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 from contextlib import closing
 from datetime import datetime, timezone
 import fcntl
@@ -203,6 +204,27 @@ def upload_and_read(drive, file_id, name, mime, folder, payload, *, already_veri
                       "bytes": len(received), "authenticated": True, "retrieved_utc": utc()}
 
 
+def receipt_bytes(manifest):
+    return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+
+
+def verify_saved_receipt(payload, verified):
+    """Reconstruct the saved receipt against fresh authenticated readbacks."""
+    expected = deepcopy(verified)
+    try:
+        saved = json.loads(payload)
+        for prior, current in zip(saved["artifacts"], expected["artifacts"], strict=True):
+            # The provider read is repeated. Preserve only its original timestamp.
+            stamp = prior["drive"]["retrieved_utc"]
+            if datetime.fromisoformat(stamp).tzinfo is None:
+                raise ValueError
+            current["drive"]["retrieved_utc"] = stamp
+        if receipt_bytes(expected) != payload:
+            raise ValueError
+    except (ValueError, TypeError, KeyError) as error:
+        raise PublicationError("Saved receipt differs from verified publication") from error
+
+
 def publish(connection, drive, source_bytes, request_id, folder, engine="soffice"):
     if not REQUEST_ID.fullmatch(request_id) or not FILE_ID.fullmatch(folder):
         raise PublicationError("Request ID or approved folder ID has an invalid format")
@@ -269,9 +291,12 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
         receipt_name = f"{key}_{request_id}_receipt.json"
         receipt_payload = state["receipt"]
         if receipt_payload is None:
-            receipt_payload = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+            receipt_payload = receipt_bytes(manifest)
             connection.execute("UPDATE request SET receipt = ? WHERE id = ?", (receipt_payload, request_id))
             connection.commit()
+        else:
+            phase = "receipt_reconciliation"
+            verify_saved_receipt(receipt_payload, manifest)
         phase = "receipt_readback"
         already_verified = connection.execute(
             "SELECT 1 FROM event WHERE request_id=? AND stage='verified' LIMIT 1",

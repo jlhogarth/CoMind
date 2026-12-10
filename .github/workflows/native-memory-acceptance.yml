@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pair:
-    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Reconcile the existing seed before the single blind recall for issue 632'
+    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Reconcile existing Test recall and verify source without dispatch for issue 632'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -45,10 +45,10 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           github-token: ${{ github.token }}
-          run-id: 48625890138
+          run-id: 48626132546
           name: native-memory-632-evidence
           path: ~/.local/state/comind/d32a3495-6741-4bf1-b025-4d127f51a7a9
-      - name: Resume after the existing seed and verify receipts
+      - name: Read existing recall and verify receipts
         working-directory: server
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -59,15 +59,9 @@ jobs:
             echo "Phase $1"
             node scripts/native-memory-pair.mjs "$1"
           }
-          run_phase settle-seed
-          run_phase recall
           run_phase settle-recall
-          if run_phase verify; then
-            run_phase cleanup
-          else
-            run_phase cleanup
-            exit 1
-          fi
+          run_phase verify
+          run_phase cleanup
       - name: Preserve isolated synthetic evidence for reconciliation
         if: always()
         uses: actions/upload-artifact@v4

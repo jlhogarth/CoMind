@@ -175,7 +175,9 @@ async function receipt(phase) {
     console.log(phase, 'turns', turns.data.length, turns.data.map(item => item.status));
     assert.ok(turns.data.length <= 1);
     turn = turns.data[0];
-    if (turn && !['queued','in_progress','running','pending'].includes(turn.status)) break;
+    if (turn?.status==='completed' && !Number.isSafeInteger(turn.usage?.total_tokens)) {
+      console.log('Waiting for usage fields',Object.keys(turn.usage??{}));
+    } else if (turn && !['queued','in_progress','running','pending'].includes(turn.status)) break;
     await new Promise(resolve => setTimeout(resolve, 2000));
   }
   assert.ok(turn);
@@ -334,6 +336,7 @@ async function main() {
           const page=await api('/sessions/'+session.id+'/items?order=asc&limit=100');
           assert.equal(page.has_more,false);
           transcripts[phase]=page.data;
+          console.log(phase, page.data.map(i=>[i.type,i.role,i.name,i.status]));
         }
         state.recallFailure={observedAt:new Date().toISOString(),transcripts};
         await save();

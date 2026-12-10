@@ -49,6 +49,9 @@ async function connect() {
   assert.equal(url.username, 'postgres.sbgfuanxiqepcoboxzcl');
   assert.equal(url.pathname, '/postgres');
   url.search = '?sslmode=verify-full';
+  if (process.env.PGSSLROOTCERT) {
+    url.searchParams.set('sslrootcert', process.env.PGSSLROOTCERT);
+  }
   const {default: pg} = await import('pg');
   pool = new pg.Pool({connectionString:url.href, max:1});
 }

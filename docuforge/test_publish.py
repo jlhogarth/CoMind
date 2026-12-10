@@ -1,5 +1,6 @@
 """Recovery regressions, including an abrupt process exit after a successful create."""
 from contextlib import closing
+from uuid import uuid4
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ from unittest.mock import patch
 from drive import FOLDER_MIME, PublicationError
 from live_interruption_test import run as run_live
 from manifest import build_manifest
-from publish import (development_provenance, events, open_state, publish,
+from publish import (digest, review_binding, development_provenance, events, open_state, publish,
                      runbook_events, toolchain_versions, work_key)
 
 FOLDER = "private_test_folder"
@@ -169,6 +170,52 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(result["resume_verified"])
         self.assertEqual([file["count"] for file in result["files"]], [1, 1, 1])
         self.assertEqual((self.root / "reserve").read_text().splitlines(), ["reserve"])
+
+
+    def test_reviewed_lane_resumes_with_bound_receipt(self):
+        review = {"case_id": str(uuid4()), "receipt_id": str(uuid4()),
+                  "source_receipt_id": str(uuid4()), "case_digest": digest(b"case"),
+                  "receipt_digest": digest(b"event"), "source_digest": digest(b"source"),
+                  "source_revision": "b" * 40, "authority_ref": "fixture-only",
+                  "decided_at": "2026-12-01T12:00:00Z", "disposition": "revise"}
+        source = json.dumps({"signed_review": review}).encode()
+        with patch.dict(os.environ, {"DFG_WORK_KEY": "DFG-003"}, clear=True):
+            with self.assertRaisesRegex(PublicationError, "runner pin"):
+                self.run_request(source)
+            os.environ["DFG_REVIEWED_SOURCE_SHA256"] = digest(source)
+            with self.assertRaisesRegex(PublicationError, "runner pin"):
+                self.run_request(source + b" ")
+            self.assertEqual(review_binding(source), review)
+            self.assertFalse((self.root / "reserve").exists())
+
+            def reviewed_pair(*args):
+                manifest, artifacts = prepared(*args)
+                manifest.update(signed_review=review, request_id=REQUEST,
+                                sources=[{"ref": "request-source", "sha256": digest(source)}])
+                return manifest, artifacts
+
+            self.prepare.side_effect = reviewed_pair
+            folder = self.root / "private_state"
+            with patch("live_interruption_test.Drive", return_value=self.drive):
+                result = run_live(source, REQUEST, FOLDER, folder, "fixture-token")
+            self.assertEqual(result["files"][2]["name"], f"DFG-003_{REQUEST}_receipt.json")
+            receipt = json.loads((self.root / result["files"][2]["id"]).read_bytes())
+            self.assertEqual(receipt["signed_review"], review)
+            with closing(open_state(folder / "publisher.sqlite3")) as conn:
+                receipt["signed_review"]["disposition"] = "defer"
+                conn.execute("UPDATE request SET receipt=?", (json.dumps(receipt).encode(),))
+                conn.commit()
+                with self.assertRaisesRegex(PublicationError, "differs"):
+                    publish(conn, self.drive, source, REQUEST, FOLDER)
+
+    def test_review_requires_complete_pinned_evidence(self):
+        for data in ({}, {"signed_review": None}, {"signed_review": {"disposition": "revise"}}):
+            source = json.dumps(data).encode()
+            with patch.dict(os.environ, {"DFG_WORK_KEY": "DFG-003",
+                                         "DFG_REVIEWED_SOURCE_SHA256": digest(source)}):
+                with self.assertRaisesRegex(PublicationError, "Invalid signed"):
+                    self.run_request(source)
+        self.assertFalse((self.root / "reserve").exists())
 
 
 class ToolchainTests(unittest.TestCase):

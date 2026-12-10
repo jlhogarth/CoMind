@@ -13,6 +13,7 @@ from pathlib import Path
 import platform
 import re
 import sqlite3
+from uuid import UUID
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -64,10 +65,50 @@ def open_state(path):
     return connection
 
 
+def review_binding(source_bytes):
+    """Require the runner's independent pin of the complete reviewed input.
+
+    The Test owner verifies the GER event upstream. A document cannot grant
+    publishing authority or supply its own trusted source hash.
+    """
+    pin = os.environ.get("DFG_REVIEWED_SOURCE_SHA256")
+    data = json.loads(source_bytes)
+    if pin is None and "signed_review" not in data:
+        return None
+    if work_key() != "DFG-003" or pin != digest(source_bytes):
+        raise PublicationError("Reviewed source does not match the DFG-003 runner pin")
+    review = data.get("signed_review")
+    ids = {"case_id", "receipt_id", "source_receipt_id"}
+    hashes = {"case_digest", "receipt_digest", "source_digest"}
+    fields = ids | hashes | {"source_revision", "authority_ref", "decided_at", "disposition"}
+    try:
+        if (not isinstance(review, dict) or set(review) != fields
+                or not all(isinstance(v, str) and v.strip() for v in review.values())
+                or any(str(UUID(review[k])) != review[k] for k in ids)
+                or any(not re.fullmatch(r"[0-9a-f]{64}", review[k]) for k in hashes)
+                or not COMMIT_SHA.fullmatch(review["source_revision"])
+                or datetime.fromisoformat(review["decided_at"]).tzinfo is None
+                or review["disposition"] not in ("revise", "defer")):
+            raise ValueError
+    except ValueError as error:
+        raise PublicationError("Invalid signed Test review provenance") from error
+    return review
+
+
+def check_review_binding(manifest, review, source_sha, request_id):
+    if review is None and "signed_review" not in manifest:
+        return
+    if (not review or manifest.get("signed_review") != review
+            or manifest.get("request_id") != request_id
+            or manifest.get("sources") != [{"ref": "request-source", "sha256": source_sha}]):
+        raise PublicationError("Signed review differs from the reviewed request")
+
+
 def prepare(source_bytes, engine, request_id, folder):
     from generate import generate
     from verify_foundation import verify_foundation
 
+    review = review_binding(source_bytes)
     with TemporaryDirectory() as directory:
         work = Path(directory)
         source = work / "source.json"
@@ -90,6 +131,8 @@ def prepare(source_bytes, engine, request_id, folder):
                         for file in (docx, pdf)},
         )
         manifest["request_id"] = request_id
+        if review:
+            manifest["signed_review"] = review
         payloads = {file.name: file.read_bytes() for file in (docx, pdf)}
     if any(len(payload) > MAX_BYTES for payload in payloads.values()):
         raise PublicationError("Generated artifact exceeds the Test publication size limit")
@@ -167,6 +210,7 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
         raise PublicationError("Source is empty or exceeds the Test publication size limit")
     key = work_key()
     source_sha = digest(source_bytes)
+    review = review_binding(source_bytes)
     state = connection.execute("SELECT * FROM request WHERE id = ?", (request_id,)).fetchone()
     if state and (state["source_sha256"], state["folder"]) != (source_sha, folder):
         raise PublicationError("Request ID is already bound to a different source or destination")
@@ -190,6 +234,9 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
             manifest = json.loads(state["manifest"])
             payloads = {row["name"]: row["payload"] for row in connection.execute(
                 "SELECT name, payload FROM artifact WHERE request_id = ?", (request_id,))}
+        check_review_binding(manifest, review, source_sha, request_id)
+        if state["receipt"] is not None and review:
+            check_review_binding(json.loads(state["receipt"]), review, source_sha, request_id)
         for item in manifest["artifacts"]:
             if (item["name"] not in payloads or digest(payloads[item["name"]]) != item["sha256"]
                     or len(payloads[item["name"]]) != item["bytes"]):

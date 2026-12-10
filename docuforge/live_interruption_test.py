@@ -1,4 +1,4 @@
-"""One-shot, Linux-only private Drive interruption acceptance for DFG-002.
+"""One-shot, Linux-only private Drive interruption acceptance for the configured DFG lane.
 
 Run only on an authorized Test host with a durable private state directory.
 The child exits immediately after the first real upload. The parent resumes
@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlite3
 
 from drive import Drive, PublicationError
-from publish import REQUEST_ID, check_folder, digest, events, open_state, publish
+from publish import REQUEST_ID, check_folder, digest, events, open_state, publish, work_key
 
 
 class InterruptingDrive:
@@ -80,7 +80,7 @@ def run(source_bytes, request_id, folder, state_dir, token, engine="soffice"):
             # Artifacts are selected in manifest order, not SQLite row order.
             expected = [(item["name"], ids[i], item["sha256"])
                         for i, item in enumerate(result["manifest"]["artifacts"])]
-            expected.append((f"DFG-002_{request_id}_receipt.json", ids[2],
+            expected.append((f"{work_key()}_{request_id}_receipt.json", ids[2],
                              result["receipt_readback"]["sha256"]))
             for name, file_id, sha in expected:
                 matches = drive.files_named(folder, name)

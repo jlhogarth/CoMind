@@ -75,3 +75,30 @@ Scope: Test release candidate and final approval package. Production remains unt
 
 Passing this checklist prepares a decision. It does not itself authorize or
 perform a Production deployment.
+
+## Signed operational input in Test
+
+The publisher preserves a verified decision. It does not issue an approval.
+Before rendering, independently reconcile the single GER event, its payload
+digest, reviewer, case, authority at decision time and source revision. Check
+current publication permission separately. Stop on revocation or mismatch.
+Keep case data and credential material out of Git.
+
+Use the existing sectioned source with Table of contents and Index. For a
+signed decision, omit the foundation format table. Include every value of
+the top-level `signed_review` object as visible text in the document.
+The object contains `case_id`, `case_digest`, `receipt_id`, `receipt_digest`,
+`source_receipt_id`, `source_digest`, `source_revision`, `authority_ref`,
+`decided_at` with timezone and `disposition` (revise or defer). Supply the
+independently approved SHA-256 of the entire source file through the trusted
+runner setting `DFG_REVIEWED_SOURCE_SHA256` and set `DFG_WORK_KEY` to
+`DFG-003`. Never derive the trusted pin from unverified incoming bytes.
+A source hash is an integrity check, not proof of a signature.
+
+Use the existing live interruption entrypoint only with a fresh request,
+approved private destination, scoped token and persistent state. Preserve
+the same source bytes, pin, lane, request and state on recovery. If the
+interruption harness has already registered the operation, reconcile its
+reserved IDs before resuming through the publisher. Independently compare
+the downloaded JSON signed_review and source hash to the reviewed input,
+then verify both downloaded binaries and their private permissions.

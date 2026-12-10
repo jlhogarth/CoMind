@@ -51,25 +51,24 @@ jobs:
           )
           query = """
           select count(*) = 1 as matched,
-                 coalesce(bool_and(s.expires_at > now() and p.approval_expires_at > now()), false) as current_window,
-                 (select count(*) from comind.cm_ncap_test_claim where proposal_id = '79cf8a02-2d67-4c25-a344-d4e643e80be6') as claims,
-                 (select count(*) from comind.cm_api_cost_receipt where proposal_id = '79cf8a02-2d67-4c25-a344-d4e643e80be6') as receipts,
+                 coalesce(bool_and(r.expires_at > now() and p.approval_expires_at > now() and p.proposal_status='approved'), false) as current_window,
+                 (select count(*) from comind.cm_ncap_test_claim where proposal_id = 'd32a3495-6741-4bf1-b025-4d127f51a7a9') as claims,
+                 (select count(*) from comind.cm_api_cost_receipt where proposal_id = 'd32a3495-6741-4bf1-b025-4d127f51a7a9') as receipts,
                  (select count(distinct proname) = 4 and bool_and(has_function_privilege(oid, 'EXECUTE'))
                   from pg_proc where pronamespace = 'comind'::regnamespace
                   and proname in ('cm_ncap_admit_test_request', 'cm_ncap_claim_test_dispatch',
                                   'cm_ncap_enqueue_test_settlement', 'cm_ncap_readback_test_reconciliation')) as permissions
-          from comind.cm_ncap_test_control s
-              join comind.cm_paid_api_access_proposal p using(proposal_id)
-              join comind.cm_foundry_authorization_request r on r.authorization_request_id=p.authorization_request_id
+          from comind.cm_paid_api_access_proposal p
+              join comind.cm_foundry_authorization_request r using(authorization_request_id)
               join comind.cm_foundry_capability c using(capability_id)
-              join comind.cm_budget_authority_binding b on b.binding_id=s.binding_id
-              join public.comind_workflow_cost_envelopes e on e.id=b.envelope_id
-              where p.proposal_id='79cf8a02-2d67-4c25-a344-d4e643e80be6' and p.proposal_status='approved' and c.capability_code='ncap.test.memory_pair'
-              and r.status='approved' and s.state='active' and s.funding_kind='cash' and s.scope_kind='group'
-              and s.starts_at<=now()  and s.api_project_id='proj_tfOEmAph5NxtoQSFYytn2QBa'
-              and s.max_parallel=1 and s.max_request_usd=0.50 and p.model_or_service='gpt-6-luna'
+              where p.proposal_id='d32a3495-6741-4bf1-b025-4d127f51a7a9' and c.capability_code='ncap.test.memory_pair'
+              and r.target_ref=p.proposal_id::text and r.environment='isolated'
+              and r.project_id=p.project_id and r.expires_at>now()
+              and ((p.proposal_status='pending_approval' and r.status='pending')
+                   or (p.proposal_status='approved' and r.status='approved'))
+              and p.model_or_service='gpt-6-luna'
               and p.max_requests=2 and p.max_retries=0 and p.max_tool_calls=4 and p.max_spend=1
-              and e.environment='test' and e.currency='USD' and e.hard_limit_amount<=1;
+              and p.currency='USD';
           """
           result = subprocess.run(
               ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1"], input=query,
@@ -83,7 +82,34 @@ jobs:
               reason = next((key for key in categories if key in result.stderr.lower()), "unclassified")
               raise SystemExit(f"Test ledger connection or query failed ({reason})")
           matched, current, claims, receipts, grants = result.stdout.strip().split("|")
-          if matched != "t" or grants != "t":
+          if matched != "t" or grants != "t" or claims != "0" or receipts != "0":
               raise SystemExit("Test proposal or execution privileges did not match")
           print(f"Test TLS and grants verified. Approval window current={current == 't'}. "
                 f"Claims={int(claims)}, receipts={int(receipts)}. No dispatch.")
+      - name: Verify enrolled Test memory store with a read-only provider request
+        shell: python
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          import http.client
+          import json
+          import os
+
+          connection = http.client.HTTPSConnection("api.openai.com", timeout=20)
+          connection.request("GET", "/v1/agents/memory_stores?limit=100", headers={
+              "Authorization": "Bearer " + os.environ.pop("OPENAI_API_KEY"),
+              "OpenAI-Project": "proj_tfOEmAph5NxtoQSFYytn2QBa",
+              "OpenAI-Beta": "agents=v1"
+          })
+          response = connection.getresponse()
+          if response.status != 200:
+              raise SystemExit(f"Test provider inventory returned HTTP {response.status}")
+          page = json.load(response)
+          operation = "NCAP-MEMORY-20261207-01"
+          stores = [item for item in page["data"]
+                    if item.get("name") == operation + "-synthetic"
+                    and (item.get("metadata") or {}).get("operation") == operation
+                    and (item.get("metadata") or {}).get("purpose") == "isolated_synthetic_acceptance"]
+          if len(stores) != 1 or page.get("has_more") or page.get("next"):
+              raise SystemExit("Test store missing, ambiguous or incomplete inventory")
+          print("Verified one enrolled synthetic Test store. No session created.")

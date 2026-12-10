@@ -28,3 +28,21 @@ test('rejects leaked input, unlinked output, reordered answer and wrong owner', 
   }
   await assert.rejects(verifyRecall(binding,{...binding,ownerId:'other'},source,'b',async()=>assert.fail('unauthorized read')), /mismatch/);
 });
+
+test('internal input ID requires exact unique source and same-turn reply anchor', async () => {
+  const paired = (override = {}) => {
+    const read = fixture(items => {
+      items[2].output[0].text = JSON.stringify({partial:false,hits:[
+        {ref:{session_id:'a',turn_id:'t',item_id:'msg_input_'+'a'.repeat(36)},snippet:token},
+        {ref:{session_id:'a',turn_id:'t',item_id:'reply',...override},snippet:token}
+      ]});
+    });
+    return path => path.startsWith('/sessions/a/items') ? {has_more:false,data:[
+      {...msg('original','user',token),turn_id:'public'},
+      {...msg('reply','assistant',token),turn_id:'public'}]} : read(path);
+  };
+  assert.equal((await verify(paired())).alias.commonReply,'reply');
+  for (const bad of [{session_id:'b'},{item_id:'other'},{turn_id:'other'}]) {
+    await assert.rejects(verify(paired(bad)));
+  }
+});

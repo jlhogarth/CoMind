@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pair:
-    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Reconcile existing Test recall and verify source without dispatch for issue 632'
+    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Validate paired history and transcript references before Test cleanup for issue 632'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,39 +27,23 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           node --check scripts/native-memory-pair.mjs
           node --test test/native-session-memory.test.mjs test/native-session-recall.test.mjs
-      - name: Install and verify Supabase database CA
-        shell: bash
-        run: |
-          set -euo pipefail
-          ca_path="$RUNNER_TEMP/supabase-prod-ca-2021.crt"
-          curl --fail --silent --show-error --location \
-            --proto '=https' --tlsv1.2 \
-            https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
-            --output "$ca_path"
-          expected='807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA'
-          actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 \
-            | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
-          test "$actual" = "$expected"
-          echo "PGSSLROOTCERT=$ca_path" >> "$GITHUB_ENV"
       - name: Restore the original synthetic session checkpoint
         uses: actions/download-artifact@v5
         with:
           github-token: ${{ github.token }}
-          run-id: 48626132546
+          run-id: 48626634947
           name: native-memory-632-evidence
           path: ~/.local/state/comind/d32a3495-6741-4bf1-b025-4d127f51a7a9
-      - name: Read existing recall and verify receipts
+      - name: Verify existing recall and clean up enrolled resources
         working-directory: server
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
         run: |
           set -euo pipefail
           run_phase() {
             echo "Phase $1"
             node scripts/native-memory-pair.mjs "$1"
           }
-          run_phase settle-recall
           run_phase verify
           run_phase cleanup
       - name: Preserve isolated synthetic evidence for reconciliation

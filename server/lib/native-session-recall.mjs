@@ -35,7 +35,7 @@ export async function verifyRecall(binding, context, source, recallSession, read
   assert.equal(messageText(users[0]), messageText(question));
   const start = page.data.indexOf(users[0]);
   const calls = new Set();
-  let evidence;
+  let evidence, alias;
   for (const item of page.data.slice(start + 1)) {
     if (item.type === 'function_call' && typeof item.call_id === 'string' &&
         (item.name === 'history.search' || (item.namespace === 'history' && item.name === 'search'))) {
@@ -44,14 +44,38 @@ export async function verifyRecall(binding, context, source, recallSession, read
     if (item.type === 'function_call_output' && item.status === 'completed' && calls.has(item.call_id)) {
       for (const part of item.output) {
         if (typeof part.text !== 'string') continue;
-        const hits = JSON.parse(part.text).hits;
+        const result = JSON.parse(part.text);
+        const hits = result.hits;
+        // A history input can carry an internal ID. Require an exact source
+        // and an independently addressable reply on both sides of the mapping.
+        const input = hits?.find(h => h.ref?.session_id === original.sessionId &&
+          /^msg_input_[a-f0-9-]{36}$/.test(h.ref.item_id) && h.ref.turn_id && h.snippet === seed);
+        if (input && !result.partial) {
+          const raw = await read('/sessions/' + original.sessionId + '/items?order=asc&limit=100');
+          assert.equal(raw.has_more, false);
+          const users = raw.data.filter(row => row.role === 'user');
+          assert.equal(users.length, 1);
+          const user = users[0];
+          assert.equal(user.id, original.itemId);
+          assert.equal(messageText(user), seed);
+          assert.ok(user.turn_id);
+          const reply = raw.data.find(row => row.role === 'assistant' && row.type === 'message' &&
+            row.status === 'completed' && row.turn_id === user.turn_id && hits.some(h =>
+              h.ref?.session_id === original.sessionId && h.ref.turn_id === input.ref.turn_id &&
+              h.ref.item_id === row.id && h.snippet === messageText(row) && h.snippet.includes(marker)));
+          if (reply) {
+            alias = {historyInput:input.ref.item_id, historyTurn:input.ref.turn_id,
+              transcriptTurn:user.turn_id, commonReply:reply.id};
+            evidence = item.call_id;
+          }
+        }
         if (hits?.some(hit => hit.ref?.session_id === original.sessionId &&
             hit.ref?.item_id === original.itemId && hit.snippet?.includes(marker))) evidence = item.call_id;
       }
     }
     if (evidence && item.role === 'assistant' && item.type === 'message' &&
-        item.status === 'completed' && messageText(item).includes(marker)) {
-      return { sourceSession: original.sessionId, sourceItem: original.itemId,
+        item.status === 'completed' && messageText(item).trim() === marker) {
+      return { alias, sourceSession: original.sessionId, sourceItem: original.itemId,
         recallSession, answerItem: item.id, historyCall: evidence,
         sourceSha256: digest(JSON.stringify(original.content)), markerSha256: digest(marker) };
     }

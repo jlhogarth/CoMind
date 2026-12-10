@@ -64,6 +64,11 @@ for _ in 1 2; do
 done
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/verify_20261208_001_ncap_memory_pair.sql"
 
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/20261210_001_ncap_test_grant_window.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/verify_20261210_001_ncap_test_grant_window.sql"
+
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
 DO $$
@@ -157,7 +162,8 @@ BEGIN
       proposal_status='approved',authorization_request_id=v_request,
       authorization_decision_id=v_decision,approved_at=clock_timestamp(),
       approval_expires_at=clock_timestamp()+CASE WHEN v_case.name='dispatch-approval'
-        THEN interval '10 seconds' WHEN v_case.name LIKE 'delegate-%'
+        THEN interval '10 seconds' WHEN v_case.name='delegate-memory'
+        THEN interval '24 hours' WHEN v_case.name LIKE 'delegate-%'
         THEN interval '15 minutes' ELSE interval '1 hour' END,
       approval_source_system='synthetic_ci',approval_source_ref='ncap-ci'
       WHERE proposal_id=v_proposal;
@@ -262,6 +268,30 @@ BEGIN
   RAISE NOTICE 'NCAP denied dispatch after owner loss or approval expiry and retained the reservation';
 
   SELECT proposal_id INTO STRICT v_proposal FROM public.ncap_ci_fixture WHERE name='delegate-memory';
+  -- A day-long approval admits a short control only while its grant is valid.
+  BEGIN
+    UPDATE comind.cm_ncap_test_control SET expires_at=clock_timestamp()+interval '30 minutes'
+      WHERE proposal_id=v_proposal;
+    IF comind.cm_ncap_test_approver_is_eligible(v_proposal,v_delegate,
+        (SELECT capability_id FROM comind.cm_foundry_capability WHERE capability_code='ncap.test.memory_pair'),
+        'agents.sessions.create','root') IS DISTINCT FROM false THEN
+      RAISE EXCEPTION 'Control outlasted the delegated grant';
+    END IF;
+    RAISE EXCEPTION USING ERRCODE='Z0001';
+  EXCEPTION WHEN SQLSTATE 'Z0001' THEN NULL;
+  END;
+  BEGIN
+    UPDATE comind.cm_ncap_test_proposal_approver
+      SET granted_at=clock_timestamp()-interval '30 minutes', expires_at=clock_timestamp()-interval '1 second'
+      WHERE proposal_id=v_proposal;
+    IF comind.cm_ncap_test_approver_is_eligible(v_proposal,v_delegate,
+        (SELECT capability_id FROM comind.cm_foundry_capability WHERE capability_code='ncap.test.memory_pair'),
+        'agents.sessions.create','root') IS DISTINCT FROM false THEN
+      RAISE EXCEPTION 'Expired grant accepted';
+    END IF;
+    RAISE EXCEPTION USING ERRCODE='Z0001';
+  EXCEPTION WHEN SQLSTATE 'Z0001' THEN NULL;
+  END;
   BEGIN
     PERFORM comind.cm_ncap_admit_test_request(v_proposal,
       'sha256:'||repeat('a',64),'responses.create','root','gpt-6-luna',

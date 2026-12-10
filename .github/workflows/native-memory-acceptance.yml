@@ -5,12 +5,13 @@ on:
     paths: [.github/workflows/native-memory-acceptance.yml]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ncap-memory-632
   cancel-in-progress: false
 jobs:
   pair:
-    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Execute the signed Test memory pair for issue 632'
+    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Reconcile the existing seed before the single blind recall for issue 632'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -40,7 +41,14 @@ jobs:
             | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
           test "$actual" = "$expected"
           echo "PGSSLROOTCERT=$ca_path" >> "$GITHUB_ENV"
-      - name: Run two sequential Test sessions with settlement
+      - name: Restore the original synthetic session checkpoint
+        uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48625890138
+          name: native-memory-632-evidence
+          path: ~/.local/state/comind/d32a3495-6741-4bf1-b025-4d127f51a7a9
+      - name: Resume after the existing seed and verify receipts
         working-directory: server
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -51,8 +59,6 @@ jobs:
             echo "Phase $1"
             node scripts/native-memory-pair.mjs "$1"
           }
-          run_phase setup
-          run_phase seed
           run_phase settle-seed
           run_phase recall
           run_phase settle-recall

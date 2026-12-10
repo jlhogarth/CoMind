@@ -167,10 +167,18 @@ async function receipt(phase) {
   const session=await api(route);
   assert.equal(session.metadata?.proposal,proposal);
   assert.equal(session.metadata.phase,phase);
-  const turns=await api(route+'/turns?limit=100');
-  assert.equal(turns.has_more,false);
-  assert.equal(turns.data.length,1);
-  const turn=turns.data[0];
+  // Creation may return before the first turn is visible. Poll only GETs.
+  let turn;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const turns = await api(route + '/turns?limit=100');
+    assert.equal(turns.has_more, false);
+    console.log(phase, 'turns', turns.data.length, turns.data.map(item => item.status));
+    assert.ok(turns.data.length <= 1);
+    turn = turns.data[0];
+    if (turn && !['queued','in_progress','running','pending'].includes(turn.status)) break;
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  assert.ok(turn);
   assert.equal(turn.session_id,entry.id);
   assert.equal(turn.status,'completed');
   for (const key of ['input_tokens','output_tokens','total_tokens']) {

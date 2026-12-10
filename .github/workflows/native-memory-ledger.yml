@@ -1,0 +1,70 @@
+name: Native memory Test ledger connectivity
+on:
+  push:
+    branches: [issue-632-native-session-memory]
+    paths: [.github/workflows/native-memory-ledger.yml]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ledger:
+    if: github.repository == 'jlhogarth/CoMind' && github.ref == 'refs/heads/issue-632-native-session-memory'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check Test ledger identity and grants without dispatch
+        env:
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        shell: python
+        run: |
+          import os
+          import subprocess
+          from urllib.parse import unquote, urlsplit
+
+          url = urlsplit(os.environ.pop("SUPABASE_SESSION_DATABASE_URL"))
+          target = (url.hostname, url.port, unquote(url.username or ""), url.path)
+          expected = ("aws-0-us-east-1.pooler.supabase.com", 5432,
+                      "postgres.sbgfuanxiqepcoboxzcl", "/postgres")
+          if url.scheme not in ("postgres", "postgresql") or target != expected or not url.password:
+              raise SystemExit("Missing or mismatched Test pooler binding")
+
+          os.environ.update(
+              PGHOST=url.hostname, PGPORT=str(url.port), PGUSER=target[2],
+              PGPASSWORD=unquote(url.password), PGDATABASE="postgres",
+              PGSSLMODE="verify-full", PGSSLROOTCERT="/etc/ssl/certs/ca-certificates.crt",
+              PGCONNECT_TIMEOUT="10", PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=15000"
+          )
+          query = """
+          select count(*) = 1 as matched,
+                 coalesce(bool_and(s.expires_at > now() and p.approval_expires_at > now()), false) as current_window,
+                 (select count(*) from comind.cm_ncap_test_claim where proposal_id = '79cf8a02-2d67-4c25-a344-d4e643e80be6') as claims,
+                 (select count(*) from comind.cm_api_cost_receipt where proposal_id = '79cf8a02-2d67-4c25-a344-d4e643e80be6') as receipts,
+                 (select count(distinct proname) = 4 and bool_and(has_function_privilege(oid, 'EXECUTE'))
+                  from pg_proc where pronamespace = 'comind'::regnamespace
+                  and proname in ('cm_ncap_admit_test_request', 'cm_ncap_claim_test_dispatch',
+                                  'cm_ncap_enqueue_test_settlement', 'cm_ncap_readback_test_reconciliation')) as permissions
+          from comind.cm_ncap_test_control s
+              join comind.cm_paid_api_access_proposal p using(proposal_id)
+              join comind.cm_foundry_authorization_request r on r.authorization_request_id=p.authorization_request_id
+              join comind.cm_foundry_capability c using(capability_id)
+              join comind.cm_budget_authority_binding b on b.binding_id=s.binding_id
+              join public.comind_workflow_cost_envelopes e on e.id=b.envelope_id
+              where p.proposal_id='79cf8a02-2d67-4c25-a344-d4e643e80be6' and p.proposal_status='approved' and c.capability_code='ncap.test.memory_pair'
+              and r.status='approved' and s.state='active' and s.funding_kind='cash' and s.scope_kind='group'
+              and s.starts_at<=now()  and s.api_project_id='proj_tfOEmAph5NxtoQSFYytn2QBa'
+              and s.max_parallel=1 and s.max_request_usd=0.50 and p.model_or_service='gpt-6-luna'
+              and p.max_requests=2 and p.max_retries=0 and p.max_tool_calls=4 and p.max_spend=1
+              and e.environment='test' and e.currency='USD' and e.hard_limit_amount<=1;
+          """
+          result = subprocess.run(
+              ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1"], input=query,
+              text=True, capture_output=True, timeout=35
+          )
+          if result.returncode:
+              raise SystemExit("Test ledger TLS or read-only query failed")
+          matched, current, claims, receipts, grants = result.stdout.strip().split("|")
+          if matched != "t" or grants != "t":
+              raise SystemExit("Test proposal or execution privileges did not match")
+          print(f"Test TLS and grants verified. Approval window current={current == 't'}. "
+                f"Claims={int(claims)}, receipts={int(receipts)}. No dispatch.")

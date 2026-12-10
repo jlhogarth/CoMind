@@ -1,0 +1,73 @@
+name: Native memory bounded Test acceptance
+on:
+  push:
+    branches: [issue-632-native-session-memory]
+    paths: [.github/workflows/native-memory-acceptance.yml]
+permissions:
+  contents: read
+concurrency:
+  group: ncap-memory-632
+  cancel-in-progress: false
+jobs:
+  pair:
+    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Execute the signed Test memory pair for issue 632'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare and test the isolated runner
+        working-directory: server
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --check scripts/native-memory-pair.mjs
+          node --test test/native-session-memory.test.mjs test/native-session-recall.test.mjs
+      - name: Install and verify Supabase database CA
+        shell: bash
+        run: |
+          set -euo pipefail
+          ca_path="$RUNNER_TEMP/supabase-prod-ca-2021.crt"
+          curl --fail --silent --show-error --location \
+            --proto '=https' --tlsv1.2 \
+            https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
+            --output "$ca_path"
+          expected='807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA'
+          actual="$(openssl x509 -in "$ca_path" -noout -fingerprint -sha256 \
+            | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test "$actual" = "$expected"
+          echo "PGSSLROOTCERT=$ca_path" >> "$GITHUB_ENV"
+      - name: Run two sequential Test sessions with settlement
+        working-directory: server
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SUPABASE_SESSION_DATABASE_URL: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          run_phase() {
+            echo "Phase $1"
+            node scripts/native-memory-pair.mjs "$1"
+          }
+          run_phase setup
+          run_phase seed
+          run_phase settle-seed
+          run_phase recall
+          run_phase settle-recall
+          if run_phase verify; then
+            run_phase cleanup
+          else
+            run_phase cleanup
+            exit 1
+          fi
+      - name: Preserve isolated synthetic evidence for reconciliation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-memory-632-evidence
+          path: ~/.local/state/comind/d32a3495-6741-4bf1-b025-4d127f51a7a9/pair.json
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn

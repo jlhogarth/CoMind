@@ -33,7 +33,10 @@ async function api(path, method = 'GET', body, missingOK = false) {
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   if (missingOK && response.status === 404) return null;
-  assert.ok(response.ok, method + ' ' + path + ' HTTP ' + response.status);
+  if (!response.ok) {
+    console.error(method, path.split('/')[1], 'HTTP', response.status);
+    throw new Error('Provider request failed');
+  }
   return response.json();
 }
 async function one(sql, args) {
@@ -112,6 +115,8 @@ async function dispatch(phase) {
     assert.equal(siblings.rows[0].fingerprint,fingerprint('seed'));
     assert.equal(siblings.rows[0].state,'reconciled');
     assert.ok(state.seed?.receipt?.turnId);
+    // Keep the full second reservation within the observed project balance.
+    assert.ok(state.seed.receipt.providerSpend.consumed < 9);
     await one(`select receipt_id from comind.cm_api_cost_receipt where execution_id=$1
       and provider_event_id in ($2,$3) and request_count=1 and retry_count=0 and actual_cost between 0 and 0.50
       and input_tokens=$4 and output_tokens=$5`,
@@ -184,6 +189,72 @@ async function receipt(phase) {
     turn.usage.total_tokens<=34816,'Observed usage exceeded reserved bounds');
   console.log(JSON.stringify(entry.receipt));
 }
+// Report a metered estimate with its provenance. The provider counter is rounded
+// down to cents, so it is a consistency check rather than a token-level invoice.
+async function settle(phase) {
+  await receipt(phase);
+  const entry = state[phase];
+  const { usage, providerSpend, toolCalls, turnId } = entry.receipt;
+  const cached = usage.input_tokens_details?.cached_tokens ?? usage.cached_input_tokens ?? 0;
+  const writes = usage.input_tokens_details?.cache_creation_tokens ?? 0;
+  assert.ok([cached, writes].every(n => Number.isSafeInteger(n) && n >= 0));
+  assert.ok(cached + writes <= usage.input_tokens);
+  const uncached = usage.input_tokens - cached - writes;
+  const estimate = (uncached * 0.10 + cached * 0.01 + writes * 0.125 + usage.output_tokens * 0.50) / 1e6;
+  assert.ok(estimate <= 0.50 && Math.floor(estimate * 100) === providerSpend.consumed,
+    'Provider spend needs reconciliation');
+  const page = await api('/sessions/' + entry.id + '/items?order=asc&limit=100');
+  assert.equal(page.has_more, false);
+  const answer = page.data.findLast(item => item.role === 'assistant' &&
+    item.type === 'message' && item.status === 'completed');
+  const content = answer?.content?.map(part => part.text).join('');
+  assert.ok(content && turnId);
+  const meta = {
+    provider: 'openai', requested_model: model, status: 'succeeded',
+    request_fingerprint: fingerprint(phase), response_id: turnId,
+    usage: {...usage, cached_input_tokens: cached}, tool_calls: toolCalls,
+    cost: {currency: 'USD', estimated_cost_usd: Number(estimate.toFixed(12)),
+      rate_card_version: 'gpt-6-luna-standard-2026-12-10',
+      pricing_source: 'https://developers.openai.com/api/docs/models/gpt-6-luna'},
+    native_memory: {proposal, phase, session: entry.id, item: answer.id, providerSpend}
+  };
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows: [claim]} = await client.query(
+      `select c.state,b.conversation_id from comind.cm_ncap_test_claim c
+       join comind.cm_paid_api_execution e using(execution_id)
+       join comind.cm_budget_authority_binding b on b.binding_id=e.binding_id
+       where c.proposal_id=$1 and c.execution_id=$2 and c.fingerprint=$3
+       and c.reservation_id=$4 for update of e`,
+      [proposal, entry.execution, fingerprint(phase), entry.reservation]);
+    assert.ok(claim);
+    if (claim.state !== 'reconciled') {
+      assert.ok(['dispatching', 'uncertain'].includes(claim.state));
+      const {rows: [message]} = await client.query(
+        `insert into comind.cm_message(conv_id,role,content,meta)
+         values ($1,'assistant',$2,$3) returning msg_id`, [claim.conversation_id,content,meta]);
+      await client.query('select * from comind.cm_ncap_settle_test_assistant_execution($1,$2)',
+        [entry.execution,message.msg_id]);
+    }
+    const {rows: [verified]} = await client.query(
+      `select r.receipt_id, r.actual_cost from comind.cm_api_cost_receipt r
+       join comind.cm_ncap_test_claim c using(execution_id)
+       where c.state='reconciled' and r.execution_id=$1 and r.provider_event_id=$2
+       and r.input_tokens=$3 and r.output_tokens=$4 and r.request_count=1 and r.retry_count=0
+       and r.actual_cost=$5`, [entry.execution,turnId,usage.input_tokens,usage.output_tokens,meta.cost.estimated_cost_usd]);
+    assert.ok(verified, 'Receipt did not reconcile');
+    await client.query('COMMIT');
+    entry.settlement = verified;
+    await save();
+    console.log(JSON.stringify(verified));
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 async function cleanup() {
   assert.ok((state.proof || state.recallFailure) && state.seed.receipt && state.recall.receipt);
   for (const phase of ['recall','seed']) {
@@ -229,10 +300,12 @@ async function main() {
   }
   try {Object.assign(state,JSON.parse(await readFile(filename,'utf8')));}
   catch(error){if(error.code!=='ENOENT') throw error;}
-  if (['setup','seed','recall'].includes(action)) await connect();
+  if (['setup','seed','recall','settle-seed','settle-recall'].includes(action)) await connect();
   switch(action) {
     case 'setup': return setup();
     case 'seed': case 'recall': return dispatch(action);
+    case 'settle-seed': return settle('seed');
+    case 'settle-recall': return settle('recall');
     case 'seed-receipt': return receipt('seed');
     case 'recall-receipt': return receipt('recall');
     case 'recover': return recover();
@@ -266,6 +339,7 @@ async function main() {
   }
 }
 try {await main();} catch(error) {
+  if (error.stack) console.error(error.stack.split('\n').filter(line => line.includes('native-memory-pair.mjs:')).join('\n'));
   console.error('Memory pair stopped during '+action+' ('+(error.code ?? error.name)+')');
   process.exitCode=1;
 } finally {await pool?.end();}

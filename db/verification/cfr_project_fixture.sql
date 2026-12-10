@@ -37,3 +37,5 @@ insert into comind.cm_message(conv_id,content,created_at) select conv_id,E'verba
 insert into comind.cm_conversation_capture_event(conv_id,sequence_no,captured_at)
  select conv_id,k,now() from comind.cm_conversation,unnest(array[1,3]) k;
 insert into comind.cm_conversation(project_id,source) values(gen_random_uuid(),'live');
+alter table comind.cm_archive_conversation_observation add column title text;
+update comind.cm_archive_conversation_observation set title='CoMind private candidate' where source_conversation_id='private';

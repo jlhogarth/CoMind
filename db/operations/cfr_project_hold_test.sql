@@ -73,7 +73,7 @@ begin
  -- Reconcile all scoped records, even when a late import predates both windows.
  with live as materialized (
    select c.* from comind.cm_conversation c where c.project_id=project
-     and c.source in ('live','native_chatgpt_live')
+     and c.source in ('live','native_chatgpt_live','cfr_visible_relay')
  ), bound as materialized (
    select distinct e.external_conversation_id tid
    from comind_pm.pm_lane_conversation_binding_events e
@@ -123,7 +123,11 @@ begin
  select jsonb_build_object(
    'window_start',stamp-interval '48 hours','window_end',stamp,
    'new_holds',(select count(*) from added),
-   'project_threads',(select count(*) from live),
+   'project_threads',(select count(*) from live where source<>'cfr_visible_relay'),
+   'partial_relay_batches',(select count(*) from live where source='cfr_visible_relay'),
+   'partial_relay_items',(select count(*) from messages m join live l using(conv_id) where l.source='cfr_visible_relay'),
+   'nonrelay_events_48h',(select count(*) from events e join live l using(conv_id)
+     where l.source<>'cfr_visible_relay' and e.captured_at>stamp-interval '48 hours' and e.captured_at<=stamp),
    'project_messages',(select count(*) from messages),
    'events',(select count(*) from events),
    'active_threads_24h',(select count(*) from recent where last_at>stamp-interval '24 hours'),
@@ -146,6 +150,14 @@ begin
      from comind.cm_archive_snapshot_conversation s join comind.cm_conversation_history_baseline h using(import_id)
      where s.present and h.source_kind='native_openai_export'
        and not exists(select from bound b where b.tid=s.source_conversation_id)),
+   -- Discovery only. Never copy a candidate's title or text into the report.
+   'unbound_title_candidates',(select count(distinct s.source_conversation_id)
+     from comind.cm_archive_snapshot_conversation s join comind.cm_conversation_history_baseline h using(import_id)
+     join comind.cm_archive_conversation_observation a on a.import_id=s.observation_import_id
+       and a.source_conversation_id=s.source_conversation_id
+     where s.present and h.source_kind='native_openai_export'
+       and not exists(select from bound b where b.tid=s.source_conversation_id)
+       and a.title ~* '\m(comind|(CFR|NCAP|CHIST|DFG|AED|GER|GOV|DRB)-[0-9A-Z]+)\M'),
    'archive_mismatches',(select count(*) from archives where mapped<>node_count or observed<>node_count or msgs<>message_count),
    'last_certification',(select max(certified_at) from comind.cm_conversation_history_baseline where source_kind='native_openai_export'),
    'native_chatgpt_stream_verified',false

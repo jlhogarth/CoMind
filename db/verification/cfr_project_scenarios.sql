@@ -3,7 +3,7 @@ do $$
 declare a jsonb;
 begin
  a:=comind.cm_cfr_review_project();
- if a->>'sequence_gaps'<>'1' or a->>'archive_versions'<>'1' or a->>'archive_nodes'<>'3'
+ if a->>'unbound_title_candidates'<>'1' or a->>'sequence_gaps'<>'1' or a->>'archive_versions'<>'1' or a->>'archive_nodes'<>'3'
     or a->>'spanning_24h'<>'1' or a->>'project_threads'<>'1' or a->>'new_holds'<>'5'
     or (select archive_thread from comind.cm_cfr_project_hold where kind='archive')<>'branch'
  then raise exception 'Initial scope, branch or gap failure %',a; end if;

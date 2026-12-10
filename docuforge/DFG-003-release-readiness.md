@@ -102,3 +102,35 @@ interruption harness has already registered the operation, reconcile its
 reserved IDs before resuming through the publisher. Independently compare
 the downloaded JSON signed_review and source hash to the reviewed input,
 then verify both downloaded binaries and their private permissions.
+
+## Test publisher readiness and cost controls
+
+The GitHub CoMind Test variable DFG_TEST_PUBLISHER_POLICY contains nonsecret
+limits only. GitHub variables are not automatically exported to a local process.
+Use the exact reviewed value in an approved isolated runner. Never give a
+pull request job a user credential. The preflight requires the operator's
+short-lived Drive token via DOCUFORGE_DRIVE_ACCESS_TOKEN, the existing private
+DOCUFORGE_TEST_FOLDER_ID and a private absolute DFG_STATE_DIR on retained
+storage. The token must come from approved secret custody on each worker start.
+Do not put it in a workflow artifact, log, ChatGPT message or state file.
+
+Run python docuforge/publisher_preflight.py once. Retain the printed state ID
+outside the worker. On replacement, pass --resume with that ID on the same
+mount. Reconcile the private preflight.sqlite3 binding and probe records on
+lost output. Pending attempts count toward the cap. Never delete state to
+reset a cap. The four-check limit applies per UTC day per retained database,
+with up to three HTTP attempts per metadata check. An absent prior mount
+must stop replacement. A passing folder probe does not verify renewal.
+Verify another authenticated probe after expiry using a newly brokered token.
+
+This policy allows no publication, expires at 20:00 UTC on December 12, 2026,
+and permits no incremental spending. The file and byte limits are proposed
+ceilings for a later publisher, not an authorization. Both existing publisher
+entrypoints reject a bound preflight policy. Existing manual paths outside
+that environment are unchanged. No automatic dispatch or perpetual host is
+enabled. The state database counts attempts, not vendor charges. Reconcile
+provider usage, invoice and storage deltas against zero incremental USD before
+renewal. If charges appear or paid spillover cannot be excluded, stop, preserve
+the evidence and resolve the variance before resuming. Never assume a missing
+billing record means zero. Roll back by stopping the probe and reverting the
+change, retaining its private ledger and reconciling the variable before removal.

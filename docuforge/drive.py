@@ -14,7 +14,7 @@ from uuid import uuid4
 FILE_ID = re.compile(r"[A-Za-z0-9_-]{8,128}")
 MAX_BYTES = 8 * 1024 * 1024
 FOLDER_MIME = "application/vnd.google-apps.folder"
-FIELDS = "id,name,mimeType,parents,trashed,shared,size,capabilities(canAddChildren)"
+FIELDS = "id,name,mimeType,parents,trashed,shared,ownedByMe,size,capabilities(canAddChildren)"
 RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 MAX_ATTEMPTS = 3
 MAX_RETRY_AFTER_SECONDS = 2.0

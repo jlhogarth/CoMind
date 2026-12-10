@@ -33,6 +33,8 @@ class InterruptingDrive:
 
 
 def run(source_bytes, request_id, folder, state_dir, token, engine="soffice"):
+    from publisher_preflight import block_preflight_publish
+    block_preflight_publish()
     if not REQUEST_ID.fullmatch(request_id) or not source_bytes:
         raise PublicationError("Invalid live Test request")
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)

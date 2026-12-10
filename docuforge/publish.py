@@ -226,6 +226,8 @@ def verify_saved_receipt(payload, verified):
 
 
 def publish(connection, drive, source_bytes, request_id, folder, engine="soffice"):
+    from publisher_preflight import block_preflight_publish
+    block_preflight_publish()
     if not REQUEST_ID.fullmatch(request_id) or not FILE_ID.fullmatch(folder):
         raise PublicationError("Request ID or approved folder ID has an invalid format")
     if not source_bytes or len(source_bytes) > MAX_BYTES:

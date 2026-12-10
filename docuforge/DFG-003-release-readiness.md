@@ -134,3 +134,33 @@ renewal. If charges appear or paid spillover cannot be excluded, stop, preserve
 the evidence and resolve the variance before resuming. Never assume a missing
 billing record means zero. Roll back by stopping the probe and reverting the
 change, retaining its private ledger and reconciling the variable before removal.
+
+### Renewable Test preflight
+
+Only the isolated, reviewed Test worker may use --renew-google. Bind the exact
+preflight policy, approved folder and retained private directory as above.
+Initialize the operator-owned directory with mode 0700 on the mounted volume
+only for a reconciled first start. Never initialize replacement state.
+Keep DFG_GOOGLE_CLIENT_ID, DFG_GOOGLE_CLIENT_SECRET and DFG_GOOGLE_REFRESH_TOKEN
+in sealed service-only runtime variables. Never inject these into PR builds,
+a shared workspace, local checkout or deployment logs. Do not bind a static
+access token alongside them. No secrets are required by CI.
+
+Use a dedicated Google client and owner consent with offline access and only
+https://www.googleapis.com/auth/drive.file. Select the approved folder with
+the same app via Google Picker. Reject broader grants. External OAuth apps in
+Testing may require reconsent after seven days. Verify the grant's actual
+lifetime before declaring unattended availability. Keep the service disabled
+until trusted deployment, secure custody and the spending ceiling are proven.
+
+Run python docuforge/publisher_preflight.py --renew-google for the first probe.
+Retain the state ID and time of completion in the private RunBook. After the
+returned access token lifetime, start a replacement on the same volume with
+--renew-google and --resume followed by that state ID. Require reopened true,
+a new probe ID, verified owner-private folder and publication_allowed false.
+The worker requests one token per probe after counting the attempt. It does
+not schedule itself, print tokens or persist them. Stop and reconcile on
+renewal_blocked or a lost response. For invalid_grant verify revocation and
+expiry before reconsent. For invalid_client check the client pairing. Do not
+retry a possible grant rotation automatically. Revoke the dedicated grant
+and stop the worker to withdraw access, retaining the private ledger.

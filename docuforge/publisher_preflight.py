@@ -10,6 +10,7 @@ import sqlite3
 from uuid import uuid4
 
 from drive import Drive, FILE_ID, FOLDER_MIME, PublicationError
+from google_renewal import RenewalError, renew
 from state_archive import _private_directory, _regular_private_file, StateArchiveError
 
 POLICY = "DFG_TEST_PUBLISHER_POLICY"
@@ -22,7 +23,7 @@ def block_preflight_publish():
         raise PublicationError("Test policy allows preflight only")
 
 
-def check(root, folder, previous, token, now):
+def check(root, folder, previous, token, now, *, renewable=False):
     try:
         policy = json.loads(os.environ.get(POLICY, ""))
     except ValueError:
@@ -38,7 +39,10 @@ def check(root, folder, previous, token, now):
         raise PublicationError("Missing prior publisher state")
     if db.is_symlink() or db.exists():
         _regular_private_file(db)
-    drive = Drive(token)
+    if renewable and token is not None:
+        raise PublicationError("Ambiguous Google credential sources")
+    drive = None if renewable else Drive(token)
+    lifetime = None
     if not db.exists():
         os.close(os.open(db, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     day = now.astimezone(timezone.utc).date().isoformat()
@@ -67,12 +71,19 @@ def check(root, folder, previous, token, now):
         print(json.dumps({"state_id": state_id, "probe_id": operation,
                           "attempt_today": count + 1}), flush=True)
         try:
+            if renewable:
+                access, lifetime = renew()
+                drive = Drive(access)
             meta = drive.metadata(folder)
             if not (meta and meta.get("id") == folder and meta.get("mimeType") == FOLDER_MIME
                     and meta.get("shared") is False and meta.get("trashed") is False
                     and meta.get("ownedByMe") is True
                     and meta.get("capabilities", {}).get("canAddChildren") is True):
                 raise PublicationError("Test destination failed owner and privacy checks")
+        except RenewalError:
+            conn.execute("UPDATE probe SET status='renewal_blocked' WHERE id=?", (operation,))
+            conn.commit()
+            raise
         except Exception:
             conn.execute("UPDATE probe SET status='blocked' WHERE id=?", (operation,))
             conn.commit()
@@ -80,6 +91,7 @@ def check(root, folder, previous, token, now):
         conn.execute("UPDATE probe SET status='verified' WHERE id=?", (operation,))
         conn.commit()
         return {"state_id": state_id, "probe_id": operation, "reopened": row is not None,
+                "renewed_lifetime_seconds": lifetime,
                 "status": "folder_verified", "publication_allowed": False,
                 "expected_incremental_usd": 0, "actual_usd": None}
 
@@ -87,6 +99,8 @@ def check(root, folder, previous, token, now):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resume", help="previously recorded state ID")
+    parser.add_argument("--renew-google", action="store_true",
+                        help="Use the isolated worker's sealed offline grant once")
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -95,6 +109,6 @@ if __name__ == "__main__":
             raise PublicationError("Private absolute DFG_STATE_DIR required")
         print(json.dumps(check(Path(root), os.environ.get("DOCUFORGE_TEST_FOLDER_ID"),
                                args.resume, os.environ.pop("DOCUFORGE_DRIVE_ACCESS_TOKEN", None),
-                               datetime.now(timezone.utc))))
+                               datetime.now(timezone.utc), renewable=args.renew_google)))
     except (PublicationError, StateArchiveError, OSError, sqlite3.Error) as error:
         parser.exit(1, f"Blocked: {error if isinstance(error, PublicationError) else type(error).__name__}\n")

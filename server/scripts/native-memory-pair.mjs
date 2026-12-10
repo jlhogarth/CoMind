@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { sessionRequest } from '../lib/native-session-memory.mjs';
 import { verifyRecall } from '../lib/native-session-recall.mjs';
 
-const proposal = '79cf8a02-2d67-4c25-a344-d4e643e80be6';
+const proposal = 'fa4c9be6-f9c1-4fba-b4d1-e00d9a32f907';
 const project = 'proj_tfOEmAph5NxtoQSFYytn2QBa';
 const operation = 'NCAP-MEMORY-20261207-01';
 const model = 'gpt-6-luna';

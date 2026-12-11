@@ -46,6 +46,11 @@ const environmentSchema = z
       .max(1024)
       .default(256),
     OPENAI_API_KEY: optionalNonEmptyString,
+    NCAP_TEST_ADMISSION: z.enum(['disabled', 'single']).default('disabled'),
+    NCAP_TEST_CONVERSATION_ID: optionalUuid,
+    NCAP_TEST_REVISION: z.string().regex(/^[0-9a-f]{40}$/).optional(),
+    NCAP_TEST_ORGANIZATION_ID: optionalNonEmptyString,
+    NCAP_TEST_PROJECT_ID: optionalNonEmptyString,
     OPENAI_MODEL: z.string().trim().min(1).default('gpt-6-luna'),
     OPENAI_REASONING_EFFORT: z.enum(['none', 'low', 'medium', 'high']).default('low'),
     OPENAI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1).max(8192).default(1024),

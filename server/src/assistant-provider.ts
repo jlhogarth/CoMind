@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import { bindSingleTest, singleTestCounter } from './providers/ncap-test-bootstrap.js';
 import { AssistantProvider } from './assistant.js';
 import { MeteredQualityGateProvider } from './assistant-quality-gate.js';
 import {
@@ -24,6 +25,7 @@ import type {
 } from './providers/governed-provider-execution.js';
 
 export interface RuntimeAdmission {
+  readonly testScope?: ReturnType<typeof bindSingleTest>['testScope'];
   readonly fundingPreflight: GovernedProviderFundingPreflight;
   readonly atomicAdmission: GovernedProviderAtomicAdmission;
 }
@@ -100,12 +102,21 @@ function createCurrentRuntimeGovernedOpenAIProvider(
     typeof bound.atomicAdmission.markUncertain !== 'function'
   )) throw new Error('Incomplete runtime admission authority');
 
-  const client = new OpenAI(openAIClientOptions(apiKey, options));
+  const testScope = bound?.testScope;
+  const client = new OpenAI({
+    ...openAIClientOptions(apiKey, options),
+    ...(testScope ? {
+      baseURL: 'https://api.openai.com/v1',
+      organization: testScope.apiOrganizationId,
+      project: testScope.apiProjectId,
+      fetchOptions: { redirect: 'error' as const },
+    } : {}),
+  });
   return new GovernedOpenAIAssistantProvider(
     {
       queryFn: input.queryFn,
       responses: client.responses as unknown as OpenAIResponsesClient,
-      inputTokenCounter: new OpenAIInputTokenCounter(
+      inputTokenCounter: testScope ? singleTestCounter : new OpenAIInputTokenCounter(
         client.responses.inputTokens as unknown as OpenAIInputTokensClient
       ),
       ...(bound ? {
@@ -169,4 +180,39 @@ export function createConfiguredAssistantProvider(
       verifierFailureFallback: env.ASSISTANT_QUALITY_VERIFIER_FAILURE_FALLBACK,
     }
   );
+}
+// Only trusted startup settings can opt into the single-response Test path.
+// Missing authority preserves the existing unbound, fail-closed default.
+export function createServerAssistantProvider(queryFn: QueryFunction): AssistantProvider | null {
+  if (env.ASSISTANT_PROVIDER === 'disabled' || env.NCAP_TEST_ADMISSION === 'disabled') {
+    return createConfiguredAssistantProvider({ queryFn });
+  }
+  const conversationId = env.NCAP_TEST_CONVERSATION_ID;
+  const apiOrganizationId = env.NCAP_TEST_ORGANIZATION_ID;
+  const apiProjectId = env.NCAP_TEST_PROJECT_ID;
+  const revision = env.NCAP_TEST_REVISION;
+  if (process.env.NODE_ENV !== 'test' || !conversationId || !apiOrganizationId ||
+      !apiProjectId || !revision || env.ASSISTANT_QUALITY_GATE !== 'disabled' ||
+      env.OPENAI_MODEL !== 'gpt-6-luna' || env.OPENAI_MAX_OUTPUT_TOKENS !== 64 ||
+      env.OPENAI_REASONING_EFFORT !== 'none' || env.OPENAI_MAX_RETRIES !== 0 ||
+      (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== revision)) {
+    throw new Error('Incomplete or conflicting single Test configuration');
+  }
+  const provider = createConfiguredAssistantProvider({
+    queryFn,
+    bindAdmission({ bindingId, proposalId, executionRole }) {
+      if (executionRole !== 'root') throw new Error('Single Test requires the root role');
+      return bindSingleTest(queryFn, Object.freeze({
+        bindingId, proposalId, conversationId, apiOrganizationId, apiProjectId, revision,
+      }));
+    },
+  });
+  if (!provider) throw new Error('Single Test provider unavailable');
+  return {
+    name: provider.name,
+    async generateResponse(request, observer) {
+      if (request.conversationId !== conversationId) throw new Error('Outside Test conversation');
+      return provider.generateResponse(request, observer);
+    },
+  };
 }

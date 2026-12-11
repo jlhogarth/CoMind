@@ -69,7 +69,8 @@ for _ in 1 2; do
 done
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/verify_20261210_001_ncap_test_grant_window.sql"
 
-psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -v test_sha="${GITHUB_SHA:-$(git -C "${repository_root}" rev-parse HEAD)}" <<'SQL'
+SELECT set_config('ncap.fixture_revision', :'test_sha', false);
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
 DO $$
 DECLARE
@@ -115,6 +116,7 @@ BEGIN
     ('member-change-race','synthetic-model','single',1.00,1.00,1),
     ('dispatch-approval','synthetic-model','single',1.00,1.00,1),
     ('delegate-memory','gpt-6-luna','group',1.00,0.50,2),
+    ('delegate-bootstrap','gpt-6-luna','single',0.01,0.01,1),
     ('delegate-approved','gpt-6-luna','single',0.01,0.01,1),
     ('delegate-revoked','gpt-6-luna','single',0.01,0.01,1),
     ('delegate-unbound','gpt-6-luna','single',0.01,0.01,1)
@@ -152,6 +154,11 @@ BEGIN
         v_project,'C2','isolated','paid_api_proposal',
         v_proposal::text,'Synthetic Test only','approved',clock_timestamp()+interval '1 hour')
       RETURNING authorization_request_id INTO v_request;
+    IF v_case.name='delegate-bootstrap' THEN
+      UPDATE comind.cm_foundry_authorization_request
+        SET evidence_refs=jsonb_build_array('github:commit:' || current_setting('ncap.fixture_revision'))
+        WHERE authorization_request_id=v_request;
+    END IF;
     INSERT INTO comind.cm_foundry_authorization_decision
       (authorization_request_id,decision,decided_by_actor_id,decision_basis,effective_until)
       VALUES(v_request,'approved',
@@ -174,7 +181,7 @@ BEGIN
       VALUES(v_proposal,v_binding,v_decision,v_case.scope_kind,'cash',
        'synthetic-org','synthetic-project',v_case.request_cap,CASE WHEN v_case.name='delegate-memory' THEN 1 ELSE v_case.request_limit END,
        clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes');
-    IF v_case.name IN ('delegate-approved', 'delegate-revoked', 'delegate-memory') THEN
+    IF v_case.name IN ('delegate-bootstrap', 'delegate-approved', 'delegate-revoked', 'delegate-memory') THEN
       v_grant_expiry := clock_timestamp()+interval '20 minutes';
       INSERT INTO comind.cm_ncap_test_proposal_approver
         (proposal_id,approver_actor_id,authority_ref,expires_at)
@@ -475,3 +482,4 @@ END;
 $$;
 SQL
 node "${repository_root}/server/scripts/ncap-test-hosted-http.mjs"
+NCAP_TEST_REVISION="${GITHUB_SHA:-$(git -C "${repository_root}" rev-parse HEAD)}" node "${repository_root}/server/scripts/ncap-test-bootstrap.mjs"

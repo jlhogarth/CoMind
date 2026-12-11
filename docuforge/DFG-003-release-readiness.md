@@ -194,3 +194,41 @@ authorization and probe rows together with provider evidence. No automatic
 unlock, deletion, new ledger or credential rotation is authorized. Preserve
 evidence for the owning lane to adjudicate before resuming. Disable the
 command for rollback and retain the existing volume.
+
+### Protected Google enrollment endpoint
+
+The one-shot enrollment application starts with
+`python docuforge/oauth_callback.py`. It binds to loopback, so use a trusted
+HTTPS reverse proxy on the same host. Disable query, authorization header
+and cookie logging at ingress and downstream. Expose only the start and
+callback routes. Keep this service separate from the publisher worker and
+enable it only for an operator-enrollment window.
+
+Configure `DFG_OAUTH_ORIGIN` with the verified HTTPS origin and register the
+exact origin plus `/oauth/google/callback` on the dedicated Google web client.
+Bind `DFG_STATE_DIR` to a private directory on retained Test storage, separate
+from the publisher ledger. Bind `DFG_GOOGLE_CLIENT_ID`,
+`DFG_GOOGLE_CLIENT_SECRET` and a generated operator password of at least 32
+characters via secure runtime configuration. The password variable is
+`DFG_OAUTH_OPERATOR_PASSWORD`. Supply `DFG_OAUTH_SECRET_RESOURCE` as the full
+Google Secret Manager resource using the numerical project ID, and inject
+a short-lived `DFG_OAUTH_SECRET_WRITER_TOKEN` for an identity permitted only to
+add versions to that specific Test secret. Confirm the provider and cost
+envelope before enabling the service. No runtime is provisioned by this code.
+
+The operator opens `/oauth/google/start` on the protected origin, signs in
+with the enrollment username `operator`, then selects the authorization
+button. Google consent must be for the dedicated client with offline access
+and the Drive file scope. The callback uses PKCE, browser-bound state and
+a ten-minute window. It returns a generic result to the browser and retains
+only a nonsecret version reference on successful storage. Keep the app
+disabled after enrollment. If the exchange or storage result is uncertain,
+reconcile the enrollment row and secret version independently before a
+replacement attempt. Do not discard the ledger or replay the code.
+
+Independently verify the new secret version before binding it as the
+publisher's `DFG_GOOGLE_REFRESH_TOKEN` through the approved secret-injection
+mechanism. Access to the approved folder through that Google app and its
+Picker grant still requires separate verification. Confirm the publisher's
+read-only probe and replacement recovery on the same Test volume before
+enabling any recurring work.

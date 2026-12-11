@@ -91,6 +91,25 @@ try {
  assert.equal(rows.filter(r=>r.event_type==='assistant_generation_completed').length,2);
  assert.equal((await query('select * from comind.cm_message where conv_id=$1')).length,4);
  console.log('PASS provider interruption, reload, explicit new generation, two replies,',rows.length,'contiguous events');
+ // Lose the acknowledgement after the real server has committed the input.
+ await page.route('**/messages', async route=>{
+   const response=await route.fetch();
+   assert.equal(response.status(),201);
+   await route.abort('failed');
+ },{times:1});
+ await ask('Lost acknowledgement');
+ await page.waitForSelector('#regenerate:visible');
+ assert.equal(await page.locator('.message.user .content').last().textContent(),'Lost acknowledgement');
+ assert.equal(await page.inputValue('#messageText'),'');
+ assert.equal(calls,3);
+ await page.reload();
+ await page.waitForSelector('#regenerate:visible');
+ assert.equal(calls,3);
+ await page.click('#regenerate');
+ await page.waitForFunction(()=>document.querySelectorAll('.message.assistant').length===3);
+ assert.equal(calls,4);
+ assert.equal((await query("select * from comind.cm_message where conv_id=$1 and role='user'")).length,3);
+ console.log('PASS dropped input acknowledgement, reload, no auto-send, single explicit reply');
 } finally {
  gate.resolve();
  await browser.close();

@@ -410,6 +410,30 @@
         "reason": "Owner-run backup and external restore passed. A scheduled trigger and recovery from an interrupted unattended run still need proof.",
         "wakeCondition": "CFR owner checks the scheduled receipt, fresh saved-copy restore, interruption and stop controls."
       }
+    },
+    {
+      "routeId": "cfr-638-project-intake",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/638",
+      "routeState": "scheduled_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/639"
+      ],
+      "verifiedAt": "2026-12-10",
+      "lastObservedDate": "2026-12-10",
+      "limitation": "Test job 7 ran. Controlled interruption and independent unattended recovery remain unproven.",
+      "nextAction": "CFR owner verifies catch-up after one skipped intake tick and compares the next durable receipt before promotion.",
+      "sourceAccess": "canonical_comind_data",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/638",
+        "reason": "Test job 7 ran. Controlled interruption and independent unattended recovery remain unproven.",
+        "wakeCondition": "CFR owner verifies catch-up after one skipped intake tick and compares the next durable receipt before promotion."
+      }
     }
   ],
   "inventoryScope": "Inspected Development/Test provider routes and isolated process proofs; not a census of every historical CoMind module or connected service."

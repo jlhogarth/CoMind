@@ -18,9 +18,9 @@ export function registerChatRecovery(app: FastifyInstance, query: QueryFunction)
       return reply.code(404).send({ error: 'Saved turn unavailable' });
     }
     const result = await query<{
-      user_id: string; generation_id: string | null; status: string;
+      user_id: string; user_content: string; generation_id: string | null; status: string;
       assistant_id: string | null; text: string; last_sequence: string | null;
-    }>(`SELECT u.msg_id AS user_id, g.generation_id, coalesce(g.status,'saved') AS status,
+    }>(`SELECT u.msg_id AS user_id, u.content AS user_content, g.generation_id, coalesce(g.status,'saved') AS status,
        a.msg_id AS assistant_id,
        CASE WHEN g.status='completed' THEN a.content ELSE coalesce(d.partial,'') END AS text,
        d.last_sequence

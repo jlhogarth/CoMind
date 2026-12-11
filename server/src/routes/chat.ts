@@ -459,6 +459,11 @@ export function registerChatRoutes(app: FastifyInstance) {
             const saved = await request('/api/conversations/' + encodeURIComponent(id) + '/saved-turn',
               { cache: 'no-store', headers: { 'X-CFR-Turn': key } });
             if (cycle !== watchId || selectedConversationId !== id) return;
+            if (pending && pending.id === id && pending.key === key) {
+              if (messageInput.value === pending.content) messageInput.value = '';
+              pending = null;
+            }
+            appendMessage({ msg_id: saved.user_id, role: 'user', content: saved.user_content });
             if (saved.status === 'completed') {
               stopWatching();
               remember('cfr-turn:' + id, null);
@@ -470,7 +475,7 @@ export function registerChatRoutes(app: FastifyInstance) {
             recovery.hidden = false;
             partial.textContent = saved.text || '';
             const active = saved.status === 'active';
-            sendButton.disabled = messageInput.disabled = active;
+            sendButton.disabled = messageInput.disabled = active || (waiting && attempts < 3);
             const waiting = saved.status === 'saved';
             recoveryStatus.textContent = active ? 'Response in progress. Showing saved text.' :
               waiting ? 'Your message is saved. No response has started.' :

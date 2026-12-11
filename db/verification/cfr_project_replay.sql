@@ -3,5 +3,6 @@
 \ir cfr_project_fixture.sql
 \ir ../operations/cfr_project_hold_test.sql
 \ir ../operations/cfr_project_hold_test.sql
+\ir ../operations/cfr_project_sweep_test.sql
 \ir cfr_project_scenarios.sql
 \ir cfr_project_hold_test.sql

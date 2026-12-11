@@ -58,6 +58,50 @@ create or replace trigger cfr_keep_hold before update or delete or truncate on c
 create or replace trigger cfr_keep_review before update or delete or truncate on comind.cm_cfr_project_review
  for each statement execute function comind.cm_cfr_preserve_hold();
 
+-- Return private identifiers and decision codes only. Scope every observation
+-- to the certified snapshot. An unresolved or withdrawn binding blocks promotion.
+create or replace function comind.cm_cfr_classify_archive()
+returns table(tid text, disposition text)
+language sql stable security invoker set search_path=pg_catalog as $$
+ with bindings as (
+   select e.external_conversation_id tid,
+     bool_or(e.event_type='bound' and p.project_key='COMIND' and
+       p.canonical_project_id='8ac9fab3-35df-48fb-b1df-95285fee9dc0') ours,
+     bool_or(e.event_type='bound' and (p.project_key is distinct from 'COMIND' or
+       p.canonical_project_id is distinct from '8ac9fab3-35df-48fb-b1df-95285fee9dc0')) other
+   from comind_pm.pm_lane_conversation_binding_events e
+   left join comind_pm.pm_work_items w on w.id=e.work_item_id
+   left join comind_pm.pm_projects p on p.id=w.project_id
+   where e.execution_surface='chatgpt' and nullif(btrim(e.external_conversation_id),'') is not null
+     and not exists(select from comind_pm.pm_lane_conversation_binding_events x where x.supersedes_event_id=e.id)
+   group by 1
+ ), certified as materialized (
+   select distinct a.source_conversation_id tid,a.import_id,a.title
+   from comind.cm_archive_snapshot_conversation s
+   join comind.cm_conversation_history_baseline h using(import_id)
+   join comind.cm_archive_import i using(import_id)
+   join comind.cm_archive_conversation_observation a on a.import_id=s.observation_import_id
+     and a.source_conversation_id=s.source_conversation_id
+   where h.source_kind='native_openai_export' and h.certified_at is not null and i.status='PASS' and s.present
+ ), hints as (
+   select c.tid,bool_or(c.title ~* '\m(comind|(CFR|NCAP|CHIST|DFG|AED|GER|GOV|DRB)-[0-9A-Z]+)\M') title_hint,
+    bool_or(n.raw_node #>> '{message,content,parts}' ~* 'https://github[.]com/jlhogarth/comind/(issues|pull)/[0-9]+\M') repo_hint
+   from certified c left join comind.cm_archive_node_observation n
+    on n.source_conversation_id=c.tid and n.import_id=c.import_id and n.role='user'
+   group by 1
+ )
+ select coalesce(b.tid,h.tid), case
+    when b.ours and b.other then 'conflict'
+    when b.ours and h.tid is null then 'missing'
+    when b.ours then 'associated'
+    when b.tid is not null then 'excluded'
+    when h.repo_hint then 'user_reference'
+    when h.title_hint then 'title_only'
+    else 'unassigned' end
+ from bindings b full join hints h using(tid)
+$$;
+revoke all on function comind.cm_cfr_classify_archive() from public,anon,authenticated,service_role;
+
 create or replace function comind.cm_cfr_review_project() returns jsonb
 language plpgsql security invoker set search_path=pg_catalog set timezone='UTC' as $$
 declare
@@ -74,20 +118,16 @@ begin
  with live as materialized (
    select c.* from comind.cm_conversation c where c.project_id=project
      and c.source in ('live','native_chatgpt_live','cfr_visible_relay')
+ ), classes as materialized (
+   select * from comind.cm_cfr_classify_archive()
  ), bound as materialized (
-   select distinct e.external_conversation_id tid
-   from comind_pm.pm_lane_conversation_binding_events e
-   join comind_pm.pm_work_items w on w.id=e.work_item_id
-   join comind_pm.pm_projects p on p.id=w.project_id
-   where p.canonical_project_id=project and p.project_key='COMIND'
-     and e.event_type='bound' and e.execution_surface='chatgpt'
-     and not exists(select from comind_pm.pm_lane_conversation_binding_events x where x.supersedes_event_id=e.id)
+   select tid from classes where disposition in ('associated','missing')
  ), archives as materialized (
    select distinct a.import_id,a.source_conversation_id,a.raw_source_hash,
     a.topology_hash,a.node_count,a.message_count, a.updated_at,
     map_size.n mapped, nodes.n observed, nodes.msgs
    from bound b join comind.cm_archive_snapshot_conversation s on s.source_conversation_id=b.tid and s.present
-   join comind.cm_conversation_history_baseline h on h.import_id=s.import_id and h.source_kind='native_openai_export'
+   join comind.cm_conversation_history_baseline h on h.import_id=s.import_id and h.certified_at is not null and h.source_kind='native_openai_export'
    join comind.cm_archive_import i on i.import_id=h.import_id and i.status='PASS'
    join comind.cm_archive_conversation_observation a on a.import_id=s.observation_import_id and a.source_conversation_id=b.tid
    cross join lateral (select count(*) n from jsonb_object_keys(a.raw_conversation->'mapping')) map_size
@@ -141,6 +181,7 @@ begin
    'sequence_gaps',(select count(*) from (select conv_id from events group by conv_id
      having min(sequence_no)<>1 or count(distinct sequence_no)<>max(sequence_no) or count(*)<>count(distinct sequence_no)) g),
    'incomplete_generations',(select count(*) from comind.cm_assistant_generation g join live using(conv_id) where g.status<>'completed'),
+   'classification',(select jsonb_object_agg(disposition,n) from (select disposition,count(*) n from classes group by 1) counts),
    'bound_threads',(select count(*) from bound),
    'missing_archive_threads',(select count(*) from bound b where not exists(select from archives a where a.source_conversation_id=b.tid)),
    'archive_versions',(select count(*) from archives),

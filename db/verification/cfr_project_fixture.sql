@@ -39,3 +39,4 @@ insert into comind.cm_conversation_capture_event(conv_id,sequence_no,captured_at
 insert into comind.cm_conversation(project_id,source) values(gen_random_uuid(),'live');
 alter table comind.cm_archive_conversation_observation add column title text;
 update comind.cm_archive_conversation_observation set title='CoMind private candidate' where source_conversation_id='private';
+alter table comind.cm_archive_node_observation add column role text, add column raw_node jsonb;

@@ -118,6 +118,12 @@ export function registerChatRoutes(app: FastifyInstance) {
         <header>
           <h2 id="activeTitle">Select or create a conversation</h2>
           <div id="status" class="muted" role="status"></div>
+          <section id="recovery" hidden>
+            <p id="recoveryStatus" role="status"></p>
+            <div id="partialText" class="content"></div>
+            <button type="button" id="recheck">Check saved response</button>
+            <button type="button" id="regenerate" hidden>Request a new reply</button>
+          </section>
         </header>
         <section id="messages" aria-live="polite"></section>
         <form id="messageForm">
@@ -195,8 +201,10 @@ export function registerChatRoutes(app: FastifyInstance) {
       }
 
       function appendMessage(row) {
+        if (row.msg_id && Array.from(messages.children).some(el => el.dataset.message === row.msg_id)) return;
         const article = document.createElement('article');
         article.className = 'message ' + row.role;
+        if (row.msg_id) article.dataset.message = row.msg_id;
         const role = document.createElement('div');
         role.className = 'role';
         role.textContent = row.role;
@@ -300,7 +308,8 @@ export function registerChatRoutes(app: FastifyInstance) {
 
       async function loadConversations(preferredId) {
         const conversations = await request('/api/conversations');
-        if (preferredId) selectedConversationId = preferredId;
+        const requested = preferredId || recall('cfr-selected');
+        if (conversations.some(item => item.conv_id === requested)) selectedConversationId = requested;
         renderConversationButtons(conversations);
         if (selectedConversationId) {
           await selectConversation(selectedConversationId, false);
@@ -310,14 +319,21 @@ export function registerChatRoutes(app: FastifyInstance) {
       }
 
       async function selectConversation(id, refreshList = true) {
+        stopWatching();
         selectedConversationId = id;
+        messageInput.disabled = sendButton.disabled = true;
+        remember('cfr-selected', id);
         const data = await request('/api/conversations/' + encodeURIComponent(id));
+        if (selectedConversationId !== id) return;
         activeTitle.textContent = data.conversation.title || 'Untitled conversation';
         selectedProjectId = data.conversation.project_id || null;
         renderMessages(data.messages);
         messageInput.disabled = false;
         sendButton.disabled = false;
+        const key = recall('cfr-turn:' + id);
+        if (key) watch(id, key);
         await loadMemories();
+        if (selectedConversationId !== id) return;
         setStatus(selectedProjectId
           ? 'Conversation and governed project memory loaded from PostgreSQL.'
           : 'Conversation loaded, but it is not assigned to a project.');
@@ -410,44 +426,143 @@ export function registerChatRoutes(app: FastifyInstance) {
         }
       });
 
+      const recovery = document.getElementById('recovery');
+      const partial = document.getElementById('partialText');
+      const recoveryStatus = document.getElementById('recoveryStatus');
+      const retry = document.getElementById('regenerate');
+      let watchId = 0;
+      let timer;
+      let pending = null;
+
+      function remember(slot, value) {
+        try { value ? sessionStorage.setItem(slot, value) : sessionStorage.removeItem(slot); }
+        catch { setStatus('Tab storage unavailable. Reload recovery is limited.'); }
+      }
+      function recall(slot) {
+        try { return sessionStorage.getItem(slot); } catch { return null; }
+      }
+      function stopWatching() {
+        watchId++;
+        clearTimeout(timer);
+        recovery.hidden = retry.hidden = true;
+        partial.textContent = '';
+        retry.onclick = null;
+      }
+      function watch(id, key) {
+        stopWatching();
+        const cycle = watchId;
+        let attempts = 0;
+        async function read() {
+          if (cycle !== watchId || selectedConversationId !== id) return;
+          attempts++;
+          try {
+            const saved = await request('/api/conversations/' + encodeURIComponent(id) + '/saved-turn',
+              { cache: 'no-store', headers: { 'X-CFR-Turn': key } });
+            if (cycle !== watchId || selectedConversationId !== id) return;
+            if (saved.status === 'completed') {
+              stopWatching();
+              remember('cfr-turn:' + id, null);
+              appendMessage({ msg_id: saved.assistant_id, role: 'assistant', content: saved.text });
+              setStatus('Saved response recovered.');
+              sendButton.disabled = messageInput.disabled = false;
+              return;
+            }
+            recovery.hidden = false;
+            partial.textContent = saved.text || '';
+            const active = saved.status === 'active';
+            sendButton.disabled = messageInput.disabled = active;
+            const waiting = saved.status === 'saved';
+            recoveryStatus.textContent = active ? 'Response in progress. Showing saved text.' :
+              waiting ? 'Your message is saved. No response has started.' :
+              'Response interrupted. Saved text is incomplete.';
+            retry.hidden = active || !assistantEnabled || (waiting && attempts < 3);
+            retry.onclick = () => {
+              if (!retry.hidden && cycle === watchId) void generate(id, key, saved.user_id);
+            };
+            if (!active && !waiting) return;
+          } catch {
+            if (cycle !== watchId) return;
+            recovery.hidden = false;
+            retry.hidden = true;
+            recoveryStatus.textContent = 'Checking saved state. No request was sent again.';
+          }
+          if (attempts < 40) timer = setTimeout(read, Math.min(5000, 700 + attempts * 160));
+          else recoveryStatus.textContent = 'Automatic checks paused. Check saved response to continue.';
+        }
+        void read();
+      }
+      function reconnect() {
+        const key = recall('cfr-turn:' + selectedConversationId);
+        if (key) watch(selectedConversationId, key);
+      }
+      document.getElementById('recheck').onclick = reconnect;
+      window.addEventListener('online', reconnect);
+
+      async function generate(id, key, userId) {
+        sendButton.disabled = messageInput.disabled = true;
+        setStatus('Message persisted. Requesting assistant response from ' + assistantProvider + '.');
+        watch(id, key);
+        const requestCycle = watchId;
+        try {
+          const persistedAssistant = await request(
+            '/api/conversations/' + encodeURIComponent(id) + '/assistant-response',
+            { method: 'POST', headers: { 'X-CFR-User': userId } }
+          );
+          if (selectedConversationId !== id || requestCycle !== watchId) return;
+          stopWatching();
+          remember('cfr-turn:' + id, null);
+          appendMessage(persistedAssistant);
+          setStatus('Assistant response persisted.');
+        } catch {
+          if (selectedConversationId === id && requestCycle === watchId) {
+            setStatus('Message saved. Checking the response without resending.');
+            watch(id, key);
+          }
+        } finally {
+          if (selectedConversationId === id) sendButton.disabled = messageInput.disabled = false;
+        }
+      }
+
       document.getElementById('messageForm').addEventListener('submit', async (event) => {
         event.preventDefault();
-        const content = messageInput.value.trim();
-        if (!selectedConversationId || !content) return;
-        sendButton.disabled = true;
+        const content = messageInput.value;
+        const id = selectedConversationId;
+        if (!id || !content.trim() || sendButton.disabled) return;
+        if (!pending || pending.id !== id || pending.content !== content) {
+          const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2,'0')).join('');
+          pending = { id, content, key };
+        }
+        const { key } = pending;
+        stopWatching();
+        remember('cfr-turn:' + id, key);
+        sendButton.disabled = messageInput.disabled = true;
         try {
-          const persistedUser = await request('/api/conversations/' + encodeURIComponent(selectedConversationId) + '/messages', {
+          const persistedUser = await request('/api/conversations/' + encodeURIComponent(id) + '/messages', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-CFR-Turn': key },
             body: JSON.stringify({ role: 'user', content })
           });
+          if (selectedConversationId !== id) return;
+          pending = null;
           messageInput.value = '';
           appendMessage(persistedUser);
-
           if (!assistantEnabled) {
+            remember('cfr-turn:' + id, null);
             setStatus('Message persisted. Assistant provider is not configured yet.');
             return;
           }
-
-          setStatus('Message persisted. Requesting assistant response from ' + assistantProvider + '.');
-          try {
-            const persistedAssistant = await request(
-              '/api/conversations/' + encodeURIComponent(selectedConversationId) + '/assistant-response',
-              { method: 'POST' }
-            );
-            appendMessage(persistedAssistant);
-            setStatus('Assistant response persisted.');
-          } catch (assistantError) {
-            setStatus('Message persisted. ' + assistantError.message + '.');
-          }
+          await generate(id, key, persistedUser.msg_id);
         } catch (error) {
-          setStatus(error.message);
+          if (selectedConversationId === id) {
+            setStatus(error.message);
+            watch(id, key);
+          }
         } finally {
-          sendButton.disabled = false;
+          if (selectedConversationId === id) sendButton.disabled = messageInput.disabled = false;
         }
       });
 
-      Promise.all([loadAssistantStatus(), loadConversations()])
+      loadAssistantStatus().catch(() => setStatus("Assistant status unavailable.")).then(() => loadConversations())
         .catch((error) => setStatus(error.message));
     </script>
   </body>

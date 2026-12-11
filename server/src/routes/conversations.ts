@@ -1,3 +1,4 @@
+import { registerChatRecovery, turnDigest } from './chat-recovery.js';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -17,7 +18,7 @@ const CreateConversationSchema = z
 const AppendMessageSchema = z
   .object({
     role: z.enum(['user', 'assistant', 'system', 'tool']),
-    content: z.string().trim().min(1).max(100000),
+    content: z.string().max(100000).refine(value => value.trim().length > 0),
   })
   .strict();
 
@@ -37,6 +38,7 @@ export function registerConversationRoutes(
   queryFn: QueryFunction = query,
   conversationLock: ConversationLockRunner = withConversationLock
 ) {
+  registerChatRecovery(app, queryFn);
   app.get('/api/conversations', async () => {
     const { rows } = await queryFn<any>(
       'SELECT conv_id, title, source, created_at FROM comind.cm_conversation ORDER BY created_at DESC'
@@ -69,7 +71,7 @@ export function registerConversationRoutes(
          FROM comind.cm_project
          WHERE project_id = COALESCE(
            $1::uuid,
-           (SELECT project_id FROM comind.cm_project WHERE slug='comind' LIMIT 1)
+           (SELECT (array_agg(project_id))[1] FROM comind.cm_project WHERE slug='comind' HAVING count(*)=1)
          )
            AND org_id IS NOT NULL
        )
@@ -93,7 +95,22 @@ export function registerConversationRoutes(
     }
 
     const { role, content } = parsed.data;
-    const locked = await conversationLock(id, async (lockedQuery) => {
+    const token = req.headers['x-cfr-turn'];
+    const digest = turnDigest(token);
+    if (token !== undefined && (!digest || role !== 'user')) {
+      return reply.code(400).send({ error: 'Invalid turn key' });
+    }
+    const locked = await conversationLock(id.toLowerCase(), async (lockedQuery) => {
+      if (digest) {
+        const prior = await lockedQuery<AppendMessageResultRow>(
+          `SELECT m.*, false AS generation_active, e.capture_event_id
+           FROM comind.cm_message m
+           JOIN comind.cm_conversation_capture_event e ON e.conv_id=m.conv_id AND e.msg_id=m.msg_id
+             AND e.event_type='user_message_observed'
+           WHERE m.conv_id=$1 AND m.role='user' AND m.meta->>'cfr_turn_sha256'=$2`,
+          [id, digest]);
+        if (prior.rows[0]) return prior.rows[0];
+      }
       const { rows } = await lockedQuery<AppendMessageResultRow>(
         `WITH conversation_state AS (
            SELECT
@@ -106,8 +123,9 @@ export function registerConversationRoutes(
            FROM comind.cm_conversation AS c
            WHERE c.conv_id=$1
          ), inserted AS (
-           INSERT INTO comind.cm_message (conv_id, role, content)
-           SELECT conv_id, $2, $3
+           INSERT INTO comind.cm_message (conv_id, role, content, meta)
+           SELECT conv_id, $2, $3, CASE WHEN $4::text IS NOT NULL
+             THEN jsonb_build_object('cfr_turn_sha256',$4::text) ELSE NULL END
            FROM conversation_state
            WHERE generation_active=false
            RETURNING msg_id, conv_id, role, content, created_at, meta
@@ -141,7 +159,7 @@ export function registerConversationRoutes(
          FROM conversation_state AS state
          LEFT JOIN inserted ON TRUE
          LEFT JOIN captured ON TRUE`,
-        [id, role, content]
+        [id, role, content, digest]
       );
       return rows[0] ?? null;
     });
@@ -154,6 +172,9 @@ export function registerConversationRoutes(
     }
     if (locked.value.generation_active || !locked.value.msg_id || !locked.value.capture_event_id) {
       return reply.code(409).send({ error: 'Conversation is generating an assistant response' });
+    }
+    if (digest && locked.value.content !== content) {
+      return reply.code(409).send({ error: 'Turn key already used for different text' });
     }
     return reply.code(201).send({
       msg_id: locked.value.msg_id,

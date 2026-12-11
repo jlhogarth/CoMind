@@ -209,6 +209,9 @@ export function registerAssistantRoutes(
         if (!turn) {
           return { kind: 'no-user-message' as const };
         }
+        if (req.headers['x-cfr-user'] !== undefined && req.headers['x-cfr-user'] !== turn.user_msg_id) {
+          return { kind: 'changed' as const };
+        }
         if (turn.assistant_msg_id) {
           return { kind: 'replay' as const, message: replayMessage(turn) };
         }
@@ -294,6 +297,9 @@ export function registerAssistantRoutes(
           .header('Retry-After', '1')
           .code(409)
           .send({ error: 'Assistant response generation is already in progress' });
+      }
+      if (locked.value.kind === 'changed') {
+        return reply.code(409).send({ error: 'The selected turn is no longer current' });
       }
       if (locked.value.kind === 'no-user-message') {
         setServerTiming(reply, { claimMs });

@@ -1,4 +1,4 @@
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   ConversationLockRunner,
@@ -32,31 +32,51 @@ interface AppendMessageResultRow {
   capture_event_id: string | null;
 }
 
+type TestConversationScope = {
+  conversationId: string;
+  projectId: string;
+  authorize(request: FastifyRequest): Promise<{
+    permitsReplay(message: {content: string; meta: Record<string, unknown> | null}): boolean;
+  } | null>;
+};
+
 export function registerConversationRoutes(
   app: FastifyInstance,
   queryFn: QueryFunction = query,
-  conversationLock: ConversationLockRunner = withConversationLock
+  conversationLock: ConversationLockRunner = withConversationLock,
+  scope?: TestConversationScope
 ) {
   app.get('/api/conversations', async () => {
     const { rows } = await queryFn<any>(
-      'SELECT conv_id, title, source, created_at FROM comind.cm_conversation ORDER BY created_at DESC'
+      'SELECT conv_id, title, source, created_at FROM comind.cm_conversation'
+      + (scope ? ' WHERE conv_id=$1 AND project_id=$2' : ' ORDER BY created_at DESC'),
+      scope ? [scope.conversationId, scope.projectId] : []
     );
     return rows;
   });
 
   app.get<{ Params: { id: string } }>('/api/conversations/:id', async (req, reply) => {
     const { id } = req.params;
-    const conv = await queryFn<any>('SELECT * FROM comind.cm_conversation WHERE conv_id=$1', [id]);
+    const conv = await queryFn<any>('SELECT * FROM comind.cm_conversation WHERE conv_id=$1' + (scope ? ' AND project_id=$2' : ''),
+      scope ? [id, scope.projectId] : [id]);
     if (!conv.rows[0]) return reply.code(404).send({ error: 'Conversation not found' });
 
     const msgs = await queryFn<any>(
-      'SELECT * FROM comind.cm_message WHERE conv_id=$1 ORDER BY created_at ASC, msg_id ASC',
-      [id]
+      'SELECT * FROM comind.cm_message WHERE conv_id=$1'
+      + (scope ? ' AND EXISTS (SELECT 1 FROM comind.cm_conversation WHERE conv_id=$1 AND project_id=$2)' : '')
+      + ' ORDER BY created_at ASC, msg_id ASC',
+      scope ? [id, scope.projectId] : [id]
     );
+    if (scope) {
+      const access = await scope.authorize(req);
+      if (!access || msgs.rows.some(row => row.role === 'assistant' && !access.permitsReplay(row))) {
+        return reply.code(404).send({error: 'Conversation not found'});
+      }
+    }
     return { conversation: conv.rows[0], messages: msgs.rows };
   });
 
-  app.post('/api/conversations', async (req, reply) => {
+  if (!scope) app.post('/api/conversations', async (req, reply) => {
     const parsed = CreateConversationSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid body', details: parsed.error.issues });
@@ -93,6 +113,9 @@ export function registerConversationRoutes(
     }
 
     const { role, content } = parsed.data;
+    if (scope && (role !== 'user' || content !== '/recall')) {
+      return reply.code(400).send({error: 'This Test conversation accepts /recall from the user'});
+    }
     const locked = await conversationLock(id, async (lockedQuery) => {
       const { rows } = await lockedQuery<AppendMessageResultRow>(
         `WITH conversation_state AS (
@@ -104,7 +127,7 @@ export function registerConversationRoutes(
                WHERE g.conv_id=c.conv_id AND g.status='active'
              ) AS generation_active
            FROM comind.cm_conversation AS c
-           WHERE c.conv_id=$1
+           WHERE c.conv_id=$1 ${scope ? 'AND c.project_id=$4' : ''}
          ), inserted AS (
            INSERT INTO comind.cm_message (conv_id, role, content)
            SELECT conv_id, $2, $3
@@ -141,7 +164,7 @@ export function registerConversationRoutes(
          FROM conversation_state AS state
          LEFT JOIN inserted ON TRUE
          LEFT JOIN captured ON TRUE`,
-        [id, role, content]
+        scope ? [id, role, content, scope.projectId] : [id, role, content]
       );
       return rows[0] ?? null;
     });

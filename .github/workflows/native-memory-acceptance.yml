@@ -1,0 +1,43 @@
+name: Native memory isolated application replay
+on:
+  push:
+    branches: [issue-632-native-session-memory]
+    paths: [.github/workflows/native-memory-acceptance.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ncap-memory-632
+  cancel-in-progress: false
+jobs:
+  pair:
+    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Protect enrolled native memory across the Test chat routes (#632)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare and test the isolated runner
+        working-directory: server
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Restore verified synthetic evidence only
+        uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48626925296
+          artifact-ids: '16445173827'
+          path: ${{ runner.temp }}/pair
+          merge-multiple: true
+      - name: Exercise the application against the saved source
+        working-directory: server
+        env:
+          NATIVE_HISTORY_MOBILE_TEST: "1"
+          NATIVE_PAIR_FILE: ${{ runner.temp }}/pair/pair.json
+        run: node --test test/native-history-route.test.mjs

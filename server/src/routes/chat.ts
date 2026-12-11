@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 
-export function registerChatRoutes(app: FastifyInstance) {
+export function registerChatRoutes(app: FastifyInstance, nativeHistoryTest = false) {
   app.get('/chat', async (_req, reply) => {
     const html = `<!doctype html>
 <html lang="en">
@@ -60,7 +60,7 @@ export function registerChatRoutes(app: FastifyInstance) {
       <aside>
         <h1>CoMind Chat</h1>
         <p class="muted">Durable conversation and governed memory surface</p>
-        <div class="new-conversation">
+        <div class="new-conversation"${nativeHistoryTest ? ' hidden' : ''}>
           <label for="conversationTitle">New conversation title</label>
           <input id="conversationTitle" maxlength="200" autocomplete="off" />
           <button id="createConversation" class="primary" type="button">Create conversation</button>
@@ -68,7 +68,7 @@ export function registerChatRoutes(app: FastifyInstance) {
         <h2>Conversations</h2>
         <div id="conversationList" aria-live="polite"></div>
 
-        <section class="memory-section" aria-labelledby="memoryHeading">
+        <section${nativeHistoryTest ? ' hidden' : ''} class="memory-section" aria-labelledby="memoryHeading">
           <div>
             <h2 id="memoryHeading">Durable memory</h2>
             <p class="muted">Project-scoped, provenance-preserving lifecycle controls.</p>
@@ -204,6 +204,15 @@ export function registerChatRoutes(app: FastifyInstance) {
         content.className = 'content';
         content.textContent = row.content;
         article.append(role, content);
+        if (${nativeHistoryTest} && row.meta?.native_history) {
+          const reference = row.meta.native_history;
+          const citation = document.createElement('small');
+          citation.className = 'native-source';
+          citation.style.overflowWrap = 'anywhere';
+          citation.textContent = 'Source message ' + reference.item_id;
+          citation.title = reference.sha256;
+          article.append(citation);
+        }
         messages.appendChild(article);
         messages.scrollTop = messages.scrollHeight;
       }
@@ -317,8 +326,8 @@ export function registerChatRoutes(app: FastifyInstance) {
         renderMessages(data.messages);
         messageInput.disabled = false;
         sendButton.disabled = false;
-        await loadMemories();
-        setStatus(selectedProjectId
+        if (!${nativeHistoryTest}) await loadMemories();
+        setStatus(${nativeHistoryTest} ? 'Enter /recall to retrieve the enrolled source.' : selectedProjectId
           ? 'Conversation and governed project memory loaded from PostgreSQL.'
           : 'Conversation loaded, but it is not assigned to a project.');
         if (refreshList) {

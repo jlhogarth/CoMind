@@ -19,7 +19,7 @@ import { registerSpendingGuardrailRoutes } from './routes/spending-guardrail.js'
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerResearchRoutes } from './routes/research.js';
 import { registerChecklistRoutes } from './routes/checklist.js';
-import { registerAssistantRoutes } from './routes/assistant.js';
+import { registerAssistantRoutes, type ScopedAssistantResolver } from './routes/assistant.js';
 import { registerMemoryRoutes } from './routes/memory.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerGovernanceRoutes } from './routes/governance.js';
@@ -39,6 +39,7 @@ type AppDependencies = {
   databaseHealth: typeof databaseHealth;
   closePool: typeof closePool;
   assistantProvider: AssistantProvider | null;
+  resolveScopedAssistant?: ScopedAssistantResolver;
   assistantMaxHistoryMessages: number;
   conversationLock: ConversationLockRunner;
   providerAcquisitionWriter: ProviderAcquisitionWriter;
@@ -138,7 +139,8 @@ export async function buildApp(overrides: Partial<AppDependencies> = {}) {
     dependencies.assistantProvider,
     dependencies.assistantMaxHistoryMessages,
     dependencies.conversationLock,
-    dependencies.providerAcquisitionWriter
+    dependencies.providerAcquisitionWriter,
+    dependencies.resolveScopedAssistant
   );
   registerMemoryRoutes(app, dependencies.query, dependencies.conversationLock);
   registerAdminRoutes(app);

@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   AssistantProvider,
   AssistantProviderEvent,
@@ -142,23 +142,31 @@ function captureSourceEventRef(
   return `provider:${responseIdentity}:${event.stage}:${providerSequence}`;
 }
 
+// Trusted bootstrap only. A scoped provider must authorize even cached turns.
+type ScopedProvider = AssistantProvider & {
+  permitsReplay(message: {content: string; meta: Record<string, unknown> | null}): boolean;
+};
+export type ScopedAssistantResolver = (request: FastifyRequest, conversationId: string,
+  projectId: string | null) => Promise<ScopedProvider | null>;
+
 export function registerAssistantRoutes(
   app: FastifyInstance,
   queryFn: QueryFunction = query,
-  assistantProvider: AssistantProvider | null = null,
+  defaultProvider: AssistantProvider | null = null,
   maxHistoryMessages = 40,
   conversationLock: ConversationLockRunner = withConversationLock,
-  providerAcquisitionWriter: ProviderAcquisitionWriter = persistOpenAIProviderAcquisitionEvent
+  providerAcquisitionWriter: ProviderAcquisitionWriter = persistOpenAIProviderAcquisitionEvent,
+  resolveScoped?: ScopedAssistantResolver
 ) {
   app.get('/api/assistant/status', async () => ({
-    enabled: assistantProvider !== null,
-    provider: assistantProvider?.name ?? null,
+    enabled: Boolean(resolveScoped || defaultProvider),
+    provider: resolveScoped ? "scoped" : defaultProvider?.name ?? null,
   }));
 
   app.post<{ Params: { id: string } }>(
     '/api/conversations/:id/assistant-response',
     async (req, reply) => {
-      if (!assistantProvider) {
+      if (!resolveScoped && !defaultProvider) {
         return reply.code(503).send({ error: 'Assistant provider is not configured' });
       }
 
@@ -171,6 +179,17 @@ export function registerAssistantRoutes(
         return reply.code(404).send({ error: 'Conversation not found' });
       }
       const projectId = conversation.rows[0].project_id ?? null;
+
+      let scoped: ScopedProvider | null = null;
+      if (resolveScoped) {
+        try {
+          scoped = await resolveScoped(req, id, projectId);
+        } catch {
+          return reply.code(503).send({error: 'Conversation authorization unavailable'});
+        }
+      }
+      const assistantProvider = resolveScoped ? scoped : defaultProvider;
+      if (!assistantProvider) return reply.code(404).send({error: 'Conversation not found'});
 
       const claimStartedAt = performance.now();
       const locked = await conversationLock(id, async (lockedQuery) => {
@@ -301,6 +320,9 @@ export function registerAssistantRoutes(
       }
       if (locked.value.kind === 'replay') {
         setServerTiming(reply, { claimMs });
+        if (scoped && !scoped.permitsReplay(locked.value.message)) {
+          return reply.code(404).send({error: 'Conversation not found'});
+        }
         return reply.code(200).send(locked.value.message);
       }
 
@@ -308,7 +330,7 @@ export function registerAssistantRoutes(
       let providerMessages = history;
       let memoryRetrievalMetadata: Record<string, unknown> | null = null;
       const memoryStartedAt = performance.now();
-      if (projectId) {
+      if (projectId && !resolveScoped) {
         try {
           const retrieval = await retrieveProjectMemoryContext(
             queryFn,

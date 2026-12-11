@@ -1,4 +1,4 @@
-name: Native memory bounded Test acceptance
+name: Native memory isolated application replay
 on:
   push:
     branches: [issue-632-native-session-memory]
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pair:
-    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Validate paired history and transcript references before Test cleanup for issue 632'
+    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Verify enrolled Test history through the assistant route without repeat inference (#632)'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -25,33 +25,17 @@ jobs:
         working-directory: server
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          node --check scripts/native-memory-pair.mjs
-          node --test test/native-session-memory.test.mjs test/native-session-recall.test.mjs
-      - name: Restore the original synthetic session checkpoint
+          npm run build
+      - name: Restore verified synthetic evidence only
         uses: actions/download-artifact@v5
         with:
           github-token: ${{ github.token }}
-          run-id: 48626634947
-          name: native-memory-632-evidence
-          path: ~/.local/state/comind/d32a3495-6741-4bf1-b025-4d127f51a7a9
-      - name: Verify existing recall and clean up enrolled resources
+          run-id: 48626925296
+          artifact-ids: '16445173827'
+          path: ${{ runner.temp }}/pair
+          merge-multiple: true
+      - name: Exercise the application against the saved source
         working-directory: server
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          set -euo pipefail
-          run_phase() {
-            echo "Phase $1"
-            node scripts/native-memory-pair.mjs "$1"
-          }
-          run_phase verify
-          run_phase cleanup
-      - name: Preserve isolated synthetic evidence for reconciliation
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-memory-632-evidence
-          path: ~/.local/state/comind/d32a3495-6741-4bf1-b025-4d127f51a7a9/pair.json
-          include-hidden-files: true
-          retention-days: 7
-          if-no-files-found: warn
+          NATIVE_PAIR_FILE: ${{ runner.temp }}/pair/pair.json
+        run: node --test test/native-history-route.test.mjs

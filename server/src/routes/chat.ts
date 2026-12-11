@@ -455,9 +455,17 @@ export function registerChatRoutes(app: FastifyInstance) {
         async function read() {
           if (cycle !== watchId || selectedConversationId !== id) return;
           attempts++;
+          let saved;
           try {
-            const saved = await request('/api/conversations/' + encodeURIComponent(id) + '/saved-turn',
+            saved = await request('/api/conversations/' + encodeURIComponent(id) + '/saved-turn',
               { cache: 'no-store', headers: { 'X-CFR-Turn': key } });
+          } catch {
+            if (cycle !== watchId) return;
+            recovery.hidden = false;
+            retry.hidden = true;
+            recoveryStatus.textContent = 'Checking saved state. No request was sent again.';
+          }
+          if (saved) {
             if (cycle !== watchId || selectedConversationId !== id) return;
             if (pending && pending.id === id && pending.key === key) {
               if (messageInput.value === pending.content) messageInput.value = '';
@@ -474,9 +482,9 @@ export function registerChatRoutes(app: FastifyInstance) {
             }
             recovery.hidden = false;
             partial.textContent = saved.text || '';
+            const waiting = saved.status === 'saved';
             const active = saved.status === 'active';
             sendButton.disabled = messageInput.disabled = active || (waiting && attempts < 3);
-            const waiting = saved.status === 'saved';
             recoveryStatus.textContent = active ? 'Response in progress. Showing saved text.' :
               waiting ? 'Your message is saved. No response has started.' :
               'Response interrupted. Saved text is incomplete.';
@@ -485,11 +493,6 @@ export function registerChatRoutes(app: FastifyInstance) {
               if (!retry.hidden && cycle === watchId) void generate(id, key, saved.user_id);
             };
             if (!active && !waiting) return;
-          } catch {
-            if (cycle !== watchId) return;
-            recovery.hidden = false;
-            retry.hidden = true;
-            recoveryStatus.textContent = 'Checking saved state. No request was sent again.';
           }
           if (attempts < 40) timer = setTimeout(read, Math.min(5000, 700 + attempts * 160));
           else recoveryStatus.textContent = 'Automatic checks paused. Check saved response to continue.';

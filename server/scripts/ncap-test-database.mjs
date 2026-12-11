@@ -41,3 +41,10 @@ export async function openTestDatabase(raw, download = fetch) {
     throw error;
   }
 }
+
+// The Fastify onClose hook and the script's startup-failure fallback share
+// one shutdown, including a rejected shutdown. Never retry pg.Pool.end().
+export function closePoolOnce(end) {
+  let closing;
+  return () => closing ??= Promise.resolve().then(() => end());
+}

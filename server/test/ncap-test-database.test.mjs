@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { rootCertificates } from 'node:tls';
 import test from 'node:test';
-import { openTestDatabase, testDatabaseUrl } from '../scripts/ncap-test-database.mjs';
+import { closePoolOnce, openTestDatabase, testDatabaseUrl } from '../scripts/ncap-test-database.mjs';
 
 const target = 'postgres://postgres.sbgfuanxiqepcoboxzcl:synthetic@aws-0-us-east-1.pooler.supabase.com:5432/postgres';
 
@@ -38,6 +38,8 @@ test('catalog probe uses the same Test connection without provider access', asyn
     read('../../.github/workflows/openai-api-key-readiness.yml'),
   ]);
   for (const source of [probe, canary]) {
+    assert.match(source, /closePool = closePoolOnce\(/);
+    assert.match(source, /await buildApp\(\{\s*closePool,/);
     assert.match(source, /await openTestDatabase\(process.env.SUPABASE_SESSION_DATABASE_URL\)/);
     assert.match(source, /await database\?\.cleanup\(\)/);
   }
@@ -46,4 +48,31 @@ test('catalog probe uses the same Test connection without provider access', asyn
   assert.match(job, /inputs.mode == 'ncap-database-readiness'/);
   assert.match(job, /node scripts\/ncap-database-readiness.mjs/);
   assert.doesNotMatch(job, /OPENAI_|id-token:|ncap-live-chat-canary/);
+});
+
+test('app close and fallback share one pg shutdown, even when concurrent', async () => {
+  let calls = 0;
+  const close = closePoolOnce(async () => {
+    if (++calls > 1) throw new Error('Called end on pool more than once');
+  });
+  const hook = close();
+  assert.equal(close(), hook);
+  await hook;
+  await close();
+  assert.equal(calls, 1);
+});
+
+test('startup failure can close the pool without an app hook', async () => {
+  let calls = 0;
+  const fallback = closePoolOnce(async () => { calls++; });
+  await fallback();
+  assert.equal(calls, 1);
+});
+
+test('shutdown errors stay visible and are never retried', async () => {
+  let calls = 0;
+  const close = closePoolOnce(() => { calls++; throw new Error('shutdown failed'); });
+  await assert.rejects(close(), /shutdown failed/);
+  await assert.rejects(close(), /shutdown failed/);
+  assert.equal(calls, 1);
 });

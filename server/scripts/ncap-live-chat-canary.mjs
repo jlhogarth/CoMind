@@ -1,4 +1,4 @@
-import { openTestDatabase } from './ncap-test-database.mjs';
+import { closePoolOnce, openTestDatabase } from './ncap-test-database.mjs';
 import assert from 'node:assert/strict';
 import { createNcapWorkloadClient } from './ncap-openai-workload-readiness.mjs';
 
@@ -22,7 +22,7 @@ try {
   process.env.ASSISTANT_PROVIDER = 'disabled';
   process.env.ASSISTANT_QUALITY_GATE = 'disabled';
   const { query, closePool: close } = await import('../dist/db.js');
-  closePool = close;
+  closePool = closePoolOnce(close);
   const { buildApp } = await import('../dist/app.js');
   const { GovernedOpenAIAssistantProvider } = await import('../dist/providers/governed-openai-assistant.js');
   const { CurrentRuntimeTestAtomicAdmission } = await import('../dist/providers/current-runtime-test-atomic-admission.js');
@@ -97,6 +97,7 @@ try {
 
   phase = 'normal Chat route';
   app = await buildApp({
+    closePool,
     assistantProvider: provider, assistantMaxHistoryMessages: 1, checkpointingEnabled: false,
   });
   const address = await app.listen({ host: '127.0.0.1', port: 0 });

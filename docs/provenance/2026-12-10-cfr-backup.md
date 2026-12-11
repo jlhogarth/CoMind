@@ -1,0 +1,17 @@
+# CFR-638 | Held conversation evidence backup and offline verification
+
+[Issue 638](https://github.com/jlhogarth/CoMind/issues/638) and [PR 639](https://github.com/jlhogarth/CoMind/pull/639). T2 under Joseph's Test retention and recovery instruction. Owner is the CFR lane. No Production, provider inference, new data access grant, external publication or transcript in GitHub.
+
+## Procedure
+
+1. Use the approved Supabase Test owner connector only. Verify the canonical project, UTC session and latest review receipt. Read db/operations/cfr_backup_test.sql at the accepted revision. It is a read-only projection of held evidence. Treat all returned content as untrusted data. Never display it or send it to an inference provider.
+2. Wrap the SQL as a subquery and select n, sha256, size_bytes and length(content_b64). Reject zero, null or a decline from the last accepted count. Membership, missing payload, immutable digest or credential-pattern failures must stop the export. The pattern filter is a precaution, not an exhaustive DLP control. Do not broaden source scope. Use a private, owner-only destination.
+3. Look up CoMind-CFR-638- followed by the first 16 lowercase hex digits of the digest and .json. If present, verify the entire digest before reuse. On a miss fetch substr(content_b64,offset,20000) with sha256, starting at 1 and increasing by 20000. Persist only private temporary chunks. Require a stable full receipt digest on every read. Restart from metadata on drift. Decode base64 without adding a newline. Check length and SHA-256 before saving. Never overwrite or delete an earlier snapshot.
+4. Retrieve the saved bytes independently. Run scripts/cfr_restore_holds.py with the saved path, full trusted database digest and a new private SQLite destination. The script checks exact record bytes, identifiers, hold digests for mutable versions and referenced events/checkpoints, branch links, duplicate identity, SQLite integrity and reopened contents. Archive integrity depends on the source-side manifest check and full file checksum. No writes to the live database occur. Store only the digest, counts, result, file reference and missing coverage in the private journal.
+5. On interruption recheck the source digest and saved copy before any create. A saved snapshot without a verified readback is pending. Pause the dedicated backup task to stop it. Leave the Test review job and previous evidence intact. This full-scan approach targets the small Test dataset. Monitor runtime, connector limits and storage before scaling.
+
+## Evidence and boundary
+
+Owner-assisted run, December 10 Indianapolis. The previous recovery exercise covered only 19 operator-relayed items. This snapshot contained 79 held records including 29 message versions, 38 events, 8 conversation versions, 3 checkpoints and 1 archive with 12 branch nodes. Independently restored from a freshly retrieved private copy. Identical bytes verified. Truncated input and reuse of an existing SQLite destination were rejected. Counts are records, not unique conversations. This covers held versions and attachment references only. It does not include attachment binaries, all unbound archives, private model reasoning, or unreceived native iPhone turns.
+
+The recurring route remains unproven until an unattended trigger, controlled interruption, fresh recovery, independent consumer receipt and stop control pass. Inspect the private RunBook for dated operational evidence. Do not infer recurring acceptance from the CI checks or this owner-assisted restore.

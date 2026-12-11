@@ -35,11 +35,16 @@ for (const file of [
 }
 let calls=0;
 const gate=Promise.withResolvers();
+const started=Promise.withResolvers();
+const allowRead=Promise.withResolvers();
 const provider={name:'cfr_fixture',async generateResponse(_,obs){
   const attempt=++calls;
   await obs.onTextDelta({delta:'hidden draft', stage:'draft'});
   await obs.onTextDelta({delta:'Saved Ω ',stage:'direct'});
-  if (attempt===1) await gate.promise;
+  if (attempt===1) {
+    started.resolve();
+    await gate.promise;
+  }
   if (attempt===2) throw new Error('simulated disconnect');
   await obs.onTextDelta({delta:'reply',stage:'direct'});
   return {content:'Saved Ω reply'};
@@ -58,9 +63,32 @@ try {
  await page.waitForFunction(()=>!document.querySelector('#sendMessage').disabled);
  const ask=async text=>{await page.fill('#messageText',text);await page.click('#sendMessage')};
  const input='  exact Ω\n🧭  ';
+ // Drop the browser connection after the server commits its first delta.
+ // Delay the next saved-state check to expose premature composer unlocks.
+ let disconnected = false;
+ let firstResponse;
+ await page.route('**/saved-turn', async route => {
+   if (disconnected) await allowRead.promise;
+   await route.continue();
+ });
+ await page.route('**/assistant-response', async route => {
+   firstResponse = route.fetch().catch(() => null);
+   await started.promise;
+   disconnected = true;
+   await route.abort('failed');
+ }, {times:1});
  await ask(input);
+ await page.waitForFunction(() => document.querySelector('#status').textContent.includes('without resending'));
+ assert.equal(await page.isDisabled('#messageText'), true);
+ assert.equal(await page.isDisabled('#sendMessage'), true);
+ const originalKey = await page.evaluate(() => sessionStorage.getItem('cfr-turn:' + sessionStorage.getItem('cfr-selected')));
+ assert.ok(originalKey);
+ allowRead.resolve();
  await page.waitForFunction(()=>document.querySelector('#partialText').textContent==='Saved Ω ');
  const key=await page.evaluate(()=>sessionStorage.getItem('cfr-turn:'+sessionStorage.getItem('cfr-selected')));
+ assert.equal(key, originalKey);
+ assert.equal(await page.isDisabled('#sendMessage'), true);
+ console.log('PASS lost response connection keeps the composer locked and preserves the recovery key');
  const cid=await page.evaluate(()=>sessionStorage.getItem('cfr-selected'));
  const api='/api/conversations/'+cid;
  const headers={'x-cfr-turn':key};
@@ -78,7 +106,9 @@ try {
  await page.waitForFunction(()=>document.querySelector('#partialText').textContent==='Saved Ω ');
  assert.equal((await get(api,headers)).json().generation_id,active.generation_id);
  gate.resolve();
+ await firstResponse;
  await page.waitForSelector('.message.assistant');
+ await page.waitForFunction(() => !document.querySelector('#sendMessage').disabled);
  assert.equal(await page.locator('.message.user .content').textContent(),input);
  assert.equal(await page.locator('.message.assistant .content').textContent(),'Saved Ω reply');
  assert.equal(calls,1);
@@ -154,6 +184,8 @@ try {
  assert.equal(events.filter(e => e.event_type === 'assistant_generation_completed').length, 3);
  console.log('PASS CoMind project retention, six exact messages, one hold per event, repeat sweep added zero');
 } finally {
+ allowRead.resolve();
+ started.resolve();
  gate.resolve();
  await browser.close();
  await app.close();

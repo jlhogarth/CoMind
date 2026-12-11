@@ -167,7 +167,11 @@ export function registerChatRoutes(app: FastifyInstance) {
       async function request(url, options) {
         const response = await fetch(url, options);
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error || 'Request failed');
+        if (!response.ok) {
+          const error = new Error(body.error || 'Request failed');
+          error.status = response.status;
+          throw error;
+        }
         return body;
       }
 
@@ -328,10 +332,9 @@ export function registerChatRoutes(app: FastifyInstance) {
         activeTitle.textContent = data.conversation.title || 'Untitled conversation';
         selectedProjectId = data.conversation.project_id || null;
         renderMessages(data.messages);
-        messageInput.disabled = false;
-        sendButton.disabled = false;
         const key = recall('cfr-turn:' + id);
         if (key) watch(id, key);
+        else sendButton.disabled = messageInput.disabled = false;
         await loadMemories();
         if (selectedConversationId !== id) return;
         setStatus(selectedProjectId
@@ -448,8 +451,9 @@ export function registerChatRoutes(app: FastifyInstance) {
         partial.textContent = '';
         retry.onclick = null;
       }
-      function watch(id, key) {
+      function watch(id, key, requestingReply = false) {
         stopWatching();
+        sendButton.disabled = messageInput.disabled = true;
         const cycle = watchId;
         let attempts = 0;
         async function read() {
@@ -459,8 +463,16 @@ export function registerChatRoutes(app: FastifyInstance) {
           try {
             saved = await request('/api/conversations/' + encodeURIComponent(id) + '/saved-turn',
               { cache: 'no-store', headers: { 'X-CFR-Turn': key } });
-          } catch {
-            if (cycle !== watchId) return;
+          } catch (error) {
+            if (cycle !== watchId || selectedConversationId !== id) return;
+            // An uncommitted submission can be retried with its original key.
+            if (error.status === 404 && pending?.id === id && pending.key === key) {
+              stopWatching();
+              remember('cfr-turn:' + id, null);
+              sendButton.disabled = messageInput.disabled = false;
+              setStatus('Save unconfirmed. Retry the same message to check for an existing receipt.');
+              return;
+            }
             recovery.hidden = false;
             retry.hidden = true;
             recoveryStatus.textContent = 'Checking saved state. No request was sent again.';
@@ -484,15 +496,16 @@ export function registerChatRoutes(app: FastifyInstance) {
             partial.textContent = saved.text || '';
             const waiting = saved.status === 'saved';
             const active = saved.status === 'active';
-            sendButton.disabled = messageInput.disabled = active || (waiting && attempts < 3);
+            const locked = requestingReply || active || (waiting && attempts < 3);
+            sendButton.disabled = messageInput.disabled = locked;
             recoveryStatus.textContent = active ? 'Response in progress. Showing saved text.' :
               waiting ? 'Your message is saved. No response has started.' :
               'Response interrupted. Saved text is incomplete.';
-            retry.hidden = active || !assistantEnabled || (waiting && attempts < 3);
+            retry.hidden = locked || !assistantEnabled;
             retry.onclick = () => {
               if (!retry.hidden && cycle === watchId) void generate(id, key, saved.user_id);
             };
-            if (!active && !waiting) return;
+            if (!requestingReply && !active && !waiting) return;
           }
           if (attempts < 40) timer = setTimeout(read, Math.min(5000, 700 + attempts * 160));
           else recoveryStatus.textContent = 'Automatic checks paused. Check saved response to continue.';
@@ -509,7 +522,7 @@ export function registerChatRoutes(app: FastifyInstance) {
       async function generate(id, key, userId) {
         sendButton.disabled = messageInput.disabled = true;
         setStatus('Message persisted. Requesting assistant response from ' + assistantProvider + '.');
-        watch(id, key);
+        watch(id, key, true);
         const requestCycle = watchId;
         try {
           const persistedAssistant = await request(
@@ -520,14 +533,13 @@ export function registerChatRoutes(app: FastifyInstance) {
           stopWatching();
           remember('cfr-turn:' + id, null);
           appendMessage(persistedAssistant);
+          sendButton.disabled = messageInput.disabled = false;
           setStatus('Assistant response persisted.');
         } catch {
           if (selectedConversationId === id && requestCycle === watchId) {
             setStatus('Message saved. Checking the response without resending.');
             watch(id, key);
           }
-        } finally {
-          if (selectedConversationId === id) sendButton.disabled = messageInput.disabled = false;
         }
       }
 
@@ -556,6 +568,7 @@ export function registerChatRoutes(app: FastifyInstance) {
           appendMessage(persistedUser);
           if (!assistantEnabled) {
             remember('cfr-turn:' + id, null);
+            sendButton.disabled = messageInput.disabled = false;
             setStatus('Message persisted. Assistant provider is not configured yet.');
             return;
           }
@@ -565,8 +578,6 @@ export function registerChatRoutes(app: FastifyInstance) {
             setStatus(error.message);
             watch(id, key);
           }
-        } finally {
-          if (selectedConversationId === id) sendButton.disabled = messageInput.disabled = false;
         }
       });
 

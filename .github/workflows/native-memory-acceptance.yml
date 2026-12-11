@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pair:
-    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Verify enrolled Test history through the assistant route without repeat inference (#632)'
+    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1 && github.event.head_commit.message == 'Protect enrolled native memory across the Test chat routes (#632)'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,6 +26,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
+          npx playwright install --with-deps chromium
       - name: Restore verified synthetic evidence only
         uses: actions/download-artifact@v5
         with:
@@ -37,5 +38,6 @@ jobs:
       - name: Exercise the application against the saved source
         working-directory: server
         env:
+          NATIVE_HISTORY_MOBILE_TEST: "1"
           NATIVE_PAIR_FILE: ${{ runner.temp }}/pair/pair.json
         run: node --test test/native-history-route.test.mjs

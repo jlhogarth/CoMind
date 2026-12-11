@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
+import {chromium, devices} from 'playwright';
 import {PGlite} from '@electric-sql/pglite';
 import {nativeRecallResolver} from '../lib/native-history-provider.mjs';
 
@@ -17,7 +18,7 @@ test('native history via assistant-response checks provenance before persistence
   // Minimal isolated conversation schema. Capture events stay in this database.
   await db.exec(`
     CREATE SCHEMA comind;
-    CREATE TABLE comind.cm_conversation(conv_id uuid PRIMARY KEY, project_id uuid);
+    CREATE TABLE comind.cm_conversation(conv_id uuid PRIMARY KEY, project_id uuid, title text DEFAULT 'Test history', source text, created_at timestamptz DEFAULT now());
     CREATE TABLE comind.cm_message(msg_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       conv_id uuid, role text, content text, meta jsonb, created_at timestamptz DEFAULT clock_timestamp());
     CREATE TABLE comind.cm_assistant_generation(generation_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -30,8 +31,9 @@ test('native history via assistant-response checks provenance before persistence
       RETURNS uuid LANGUAGE SQL AS $$ INSERT INTO comind.events(kind) VALUES (p_event_type) RETURNING id $$;
   `);
   const conversationId = randomUUID(), ownerId = randomUUID(), projectId = randomUUID();
-  await db.query('INSERT INTO comind.cm_conversation VALUES ($1,$2)',[conversationId,projectId]);
-  await db.query("INSERT INTO comind.cm_message(conv_id,role,content) VALUES ($1,'user','/recall')",[conversationId]);
+  await db.query('INSERT INTO comind.cm_conversation(conv_id,project_id) VALUES ($1,$2)',[conversationId,projectId]);
+  const otherConversation = randomUUID();
+  await db.query('INSERT INTO comind.cm_conversation(conv_id,project_id) VALUES ($1,$2)',[otherConversation,projectId]);
   const proof = process.env.NATIVE_PAIR_FILE ?
     JSON.parse(await readFile(process.env.NATIVE_PAIR_FILE,'utf8')) : null;
   const item = proof ? proof.recallFailure.transcripts.seed.find(i=>i.id===proof.proof.sourceItem) :
@@ -60,8 +62,25 @@ test('native history via assistant-response checks provenance before persistence
     },
   });
   const app = await buildApp({query:(sql,args)=>db.query(sql,args), closePool:async()=>{},
-    assistantProvider:null,resolveScopedAssistant,checkpointingEnabled:false});
+    assistantProvider:null,nativeHistoryTest:{conversationId,projectId,resolve:resolveScopedAssistant},checkpointingEnabled:false});
   t.after(()=>app.close());
+  const url = '/api/conversations/'+conversationId;
+  const request = (path, method='GET', payload, token='fixture', extra={}) => app.inject({
+    url:path, method, payload, headers:{authorization:'Bearer '+token,...extra}
+  });
+  const pageResponse = await request('/chat');
+  assert.equal(pageResponse.statusCode,200);
+  assert.equal(pageResponse.headers['cache-control'],'no-store');
+  assert.equal((await request('/chat','GET',undefined,'forged')).statusCode,404);
+  assert.equal((await request(url,'GET',undefined,'forged')).statusCode,404);
+  assert.equal((await request('/api/conversations')).json().length,1);
+  assert.equal((await request('/api/conversations/'+otherConversation)).statusCode,404);
+  assert.equal((await request('/api/projects/'+projectId+'/memories')).statusCode,404);
+  assert.equal((await request('/api/conversations','POST',{})).statusCode,404);
+  assert.equal((await request(url+'/messages','POST',{role:'assistant',content:'/recall'})).statusCode,400);
+  assert.equal((await request(url+'/messages','POST',{role:'user',content:'different input'})).statusCode,400);
+  assert.equal((await request(url+'/messages','POST',{role:'user',content:'/recall'},'fixture',
+    {'sec-fetch-site':'cross-site'})).statusCode,404);
   const send = (authorization='Bearer fixture') => app.inject({method:'POST',
     url:'/api/conversations/'+conversationId+'/assistant-response',headers:{authorization}});
   assert.equal((await send('Bearer forged')).statusCode,404);
@@ -73,18 +92,49 @@ test('native history via assistant-response checks provenance before persistence
     row[key]=saved;
   }
   assert.equal(reads,0);
-  const first=await send();
-  assert.equal(first.statusCode,201);
-  assert.equal(digest(first.json().content),row.textSha256);
-  assert.equal(first.json().meta.native_history.sha256,sourceSha256);
+  let first;
+  if (process.env.NATIVE_HISTORY_MOBILE_TEST === '1') {
+    const origin = await app.listen({host:'127.0.0.1',port:0});
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({...devices['iPhone 13'],
+        extraHTTPHeaders:{authorization:'Bearer fixture'}});
+      await page.goto(origin+'/chat');
+      await page.locator('#messageText').fill('/recall');
+      const response = page.waitForResponse(r => r.url().endsWith('/assistant-response') && r.status() === 201);
+      await page.locator('#sendMessage').click();
+      first = await (await response).json();
+      await page.locator('.native-source').waitFor();
+      assert.equal(await page.locator('.native-source').textContent(),'Source message '+item.id);
+      await page.reload();
+      await page.locator('.native-source').waitFor();
+      assert.equal(await page.locator('.message.assistant').count(),1);
+      t.diagnostic('Mobile-sized Chromium loaded, recalled and reloaded the verified quote');
+    } finally {
+      await browser.close();
+    }
+  } else {
+    assert.equal((await request(url+'/messages','POST',{role:'user',content:'/recall'})).statusCode,201);
+    const response=await send();
+    assert.equal(response.statusCode,201);
+    first=response.json();
+  }
+  assert.equal(digest(first.content),row.textSha256);
+  assert.equal(first.meta.native_history.sha256,sourceSha256);
+  assert.equal((await request(url)).json().messages.at(-1).msg_id,first.msg_id);
+  row.enabled=false;
+  assert.equal((await request(url)).statusCode,404);
+  assert.equal((await request('/api/conversations')).statusCode,404);
+  row.enabled=true;
   assert.equal((await send('Bearer forged')).statusCode,404);
   const replay=await send();
   assert.equal(replay.statusCode,200);
-  assert.equal(replay.json().msg_id,first.json().msg_id);
+  assert.equal(replay.json().msg_id,first.msg_id);
   assert.equal(reads,2);
   assert.equal((await db.query("SELECT * FROM comind.events WHERE kind='assistant_generation_completed'")).rows.length,1);
   await db.exec("UPDATE comind.cm_message SET content='changed' WHERE role='assistant'");
   assert.equal((await send()).statusCode,404);
+  assert.equal((await request(url)).statusCode,404);
   row.sourceSha256='0'.repeat(64);
   const provider=await resolveScopedAssistant({headers:{authorization:'Bearer fixture'}},conversationId,projectId);
   await assert.rejects(provider.generateResponse({conversationId,messages:[{role:'user',content:'/recall'}]}),/Unverified/);

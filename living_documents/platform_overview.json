@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0.0",
+  "document_id": "comind.public.platform-overview",
+  "family": "CoMind Platform Overview",
+  "sources": [
+    {
+      "id": "github:CoMind/README.md",
+      "path": "README.md",
+      "revision": "9c7e759b2db342a56d6eccb3ac238c8cddcf409b",
+      "sha256": "db8dd4641fbd018fe0973b4f8595d6c4ad79c8b5b71ea6e263322a3004b0fa87",
+      "classification": "public",
+      "approved_excerpt": "CoMind is a memory-augmented AI platform for persistent cognition, governed reasoning, conversation history, provenance, and human-centered digital twin development."
+    }
+  ],
+  "audiences": [
+    "strategic",
+    "technical",
+    "public"
+  ],
+  "audience_copy": {
+    "strategic": "CoMind is designed to help people build on prior thinking over time. Memory and conversation history support continuity, while governance and provenance help teams understand the basis for decisions. The platform also supports exploration of human-centered digital twins.",
+    "technical": "CoMind brings memory, conversation history, provenance, and governed reasoning into one platform. Memory and conversation history provide prior context. Provenance records where information came from. These capabilities support persistent cognition and human-centered digital twin development.",
+    "public": "CoMind is an AI platform designed to help people pick up where they left off. It uses conversation history and memory to keep earlier ideas in view and makes their sources easier to trace. It also supports work on digital models centered on people."
+  },
+  "classification": "public",
+  "disclosure": {
+    "public_safe_only": true,
+    "provider_transmission": "disabled"
+  },
+  "structure": [
+    "title",
+    "audience copy",
+    "approved excerpt",
+    "optional source inspection"
+  ],
+  "style_version": "CoMind Recursive Elegance v1.0.2",
+  "template_version": "living-documents-L1-v2",
+  "policy_version": "GAM-001-v1",
+  "renderers": [
+    "L0",
+    "L1"
+  ],
+  "cache_policy": {
+    "scope": "per reader and authority revision",
+    "max_age_seconds": 0
+  },
+  "freshness_policy": {
+    "source_digest_required_on_each_read": true
+  },
+  "approval": {
+    "status": "test_only",
+    "public_publication": false
+  },
+  "verification": {
+    "mode": "exact_approved_excerpt"
+  },
+  "snapshot_policy": {
+    "explicit_only": true,
+    "exact_bytes_readback": true
+  }
+}

@@ -1,3 +1,4 @@
+import { openTestDatabase } from './ncap-test-database.mjs';
 import assert from 'node:assert/strict';
 import { createNcapWorkloadClient } from './ncap-openai-workload-readiness.mjs';
 
@@ -8,6 +9,7 @@ const project = process.env.OPENAI_NCAP_TEST_PROJECT_ID;
 let phase = 'runtime identity';
 let app;
 let closePool;
+let database;
 let providerRequests = 0;
 
 try {
@@ -15,15 +17,8 @@ try {
   assert.match(proposal ?? '', /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i);
 
   phase = 'Test database identity';
-  const db = new URL(process.env.SUPABASE_SESSION_DATABASE_URL);
-  assert.ok(['postgres:', 'postgresql:'].includes(db.protocol));
-  assert.equal(db.hostname, 'aws-0-us-east-1.pooler.supabase.com');
-  assert.equal(db.port, '5432');
-  assert.equal(db.username, 'postgres.sbgfuanxiqepcoboxzcl');
-  assert.equal(db.pathname, '/postgres');
-  assert.ok(db.password);
-  db.search = '?sslmode=verify-full';
-  process.env.DATABASE_URL = db.href;
+  database = await openTestDatabase(process.env.SUPABASE_SESSION_DATABASE_URL);
+  process.env.DATABASE_URL = database.url;
   process.env.ASSISTANT_PROVIDER = 'disabled';
   process.env.ASSISTANT_QUALITY_GATE = 'disabled';
   const { query, closePool: close } = await import('../dist/db.js');
@@ -142,6 +137,9 @@ try {
   console.error(`NCAP stopped during ${phase}; provider dispatch attempts: ${providerRequests}; code: ${error?.code ?? 'verification_failed'}`);
   process.exitCode = 1;
 } finally {
-  await app?.close();
-  await closePool?.();
+  try {
+    await app?.close();
+  } finally {
+    try { await closePool?.(); } finally { await database?.cleanup(); }
+  }
 }

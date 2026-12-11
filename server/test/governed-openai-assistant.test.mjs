@@ -98,6 +98,26 @@ function request(content) {
   };
 }
 
+const syntheticFundingPreflight = {
+  async checkFunding() {},
+};
+
+test('unbound credit funding stops before token count, budget reservation and provider dispatch', async () => {
+  let counted = 0;
+  let reserved = 0;
+  let dispatched = 0;
+  const provider = new GovernedOpenAIAssistantProvider({
+    queryFn: queryFor(true),
+    inputTokenCounter: { name: 'synthetic-counter', async countInputTokens() { counted += 1; return 20; } },
+    budgetAuthority: { async reserveProviderExecution() { reserved += 1; throw new Error('must not reserve'); } },
+    responses: { async create() { dispatched += 1; throw new Error('must not dispatch'); } },
+  }, options());
+
+  await assert.rejects(provider.generateResponse(request('Summarize the project.')),
+    /CREDIT_FUNDING_AUTHORITY_UNBOUND/);
+  assert.deepEqual([counted, reserved, dispatched], [0, 0, 0]);
+});
+
 test('secret request is denied by C11 before token count, budget, or provider execution', async () => {
   let tokenCountCalls = 0;
   let budgetCalls = 0;
@@ -173,6 +193,7 @@ test('approved benign canary reaches deliberate Test budget denial but never pro
   const observedContexts = [];
   const provider = new GovernedOpenAIAssistantProvider({
     queryFn: queryFor(true, observedContexts),
+    fundingPreflight: syntheticFundingPreflight,
     inputTokenCounter: { name: 'local-test-counter', async countInputTokens() { tokenCountCalls += 1; return 20; } },
     budgetAuthority: {
       async reserveProviderExecution() {
@@ -201,10 +222,33 @@ test('approved benign canary reaches deliberate Test budget denial but never pro
   assert.equal(serialized.includes('Summarize this project status'), false);
 });
 
+test('governed assistant passes atomic Test admission through its response wrapper', async () => {
+  const events = [];
+  const provider = new GovernedOpenAIAssistantProvider({
+    queryFn: queryFor(true),
+    fundingPreflight: { async checkFunding() { events.push('funding'); } },
+    inputTokenCounter: { name: 'synthetic-counter', async countInputTokens() { return 20; } },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'synthetic-atomic', reservation_id: '902', epoch: 2 }; },
+      async claimDispatch() { events.push('fence'); return true; },
+      async markUncertain() { assert.fail('successful synthetic response'); },
+    },
+    responses: { async create() {
+      events.push('provider');
+      return { id: 'synthetic-response', model: 'gpt-6-luna', output_text: 'Synthetic atomic response', status: 'completed' };
+    } },
+  }, options());
+  const result = await provider.generateResponse(request('Summarize this project status.'));
+  assert.deepEqual(events, ['funding', 'admit', 'funding', 'fence', 'provider']);
+  assert.equal(result.metadata.governed_execution.paid_execution.execution_id, 'synthetic-atomic');
+  assert.equal(result.metadata.governed_execution.atomic_test_admission, true);
+});
+
 test('fully approved fake broker execution reaches fake provider and returns governed receipt metadata', async () => {
   let providerCalls = 0;
   const provider = new GovernedOpenAIAssistantProvider({
     queryFn: queryFor(true),
+    fundingPreflight: syntheticFundingPreflight,
     inputTokenCounter: { name: 'fake-counter', async countInputTokens() { return 20; } },
     budgetAuthority: {
       async reserveProviderExecution() {
@@ -247,4 +291,33 @@ test('fully approved fake broker execution reaches fake provider and returns gov
   assert.equal(result.metadata.conversation_governance.classification_key, 'INTERNAL');
   assert.equal(result.metadata.conversation_governance.c11.untrusted_input, true);
   assert.equal(JSON.stringify(result.metadata).includes('Summarize this project status'), false);
+});
+
+test('configured provider binds role and proposal, rejects missing or revoked authority before I/O', async () => {
+  Object.assign(process.env, {
+    DATABASE_URL: 'postgres://localhost/isolated',
+    ASSISTANT_PROVIDER: 'openai', ASSISTANT_QUALITY_GATE: 'disabled',
+    OPENAI_MAX_RETRIES: '0', OPENAI_API_KEY: 'synthetic-test-only',
+    OPENAI_PAID_API_BINDING_ID: crypto.randomUUID(),
+    OPENAI_PAID_API_PROPOSAL_ID: crypto.randomUUID(),
+  });
+  const { createConfiguredAssistantProvider: configure } = await import('../dist/assistant-provider.js');
+  const queryFn = queryFor(true);
+  const ask = request('Explain this decision.');
+  await assert.rejects(configure({queryFn}).generateResponse(ask), /CREDIT_FUNDING_AUTHORITY_UNBOUND/);
+  assert.throws(() => configure({queryFn, bindAdmission: () => ({})}), /Incomplete runtime/);
+  const roles = [];
+  const bindAdmission = scope => {
+    assert.equal(scope.bindingId, process.env.OPENAI_PAID_API_BINDING_ID);
+    assert.equal(scope.proposalId, process.env.OPENAI_PAID_API_PROPOSAL_ID);
+    assert.ok(Object.isFrozen(scope));
+    roles.push(scope.executionRole);
+    return {
+      fundingPreflight: { async checkFunding() { throw new Error('revoked during test'); } },
+      atomicAdmission: { admit: assert.fail, claimDispatch: assert.fail, markUncertain: assert.fail },
+    };
+  };
+  assert.throws(() => configure({queryFn, bindAdmission, governedProviderFactory: assert.fail}), /Cannot override/);
+  await assert.rejects(configure({queryFn, bindAdmission}).generateResponse(ask), /revoked during test/);
+  assert.deepEqual(roles, ['root']);
 });

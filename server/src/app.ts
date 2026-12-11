@@ -5,7 +5,7 @@ import swagger from '@fastify/swagger';
 import multipart from '@fastify/multipart';
 import { env } from './env.js';
 import { AssistantProvider } from './assistant.js';
-import { createConfiguredAssistantProvider } from './assistant-provider.js';
+import { createServerAssistantProvider } from './assistant-provider.js';
 import {
   persistOpenAIProviderAcquisitionEvent,
   type ProviderAcquisitionWriter,
@@ -46,11 +46,10 @@ type AppDependencies = {
   cbeControlExecutor: CbeControlExecutor;
 };
 
-const defaultDependencies: AppDependencies = {
+const defaultDependencies: Omit<AppDependencies, 'assistantProvider'> = {
   query,
   databaseHealth,
   closePool,
-  assistantProvider: createConfiguredAssistantProvider(),
   assistantMaxHistoryMessages: env.ASSISTANT_MAX_HISTORY_MESSAGES,
   conversationLock: withConversationLock,
   providerAcquisitionWriter: persistOpenAIProviderAcquisitionEvent,
@@ -63,7 +62,13 @@ const defaultDependencies: AppDependencies = {
 };
 
 export async function buildApp(overrides: Partial<AppDependencies> = {}) {
-  const dependencies: AppDependencies = { ...defaultDependencies, ...overrides };
+  const dependencies: AppDependencies = {
+    ...defaultDependencies,
+    ...overrides,
+    assistantProvider: overrides.assistantProvider === undefined
+      ? createServerAssistantProvider(overrides.query ?? query)
+      : overrides.assistantProvider,
+  };
 
   if (overrides.query && overrides.conversationLock === undefined) {
     const injectedQuery = dependencies.query;

@@ -1,7 +1,9 @@
 import { AssistantResponseRequest, ConversationMessage } from '../assistant.js';
 import {
   GovernedPaidExecutionLedger,
+  GovernedProviderAtomicAdmission,
   GovernedProviderBudgetAuthority,
+  GovernedProviderFundingPreflight,
   GovernedProviderExecutionResult,
   executeGovernedProviderExecution,
 } from './governed-provider-execution.js';
@@ -69,6 +71,11 @@ export interface OpenAIResponseCreateClient<TResponse> {
 export interface OpenAIResponseStreamingClient<TStream> {
   create(request: OpenAIResponseStreamingCreateRequest): Promise<TStream>;
 }
+
+type OpenAIStreamEvent = {
+  type: string;
+  response?: { id: string; status?: string };
+};
 
 export interface OpenAIInputTokenCountRequest {
   model: string;
@@ -182,13 +189,23 @@ function openAIRulebookBinding(action: string) {
   });
 }
 
+const unboundOpenAIFundingPreflight: GovernedProviderFundingPreflight = Object.freeze({
+  async checkFunding() {
+    throw new Error(
+      'CREDIT_FUNDING_AUTHORITY_UNBOUND: OpenAI execution requires verified funding scope and paid-fallback protection'
+    );
+  },
+});
+
 export function executeGovernedOpenAIProviderExecutionEnvelope<TResponse>(
   responses: OpenAIResponseCreateClient<TResponse>,
   envelope: OpenAIProviderExecutionEnvelope,
   inputTokenCounter: ProviderInputTokenCounter<OpenAIResponseCreateRequest>,
-  budgetAuthority: GovernedProviderBudgetAuthority,
+  budgetAuthority: GovernedProviderBudgetAuthority | undefined,
   paidExecutionLedger: GovernedPaidExecutionLedger | undefined,
-  rulebook: OpenAIRulebookExecutionPreflight
+  rulebook: OpenAIRulebookExecutionPreflight,
+  fundingPreflight?: GovernedProviderFundingPreflight,
+  atomicAdmission?: GovernedProviderAtomicAdmission
 ): Promise<GovernedProviderExecutionResult<TResponse, OpenAIProviderExposureQuote>> {
   return executeGovernedProviderExecution({
     envelope,
@@ -202,6 +219,8 @@ export function executeGovernedOpenAIProviderExecutionEnvelope<TResponse>(
       quoteExposure: quoteOpenAIExecutionEnvelopeExposure,
     },
     budgetAuthority,
+    atomicAdmission,
+    fundingPreflight: fundingPreflight ?? unboundOpenAIFundingPreflight,
     paidExecutionLedger,
     requestedToolCalls: 0,
     operationName: 'responses.create',
@@ -210,15 +229,62 @@ export function executeGovernedOpenAIProviderExecutionEnvelope<TResponse>(
   });
 }
 
-export function executeGovernedOpenAIProviderStreamingEnvelope<TStream>(
-  responses: OpenAIResponseStreamingClient<TStream>,
+async function* retainUncertainStreamExposure<TEvent extends OpenAIStreamEvent>(
+  stream: AsyncIterable<TEvent>,
+  markUncertain: () => Promise<void>
+): AsyncGenerator<TEvent> {
+  let completed = false;
+  let retentionAttempted = false;
+  async function retain() {
+    retentionAttempted = true;
+    await markUncertain();
+  }
+
+  try {
+    for await (const event of stream) {
+      if (event.type === 'response.completed') {
+        if (!event.response?.id?.trim() || event.response.status !== 'completed') {
+          throw new Error('OpenAI stream completion could not be verified');
+        }
+        completed = true;
+      }
+      if (!completed && ['error', 'response.failed', 'response.incomplete'].includes(event.type)) {
+        try {
+          await retain();
+        } catch (error) {
+          throw new Error('OpenAI stream reported an unsuccessful outcome and exposure retention failed', { cause: error });
+        }
+        yield event;
+        return;
+      }
+      yield event;
+    }
+    if (!completed) throw new Error('OpenAI stream ended before a verified completion');
+  } catch (streamError) {
+    if (!completed && !retentionAttempted) {
+      try {
+        await retain();
+      } catch (retentionError) {
+        throw new AggregateError([streamError, retentionError], 'OpenAI stream outcome is unknown and exposure retention failed');
+      }
+    }
+    throw streamError;
+  } finally {
+    if (!completed && !retentionAttempted) await retain();
+  }
+}
+
+export async function executeGovernedOpenAIProviderStreamingEnvelope<TEvent extends OpenAIStreamEvent>(
+  responses: OpenAIResponseStreamingClient<AsyncIterable<TEvent>>,
   envelope: OpenAIProviderExecutionEnvelope,
   inputTokenCounter: ProviderInputTokenCounter<OpenAIResponseCreateRequest>,
-  budgetAuthority: GovernedProviderBudgetAuthority,
+  budgetAuthority: GovernedProviderBudgetAuthority | undefined,
   paidExecutionLedger: GovernedPaidExecutionLedger | undefined,
-  rulebook: OpenAIRulebookExecutionPreflight
-): Promise<GovernedProviderExecutionResult<TStream, OpenAIProviderExposureQuote>> {
-  return executeGovernedProviderExecution({
+  rulebook: OpenAIRulebookExecutionPreflight,
+  fundingPreflight?: GovernedProviderFundingPreflight,
+  atomicAdmission?: GovernedProviderAtomicAdmission
+): Promise<GovernedProviderExecutionResult<AsyncIterable<TEvent>, OpenAIProviderExposureQuote>> {
+  const result = await executeGovernedProviderExecution({
     envelope,
     rulebook: {
       evaluator: rulebook.evaluator,
@@ -230,11 +296,20 @@ export function executeGovernedOpenAIProviderStreamingEnvelope<TStream>(
       quoteExposure: quoteOpenAIExecutionEnvelopeExposure,
     },
     budgetAuthority,
+    atomicAdmission,
+    fundingPreflight: fundingPreflight ?? unboundOpenAIFundingPreflight,
     paidExecutionLedger,
     requestedToolCalls: 0,
     operationName: 'responses.create',
     execute: (executionEnvelope) =>
       executeOpenAIProviderStreamingEnvelope(responses, executionEnvelope),
+  });
+  if (!atomicAdmission) return result;
+  const executionId = result.receipt.paid_execution?.execution_id;
+  if (!executionId) throw new Error('OpenAI stream is missing its atomic execution receipt');
+  return Object.freeze({
+    ...result,
+    response: retainUncertainStreamExposure(result.response, () => atomicAdmission.markUncertain(executionId)),
   });
 }
 

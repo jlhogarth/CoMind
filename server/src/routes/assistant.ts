@@ -142,6 +142,25 @@ function captureSourceEventRef(
   return `provider:${responseIdentity}:${event.stage}:${providerSequence}`;
 }
 
+function atomicTestExecutionIds(metadata: Record<string, unknown>): string[] {
+  const qualityGate = metadata.quality_gate as { passes?: unknown[] } | undefined;
+  const passes = Array.isArray(qualityGate?.passes) ? qualityGate.passes : [metadata];
+  const ids = new Set<string>();
+  for (const pass of passes) {
+    const receipt = (pass as { governed_execution?: {
+      atomic_test_admission?: boolean;
+      paid_execution?: { execution_id?: string };
+    } } | null)?.governed_execution;
+    if (receipt?.atomic_test_admission !== true) continue;
+    const id = receipt.paid_execution?.execution_id;
+    if (typeof id !== 'string' || !id) {
+      throw new Error('Atomic Test provider receipt lacks its execution ID');
+    }
+    ids.add(id);
+  }
+  return [...ids];
+}
+
 export function registerAssistantRoutes(
   app: FastifyInstance,
   queryFn: QueryFunction = query,
@@ -494,6 +513,8 @@ export function registerAssistantRoutes(
       };
 
       const persistenceStartedAt = performance.now();
+      const executionIds = atomicTestExecutionIds(metadata);
+      const enqueueSettlement = executionIds.length > 0;
       const persisted = await queryFn<PersistedMessageRow>(
         `WITH inserted AS (
            INSERT INTO comind.cm_message (conv_id, role, content, meta)
@@ -532,7 +553,12 @@ export function registerAssistantRoutes(
            ) AS capture_event_id
            FROM completed
            JOIN inserted ON TRUE
-         )
+         )${enqueueSettlement ? `, settlement AS MATERIALIZED (
+           SELECT comind.cm_ncap_enqueue_test_settlement(
+             inserted.conv_id, inserted.msg_id, $7::uuid[]
+           ) AS queued
+           FROM inserted JOIN completed ON TRUE JOIN captured ON TRUE
+         )` : ''}
          SELECT inserted.msg_id,
                 inserted.conv_id,
                 inserted.role,
@@ -541,7 +567,7 @@ export function registerAssistantRoutes(
                 inserted.meta
          FROM inserted
          JOIN completed ON TRUE
-         JOIN captured ON TRUE`,
+         JOIN captured ON TRUE${enqueueSettlement ? '\n         JOIN settlement ON settlement.queued = cardinality($7::uuid[])' : ''}`,
         [
           claim.generation_id,
           claim.claim_token,
@@ -549,6 +575,7 @@ export function registerAssistantRoutes(
           JSON.stringify(metadata),
           observedDeltaCount,
           capturedDeltaCount,
+          ...(enqueueSettlement ? [executionIds] : []),
         ]
       );
       const persistenceMs = elapsedMilliseconds(persistenceStartedAt);

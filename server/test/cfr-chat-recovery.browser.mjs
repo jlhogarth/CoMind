@@ -17,8 +17,22 @@ for (const name of [
   '05_schema_decision_conflict.sql','06_schema_manual_marketing_ticketing_glossary.sql',
   '07_schema_security_compliance_auth.sql','08_indexes_constraints.sql','14_conversational_continuity.sql'
 ]) await db.exec(await readFile(new URL('../../db/sql/v2/'+name,import.meta.url),'utf8'));
-await db.exec(`insert into comind.cm_org(name) values ('CFR');
- insert into comind.cm_project(title,slug,org_id) select 'CoMind','comind',org_id from comind.cm_org;`);
+// Use the same project identity checked by the Test retention operations.
+await db.exec(`
+  alter table comind.cm_project add column project_code text;
+  insert into comind.cm_org(name) values ('CFR');
+  insert into comind.cm_project(project_id, project_code, title, slug, org_id)
+  select '8ac9fab3-35df-48fb-b1df-95285fee9dc0','COMIND','CoMind','comind',org_id
+  from comind.cm_org;
+`);
+for (const file of [
+  'verification/cfr_project_dependencies.sql',
+  'operations/cfr_project_hold_test.sql',
+  'operations/cfr_project_intake_test.sql',
+  'operations/cfr_project_sweep_test.sql'
+]) {
+  await db.exec(await readFile(new URL('../../db/' + file, import.meta.url), 'utf8'));
+}
 let calls=0;
 const gate=Promise.withResolvers();
 const provider={name:'cfr_fixture',async generateResponse(_,obs){
@@ -110,6 +124,35 @@ try {
  assert.equal(calls,4);
  assert.equal((await query("select * from comind.cm_message where conv_id=$1 and role='user'")).length,3);
  console.log('PASS dropped input acknowledgement, reload, no auto-send, single explicit reply');
+
+ // Independently read the retained rows after the normal browser flow.
+ const sweep = async () => (await db.query('select comind.cm_cfr_sweep_live() as added')).rows[0].added;
+ assert.ok(await sweep() >= 0);
+ assert.equal(await sweep(), 0);
+ const retained = await query(`
+   select h.version_record->>'role' as role, h.version_record->>'content' as content
+   from comind.cm_cfr_project_hold h
+   join comind.cm_message m on m.msg_id::text=h.source_key and m.conv_id=h.conv_id
+   join comind.cm_conversation c on c.conv_id=m.conv_id
+   join comind.cm_project p on p.project_id=c.project_id and p.org_id=c.org_id
+   where h.kind='message' and h.conv_id=$1 and p.project_code='COMIND' and c.source='live'
+     and h.digest=sha256(convert_to(h.version_record::text,'UTF8'))
+     and h.version_record @> to_jsonb(m)
+   order by m.created_at, m.msg_id`);
+ assert.deepEqual(retained, [input, 'Second turn', 'Lost acknowledgement'].flatMap(content => [
+   {role:'user', content}, {role:'assistant', content:'Saved Ω reply'}
+ ]));
+ const events = await query(`
+   select e.sequence_no, e.event_type, count(h.event_id)::int as copies
+   from comind.cm_conversation_capture_event e
+   left join comind.cm_cfr_project_hold h on h.event_id=e.capture_event_id
+     and h.conv_id=e.conv_id and h.kind='event'
+   where e.conv_id=$1 group by e.sequence_no, e.event_type order by e.sequence_no`);
+ assert.ok(events.length > rows.length);
+ assert.ok(events.every((e,i) => e.copies === 1 && Number(e.sequence_no) === i + 1));
+ assert.equal(events.filter(e => e.event_type === 'assistant_generation_interrupted').length, 1);
+ assert.equal(events.filter(e => e.event_type === 'assistant_generation_completed').length, 3);
+ console.log('PASS CoMind project retention, six exact messages, one hold per event, repeat sweep added zero');
 } finally {
  gate.resolve();
  await browser.close();

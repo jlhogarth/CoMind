@@ -164,3 +164,33 @@ renewal_blocked or a lost response. For invalid_grant verify revocation and
 expiry before reconsent. For invalid_client check the client pairing. Do not
 retry a possible grant rotation automatically. Revoke the dedicated grant
 and stop the worker to withdraw access, retaining the private ledger.
+
+### Authorization service pilot
+
+Use authorization_service.py as a one-shot command inside the trusted runner.
+It makes the configured folder check on behalf of its caller and returns no
+credential. It has no network listener. Only DFG-003 Test is registered.
+The lane label selects policy and does not authenticate the caller. Isolate
+worker identities, mounts and sealed grants outside the process. Never give
+another lane access to this worker or its environment.
+
+Run python docuforge/authorization_service.py health --lane DFG-003 --environment Test
+before enrollment. After the first probe, append --resume with the retained
+state ID. Exit 2 requires attention, exit 1 indicates a blocked request and
+exit 0 for health indicates only a recent local observation with configuration
+present. Neither credential validity nor provider access is proven by health.
+No timer or notifications are installed.
+
+For a reviewed probe change health to probe and supply --operation with the
+stable private operation ID beginning dfg- followed by 8 to 64 lowercase
+letters, digits or hyphens. Persist the ID before dispatch. Use the same ID
+and state on recovery. Historical receipts do not refresh the observation.
+After expiry of an access token, use a new ID only after reconciling the
+previous result. The policy expiry remains absolute. The older standalone
+preflight command does not supply operation IDs. Do not mix the two routes.
+
+If a managed attempt is unresolved, stop dispatch. Inspect the private
+authorization and probe rows together with provider evidence. No automatic
+unlock, deletion, new ledger or credential rotation is authorized. Preserve
+evidence for the owning lane to adjudicate before resuming. Disable the
+command for rollback and retain the existing volume.

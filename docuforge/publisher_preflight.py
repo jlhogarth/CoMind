@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
@@ -23,7 +24,10 @@ def block_preflight_publish():
         raise PublicationError("Test policy allows preflight only")
 
 
-def check(root, folder, previous, token, now, *, renewable=False):
+def check(root, folder, previous, token, now, *, renewable=False, request_id=None):
+    if request_id is not None and (not renewable or not re.fullmatch(
+            r"dfg-[a-z0-9-]{8,64}", request_id)):
+        raise PublicationError("Invalid authorization operation")
     try:
         policy = json.loads(os.environ.get(POLICY, ""))
     except ValueError:
@@ -62,11 +66,30 @@ def check(root, folder, previous, token, now, *, renewable=False):
             raise PublicationError("Reconcile prior state ID and folder before retry")
         else:
             state_id = previous
+        conn.execute("""CREATE TABLE IF NOT EXISTS authorization(
+            request_id TEXT PRIMARY KEY, probe_id TEXT UNIQUE NOT NULL,
+            started INTEGER NOT NULL, lifetime INTEGER)""")
+        if request_id is not None:
+            saved = conn.execute("""SELECT p.id,p.status,a.started,a.lifetime
+                FROM authorization a JOIN probe p ON p.id=a.probe_id
+                WHERE a.request_id=?""", (request_id,)).fetchone()
+            if saved:
+                if saved[1] != "verified":
+                    raise PublicationError("Reconcile previous authorization attempt")
+                return {"state_id": state_id, "probe_id": saved[0],
+                        "status": "historical_receipt", "publication_allowed": False,
+                        "started": saved[2], "renewed_lifetime_seconds": saved[3]}
+        if renewable and conn.execute("""SELECT 1 FROM authorization a
+                JOIN probe p ON p.id=a.probe_id WHERE p.status!='verified'""").fetchone():
+            raise PublicationError("Reconcile unresolved authorization before renewal")
         count = conn.execute("SELECT count(*) FROM probe WHERE day=?", (day,)).fetchone()[0]
         if count >= policy["max_checks_per_utc_day"]:
             raise PublicationError("Daily check cap reached")
         operation = str(uuid4())
         conn.execute("INSERT INTO probe VALUES (?,?,?)", (operation, day, "pending"))
+        if request_id is not None:
+            conn.execute("INSERT INTO authorization VALUES (?,?,?,NULL)",
+                         (request_id, operation, int(now.timestamp())))
         conn.commit()
         print(json.dumps({"state_id": state_id, "probe_id": operation,
                           "attempt_today": count + 1}), flush=True)
@@ -88,6 +111,8 @@ def check(root, folder, previous, token, now, *, renewable=False):
             conn.execute("UPDATE probe SET status='blocked' WHERE id=?", (operation,))
             conn.commit()
             raise PublicationError("Drive probe blocked. Reconcile the recorded attempt.") from None
+        if request_id is not None:
+            conn.execute("UPDATE authorization SET lifetime=? WHERE probe_id=?", (lifetime, operation))
         conn.execute("UPDATE probe SET status='verified' WHERE id=?", (operation,))
         conn.commit()
         return {"state_id": state_id, "probe_id": operation, "reopened": row is not None,

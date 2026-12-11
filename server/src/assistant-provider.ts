@@ -19,6 +19,22 @@ import {
 import { OpenAIInputTokensClient } from './providers/openai-execution.js';
 import { ProviderExecutionRole } from './providers/provider-execution-envelope.js';
 
+import type {
+  GovernedProviderFundingPreflight, GovernedProviderAtomicAdmission,
+} from './providers/governed-provider-execution.js';
+
+export interface RuntimeAdmission {
+  readonly fundingPreflight: GovernedProviderFundingPreflight;
+  readonly atomicAdmission: GovernedProviderAtomicAdmission;
+}
+
+type BindAdmission = (scope: Readonly<{
+  bindingId: string;
+  proposalId: string;
+  executionRole: ProviderExecutionRole;
+  model: string;
+}>) => RuntimeAdmission;
+
 interface GovernedProviderFactoryInput {
   readonly queryFn: QueryFunction;
   readonly executionRole: ProviderExecutionRole;
@@ -27,6 +43,8 @@ interface GovernedProviderFactoryInput {
 
 export interface ConfiguredAssistantProviderDependencies {
   readonly queryFn?: QueryFunction;
+  // Trusted server bootstrap only. Never resolve funding from a chat request.
+  readonly bindAdmission?: BindAdmission;
   readonly governedProviderFactory?: (
     input: GovernedProviderFactoryInput
   ) => AssistantProvider;
@@ -55,7 +73,8 @@ function providerOptions(
 }
 
 function createCurrentRuntimeGovernedOpenAIProvider(
-  input: GovernedProviderFactoryInput
+  input: GovernedProviderFactoryInput,
+  bindAdmission?: BindAdmission
 ): AssistantProvider {
   const apiKey = requiredRuntimeAuthorityId(env.OPENAI_API_KEY, 'OPENAI_API_KEY');
   const bindingId = requiredRuntimeAuthorityId(
@@ -71,6 +90,16 @@ function createCurrentRuntimeGovernedOpenAIProvider(
     throw new Error('Governed assistant execution requires OPENAI_MAX_RETRIES=0');
   }
 
+  const bound = bindAdmission?.(Object.freeze({
+    bindingId, proposalId, executionRole: input.executionRole, model: env.OPENAI_MODEL,
+  }));
+  if (bindAdmission && (
+    typeof bound?.fundingPreflight?.checkFunding !== 'function' ||
+    typeof bound.atomicAdmission?.admit !== 'function' ||
+    typeof bound.atomicAdmission.claimDispatch !== 'function' ||
+    typeof bound.atomicAdmission.markUncertain !== 'function'
+  )) throw new Error('Incomplete runtime admission authority');
+
   const client = new OpenAI(openAIClientOptions(apiKey, options));
   return new GovernedOpenAIAssistantProvider(
     {
@@ -79,10 +108,15 @@ function createCurrentRuntimeGovernedOpenAIProvider(
       inputTokenCounter: new OpenAIInputTokenCounter(
         client.responses.inputTokens as unknown as OpenAIInputTokensClient
       ),
-      budgetAuthority: new CurrentRuntimeProviderBudgetAuthority(input.queryFn, bindingId),
-      paidExecutionLedger: new CurrentRuntimePaidApiLedger(input.queryFn, {
-        proposalId,
-        bindingId,
+      ...(bound ? {
+        fundingPreflight: bound.fundingPreflight,
+        atomicAdmission: bound.atomicAdmission,
+      } : {
+        budgetAuthority: new CurrentRuntimeProviderBudgetAuthority(input.queryFn, bindingId),
+        paidExecutionLedger: new CurrentRuntimePaidApiLedger(input.queryFn, {
+          proposalId,
+          bindingId,
+        }),
       }),
     },
     options
@@ -90,7 +124,7 @@ function createCurrentRuntimeGovernedOpenAIProvider(
 }
 
 function governedOpenAIProvider(
-  dependencies: Required<ConfiguredAssistantProviderDependencies>,
+  dependencies: Required<Omit<ConfiguredAssistantProviderDependencies, 'bindAdmission'>>,
   executionRole: ProviderExecutionRole,
   maxOutputTokens = env.OPENAI_MAX_OUTPUT_TOKENS
 ): AssistantProvider {
@@ -106,10 +140,13 @@ export function createConfiguredAssistantProvider(
 ): AssistantProvider | null {
   if (env.ASSISTANT_PROVIDER === 'disabled') return null;
 
-  const dependencies: Required<ConfiguredAssistantProviderDependencies> = {
+  if (input.bindAdmission && input.governedProviderFactory) {
+    throw new Error('Cannot override the governed factory with bound admission');
+  }
+  const dependencies: Required<Omit<ConfiguredAssistantProviderDependencies, 'bindAdmission'>> = {
     queryFn: input.queryFn ?? query,
     governedProviderFactory:
-      input.governedProviderFactory ?? createCurrentRuntimeGovernedOpenAIProvider,
+      input.governedProviderFactory ?? (scope => createCurrentRuntimeGovernedOpenAIProvider(scope, input.bindAdmission)),
   };
 
   if (env.ASSISTANT_QUALITY_GATE === 'disabled') {

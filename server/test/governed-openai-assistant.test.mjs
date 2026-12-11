@@ -292,3 +292,32 @@ test('fully approved fake broker execution reaches fake provider and returns gov
   assert.equal(result.metadata.conversation_governance.c11.untrusted_input, true);
   assert.equal(JSON.stringify(result.metadata).includes('Summarize this project status'), false);
 });
+
+test('configured provider binds role and proposal, rejects missing or revoked authority before I/O', async () => {
+  Object.assign(process.env, {
+    DATABASE_URL: 'postgres://localhost/isolated',
+    ASSISTANT_PROVIDER: 'openai', ASSISTANT_QUALITY_GATE: 'disabled',
+    OPENAI_MAX_RETRIES: '0', OPENAI_API_KEY: 'synthetic-test-only',
+    OPENAI_PAID_API_BINDING_ID: crypto.randomUUID(),
+    OPENAI_PAID_API_PROPOSAL_ID: crypto.randomUUID(),
+  });
+  const { createConfiguredAssistantProvider: configure } = await import('../dist/assistant-provider.js');
+  const queryFn = queryFor(true);
+  const ask = request('Explain this decision.');
+  await assert.rejects(configure({queryFn}).generateResponse(ask), /CREDIT_FUNDING_AUTHORITY_UNBOUND/);
+  assert.throws(() => configure({queryFn, bindAdmission: () => ({})}), /Incomplete runtime/);
+  const roles = [];
+  const bindAdmission = scope => {
+    assert.equal(scope.bindingId, process.env.OPENAI_PAID_API_BINDING_ID);
+    assert.equal(scope.proposalId, process.env.OPENAI_PAID_API_PROPOSAL_ID);
+    assert.ok(Object.isFrozen(scope));
+    roles.push(scope.executionRole);
+    return {
+      fundingPreflight: { async checkFunding() { throw new Error('revoked during test'); } },
+      atomicAdmission: { admit: assert.fail, claimDispatch: assert.fail, markUncertain: assert.fail },
+    };
+  };
+  assert.throws(() => configure({queryFn, bindAdmission, governedProviderFactory: assert.fail}), /Cannot override/);
+  await assert.rejects(configure({queryFn, bindAdmission}).generateResponse(ask), /revoked during test/);
+  assert.deepEqual(roles, ['root']);
+});

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DurableConversationRecovery } from '../conversation-stream-recovery.js';
 import type { QueryFunction } from '../db.js';
+import { projectReplayDecisionReview } from '../continuity/replay-decision-review.js';
 
 const conversationSource = 'cfr_002d_local';
 const provider = 'cfr_002d_synthetic_provider';
@@ -10,7 +11,8 @@ const id = z.uuid().transform(value => value.toLowerCase());
 const paramsSchema = z.object({ conversationId: id, generationId: id });
 const querySchema = z.strictObject({
   after: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().nonnegative()).optional(),
-});
+  view: z.literal('decision-review').optional(),
+}).refine(query => query.view === undefined || query.after === undefined);
 const receiptSchema = z.object({
   generationId: z.uuid(),
   localSequence: z.number().int().positive(),
@@ -87,6 +89,11 @@ export function registerTestConversationReplayRoute(app: FastifyInstance, depend
     const lastLocalSequence = result.nextLocalSequence - 1;
     if (result.interruption === 'unrecoverable_gap') {
       return reply.code(409).send({ error: 'Durable replay is incomplete' });
+    }
+    if (query.data.view === 'decision-review') {
+      if (result.interruption) return reply.code(409).send({ error: 'Decision review replay is ambiguous' });
+      const decision = projectReplayDecisionReview(generationId, captured.data);
+      return decision ?? reply.code(409).send({ error: 'Decision review is unavailable' });
     }
     if (after > lastLocalSequence) {
       return reply.code(409).send({ error: 'Acknowledgement exceeds the durable replay' });

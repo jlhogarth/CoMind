@@ -82,3 +82,40 @@ jobs:
           name: verified-stack-receipts
           path: ${{ runner.temp }}/stack.json
           retention-days: 7
+  # This owner-only Test workflow has no provider secrets. Each job needs its
+  # own short-lived identity and a separately pinned, expiring Test enrollment.
+  machine-enroll:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 647 && github.event.pull_request.head.repo.full_name == github.repository && github.actor_id == '83435038'
+    needs: consume
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -q -r scripts/governance_outcomes/requirements.txt
+      - name: Check denials and enroll the approved stack
+        run: python3 -u scripts/governance_outcomes/hosted/probe.py enroll
+  machine-consume:
+    needs: machine-enroll
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -q -r scripts/governance_outcomes/requirements.txt
+      - name: Independently verify hosted receipts and observe revocation
+        run: python3 -u scripts/governance_outcomes/hosted/probe.py verify

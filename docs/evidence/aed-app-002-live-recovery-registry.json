@@ -388,6 +388,30 @@
       }
     },
     {
+      "routeId": "governance-machine-mcp-646",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
+      "routeState": "on_demand_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/647"
+      ],
+      "verifiedAt": "2026-12-12",
+      "lastObservedDate": "2026-12-12",
+      "sourceAccess": "supported_provider_api",
+      "limitation": "Machine-only Test route. No personal ChatGPT grant. Exact CI runs require separate admission.",
+      "nextAction": "Verify the live Actions identity, restart, independent receipts and stop under a pinned enrollment.",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
+        "reason": "The temporary Test grant ends at revocation or expiry. No persistent unattended delegation.",
+        "wakeCondition": "Independently verified Test principal, approved scope and current run enrollment."
+      }
+    },
+    {
       "routeId": "governance-outcome-exact-ci",
       "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
       "routeState": "on_demand_test",

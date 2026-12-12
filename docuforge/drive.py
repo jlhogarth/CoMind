@@ -1,8 +1,11 @@
 """Google Drive binary publication using a previously authorized Test credential."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
 import re
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -11,7 +14,11 @@ from uuid import uuid4
 FILE_ID = re.compile(r"[A-Za-z0-9_-]{8,128}")
 MAX_BYTES = 8 * 1024 * 1024
 FOLDER_MIME = "application/vnd.google-apps.folder"
-FIELDS = "id,name,mimeType,parents,trashed,shared,size,capabilities(canAddChildren)"
+FIELDS = "id,name,mimeType,parents,trashed,shared,ownedByMe,size,capabilities(canAddChildren)"
+RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+MAX_ATTEMPTS = 3
+MAX_RETRY_AFTER_SECONDS = 2.0
+BASE_BACKOFF_SECONDS = 0.25
 
 
 class PublicationError(Exception):
@@ -36,7 +43,28 @@ class Drive:
         self._opener = build_opener(NoRedirect())
         self._headers = {"Authorization": f"Bearer {access_token}"}
 
-    def _request(self, path, *, query=None, body=None, content_type=None, maximum=MAX_BYTES):
+    @staticmethod
+    def _retry_delay(headers, attempt):
+        retry_after = headers.get("Retry-After") if headers else None
+        if retry_after:
+            try:
+                delay = float(retry_after)
+            except ValueError:
+                try:
+                    retry_at = parsedate_to_datetime(retry_after)
+                    if retry_at.tzinfo is None:
+                        retry_at = retry_at.replace(tzinfo=timezone.utc)
+                    delay = (retry_at - datetime.now(timezone.utc)).total_seconds()
+                except (TypeError, ValueError, OverflowError):
+                    delay = None
+            if delay is not None:
+                if delay < 0:
+                    return 0.0
+                return delay if delay <= MAX_RETRY_AFTER_SECONDS else None
+        return min(BASE_BACKOFF_SECONDS * (2 ** (attempt - 1)), MAX_RETRY_AFTER_SECONDS)
+
+    def _request(self, path, *, query=None, body=None, content_type=None, maximum=MAX_BYTES,
+                 retry_safe=False):
         url = "https://www.googleapis.com" + path
         if query:
             url += "?" + urlencode(query)
@@ -44,14 +72,27 @@ class Drive:
         if content_type:
             headers["Content-Type"] = content_type
         request = Request(url, data=body, headers=headers)
-        try:
-            with self._opener.open(request, timeout=20) as response:
-                payload = response.read(maximum + 1)
-        except HTTPError as error:
-            error.close()
-            raise DriveError(error.code) from None
-        except (OSError, URLError) as error:
-            raise PublicationError("Google Drive transport failed or timed out") from error
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                with self._opener.open(request, timeout=20) as response:
+                    payload = response.read(maximum + 1)
+                break
+            except HTTPError as error:
+                status = error.code
+                headers = error.headers
+                error.close()
+                if (not retry_safe or status not in RETRYABLE_STATUS
+                        or attempt == MAX_ATTEMPTS):
+                    raise DriveError(status) from None
+                delay = self._retry_delay(headers, attempt)
+                if delay is None:
+                    raise DriveError(status) from None
+                time.sleep(delay)
+            except (OSError, URLError):
+                if not retry_safe or attempt == MAX_ATTEMPTS:
+                    raise PublicationError("Google Drive transport failed or timed out") from None
+                time.sleep(min(BASE_BACKOFF_SECONDS * (2 ** (attempt - 1)),
+                               MAX_RETRY_AFTER_SECONDS))
         if len(payload) > maximum:
             raise PublicationError("Google Drive response exceeded the request size limit")
         return payload
@@ -60,7 +101,8 @@ class Drive:
         if not FILE_ID.fullmatch(file_id):
             raise PublicationError("Invalid Google Drive file ID")
         try:
-            return json.loads(self._request(f"/drive/v3/files/{file_id}", query={"fields": FIELDS}))
+            return json.loads(self._request(f"/drive/v3/files/{file_id}", query={"fields": FIELDS},
+                                            retry_safe=True))
         except DriveError as error:
             if error.status != 404:
                 raise
@@ -83,7 +125,8 @@ class Drive:
         try:
             self._request("/upload/drive/v3/files", query={"uploadType": "multipart", "fields": "id",
                                  "ignoreDefaultVisibility": "true"},
-                          body=body, content_type=f"multipart/related; boundary={boundary}")
+                          body=body, content_type=f"multipart/related; boundary={boundary}",
+                          retry_safe=True)
         except DriveError as error:
             if error.status != 409:
                 raise
@@ -93,7 +136,8 @@ class Drive:
     def read(self, file_id, size):
         if not FILE_ID.fullmatch(file_id):
             raise PublicationError("Invalid Google Drive file ID")
-        return self._request(f"/drive/v3/files/{file_id}", query={"alt": "media"}, maximum=size)
+        return self._request(f"/drive/v3/files/{file_id}", query={"alt": "media"}, maximum=size,
+                             retry_safe=True)
 
     def files_named(self, folder, name):
         """List exact-name children to detect duplicate Test publications."""
@@ -104,7 +148,7 @@ class Drive:
                  "fields": "nextPageToken,files(id,name,parents,trashed)", "pageSize": 100}
         found = []
         for _ in range(10):
-            page = json.loads(self._request("/drive/v3/files", query=query))
+            page = json.loads(self._request("/drive/v3/files", query=query, retry_safe=True))
             files = page.get("files")
             if not isinstance(files, list):
                 raise PublicationError("Invalid Google Drive listing response")

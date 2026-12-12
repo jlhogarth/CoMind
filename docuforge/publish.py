@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 from contextlib import closing
 from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
+from importlib.metadata import version
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import sqlite3
+from uuid import UUID
+import subprocess
 from tempfile import TemporaryDirectory
 
 from drive import Drive, FILE_ID, FOLDER_MIME, MAX_BYTES, PublicationError
@@ -18,6 +23,8 @@ from manifest import build_manifest, verify_publication
 
 REQUEST_ID = re.compile(r"[a-zA-Z0-9_-]{8,64}")
 RECEIPT_MIME = "application/json"
+WORK_KEY = re.compile(r"DFG-[0-9]{3}")
+COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def utc():
@@ -35,6 +42,9 @@ def store(connection, request_id, stage, *, detail=None):
 
 
 def open_state(path):
+    path = Path(path)
+    if path.is_symlink():
+        raise PublicationError("The DocuForge state database must not be a symbolic link")
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA foreign_keys = ON")
     connection.executescript("""
@@ -51,14 +61,55 @@ def open_state(path):
             occurred_at TEXT NOT NULL, stage TEXT NOT NULL, detail TEXT NOT NULL
         );
     """)
+    os.chmod(path, 0o600)
     connection.row_factory = sqlite3.Row
     return connection
+
+
+def review_binding(source_bytes):
+    """Require the runner's independent pin of the complete reviewed input.
+
+    The Test owner verifies the GER event upstream. A document cannot grant
+    publishing authority or supply its own trusted source hash.
+    """
+    pin = os.environ.get("DFG_REVIEWED_SOURCE_SHA256")
+    data = json.loads(source_bytes)
+    if pin is None and "signed_review" not in data:
+        return None
+    if work_key() != "DFG-003" or pin != digest(source_bytes):
+        raise PublicationError("Reviewed source does not match the DFG-003 runner pin")
+    review = data.get("signed_review")
+    ids = {"case_id", "receipt_id", "source_receipt_id"}
+    hashes = {"case_digest", "receipt_digest", "source_digest"}
+    fields = ids | hashes | {"source_revision", "authority_ref", "decided_at", "disposition"}
+    try:
+        if (not isinstance(review, dict) or set(review) != fields
+                or not all(isinstance(v, str) and v.strip() for v in review.values())
+                or any(str(UUID(review[k])) != review[k] for k in ids)
+                or any(not re.fullmatch(r"[0-9a-f]{64}", review[k]) for k in hashes)
+                or not COMMIT_SHA.fullmatch(review["source_revision"])
+                or datetime.fromisoformat(review["decided_at"]).tzinfo is None
+                or review["disposition"] not in ("revise", "defer")):
+            raise ValueError
+    except ValueError as error:
+        raise PublicationError("Invalid signed Test review provenance") from error
+    return review
+
+
+def check_review_binding(manifest, review, source_sha, request_id):
+    if review is None and "signed_review" not in manifest:
+        return
+    if (not review or manifest.get("signed_review") != review
+            or manifest.get("request_id") != request_id
+            or manifest.get("sources") != [{"ref": "request-source", "sha256": source_sha}]):
+        raise PublicationError("Signed review differs from the reviewed request")
 
 
 def prepare(source_bytes, engine, request_id, folder):
     from generate import generate
     from verify_foundation import verify_foundation
 
+    review = review_binding(source_bytes)
     with TemporaryDirectory() as directory:
         work = Path(directory)
         source = work / "source.json"
@@ -73,14 +124,16 @@ def prepare(source_bytes, engine, request_id, folder):
             [{"ref": "request-source", "sha256": digest(source_bytes)}], [docx, pdf],
             classification="INTERNAL", destinations=[{"folder_id": folder}],
             title=data["title"], generated_at=created.isoformat(),
-            engine={"docx": "python-docx", "pdf": "LibreOffice Writer"},
-            development={"issue": 562, "commit": None, "pr": None},
+            engine=toolchain_versions(engine),
+            development=development_provenance(),
             editable_sources={pdf.name: docx.name},
             validation={file.name: [{"status": "PASS", "check": check}
                                     for check in checks[file.suffix[1:]]]
                         for file in (docx, pdf)},
         )
         manifest["request_id"] = request_id
+        if review:
+            manifest["signed_review"] = review
         payloads = {file.name: file.read_bytes() for file in (docx, pdf)}
     if any(len(payload) > MAX_BYTES for payload in payloads.values()):
         raise PublicationError("Generated artifact exceeds the Test publication size limit")
@@ -93,6 +146,44 @@ def check_folder(drive, folder):
             or meta.get("trashed") is not False or meta.get("shared") is not False
             or meta.get("capabilities", {}).get("canAddChildren") is not True):
         raise PublicationError("Approved Test destination is unavailable, shared, or not writable")
+
+
+def toolchain_versions(office):
+    """Capture the document and converter versions in each publication manifest."""
+    try:
+        result = subprocess.run([office, "--version"], capture_output=True, text=True,
+                                check=True, timeout=10)
+        lines = result.stdout.strip().splitlines()
+        if not lines or not lines[0].strip():
+            raise ValueError("LibreOffice returned no version")
+        return {"python": platform.python_version(),
+                "python-docx": version("python-docx"),
+                "pypdf": version("pypdf"),
+                "libreoffice": lines[0].strip()}
+    except (OSError, subprocess.SubprocessError, LookupError, IndexError, ValueError) as error:
+        raise PublicationError("Could not record the document generation toolchain versions") from error
+
+
+def development_provenance():
+    """Read non-secret lane provenance from explicit runner configuration."""
+    issue = os.environ.get("DFG_DEV_ISSUE")
+    commit = os.environ.get("DFG_DEV_COMMIT")
+    pr = os.environ.get("DFG_DEV_PR")
+    if issue is not None and not issue.isdecimal():
+        raise PublicationError("DFG_DEV_ISSUE must be a numeric GitHub issue number")
+    if commit is not None and not COMMIT_SHA.fullmatch(commit):
+        raise PublicationError("DFG_DEV_COMMIT must be a full lowercase Git commit SHA")
+    if pr is not None and not pr.isdecimal():
+        raise PublicationError("DFG_DEV_PR must be a numeric GitHub pull request number")
+    return {"issue": int(issue) if issue is not None else None,
+            "commit": commit, "pr": int(pr) if pr is not None else None}
+
+
+def work_key():
+    value = os.environ.get("DFG_WORK_KEY", "DFG-002")
+    if not WORK_KEY.fullmatch(value):
+        raise PublicationError("DFG_WORK_KEY must use the DFG-NNN format")
+    return value
 
 
 def upload_and_read(drive, file_id, name, mime, folder, payload, *, already_verified=False):
@@ -113,12 +204,37 @@ def upload_and_read(drive, file_id, name, mime, folder, payload, *, already_veri
                       "bytes": len(received), "authenticated": True, "retrieved_utc": utc()}
 
 
+def receipt_bytes(manifest):
+    return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+
+
+def verify_saved_receipt(payload, verified):
+    """Reconstruct the saved receipt against fresh authenticated readbacks."""
+    expected = deepcopy(verified)
+    try:
+        saved = json.loads(payload)
+        for prior, current in zip(saved["artifacts"], expected["artifacts"], strict=True):
+            # The provider read is repeated. Preserve only its original timestamp.
+            stamp = prior["drive"]["retrieved_utc"]
+            if datetime.fromisoformat(stamp).tzinfo is None:
+                raise ValueError
+            current["drive"]["retrieved_utc"] = stamp
+        if receipt_bytes(expected) != payload:
+            raise ValueError
+    except (ValueError, TypeError, KeyError) as error:
+        raise PublicationError("Saved receipt differs from verified publication") from error
+
+
 def publish(connection, drive, source_bytes, request_id, folder, engine="soffice"):
+    from publisher_preflight import block_preflight_publish
+    block_preflight_publish()
     if not REQUEST_ID.fullmatch(request_id) or not FILE_ID.fullmatch(folder):
         raise PublicationError("Request ID or approved folder ID has an invalid format")
     if not source_bytes or len(source_bytes) > MAX_BYTES:
         raise PublicationError("Source is empty or exceeds the Test publication size limit")
+    key = work_key()
     source_sha = digest(source_bytes)
+    review = review_binding(source_bytes)
     state = connection.execute("SELECT * FROM request WHERE id = ?", (request_id,)).fetchone()
     if state and (state["source_sha256"], state["folder"]) != (source_sha, folder):
         raise PublicationError("Request ID is already bound to a different source or destination")
@@ -142,6 +258,9 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
             manifest = json.loads(state["manifest"])
             payloads = {row["name"]: row["payload"] for row in connection.execute(
                 "SELECT name, payload FROM artifact WHERE request_id = ?", (request_id,))}
+        check_review_binding(manifest, review, source_sha, request_id)
+        if state["receipt"] is not None and review:
+            check_review_binding(json.loads(state["receipt"]), review, source_sha, request_id)
         for item in manifest["artifacts"]:
             if (item["name"] not in payloads or digest(payloads[item["name"]]) != item["sha256"]
                     or len(payloads[item["name"]]) != item["bytes"]):
@@ -171,12 +290,15 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
             phase = "verify_publication"
             if not verify_publication(manifest, receipts, directory):
                 raise PublicationError("Publication manifest verification failed")
-        receipt_name = f"DFG-002_{request_id}_receipt.json"
+        receipt_name = f"{key}_{request_id}_receipt.json"
         receipt_payload = state["receipt"]
         if receipt_payload is None:
-            receipt_payload = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+            receipt_payload = receipt_bytes(manifest)
             connection.execute("UPDATE request SET receipt = ? WHERE id = ?", (receipt_payload, request_id))
             connection.commit()
+        else:
+            phase = "receipt_reconciliation"
+            verify_saved_receipt(receipt_payload, manifest)
         phase = "receipt_readback"
         already_verified = connection.execute(
             "SELECT 1 FROM event WHERE request_id=? AND stage='verified' LIMIT 1",
@@ -202,19 +324,20 @@ def events(connection, request_id):
 
 def runbook_events(connection, request_id):
     """Project checkpoints into inputs for the existing Test RunBook writer."""
+    key = work_key()
     result = []
     for event in events(connection, request_id):
         stage = event["stage"]
         outcome = {"verified": "pass", "blocked": "blocked"}.get(stage, "informational")
         result.append({
             "p_project_key": "COMIND",
-            "p_work_key": "DFG-002",
+            "p_work_key": key,
             "p_event_type": "verification" if stage == "verified" else "agent_update",
             "p_actor": "DocuForge Test Publisher",
-            "p_summary": f"DFG-002 publication {stage}",
+            "p_summary": f"{key} publication {stage}",
             "p_outcome": outcome,
             "p_source_system": "manual",
-            "p_source_ref": f"docuforge:dfg-002:{request_id}:{event['sequence']}",
+            "p_source_ref": f"docuforge:{key.lower()}:{request_id}:{event['sequence']}",
             "p_next_action": ("Publication verified" if stage == "verified" else
                               "Inspect the last checkpoint and rerun with the same request ID and state directory"),
             "p_occurred_at": event["occurred_at"],

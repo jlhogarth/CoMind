@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "observedDate": "2026-11-30",
+  "observedDate": "2026-12-12",
   "authority": "CoMind L4A Development/Test; no Production or paid activation",
   "routes": [
     {
@@ -385,6 +385,58 @@
         "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
         "reason": "Isolated synthetic process proof only; no resident provider trigger or workload identity.",
         "wakeCondition": "Existing runtime owners bind and independently accept their actual Test routes; do not promote from this fixture."
+      }
+    },
+    {
+      "routeId": "governance-machine-mcp-646",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
+      "routeState": "live_test_one_shot",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/647",
+        "https://github.com/jlhogarth/CoMind/actions/runs/48955743035",
+        "https://github.com/jlhogarth/CoMind/actions/runs/48956982776/job/150577438695"
+      ],
+      "verifiedAt": "2026-12-12",
+      "lastObservedDate": "2026-12-12",
+      "sourceAccess": "supported_provider_api",
+      "limitation": "Machine-only Test route. No personal ChatGPT grant. Exact CI runs require separate admission.",
+      "nextAction": "Bounded replacement and independent readback passed. Verify unattended delivery separately. Keep personal OAuth grants separate.",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
+        "reason": "The temporary Test grant ends at revocation or expiry. No persistent unattended delegation.",
+        "wakeCondition": "Independently verified Test principal, approved scope and current run enrollment."
+      }
+    },
+    {
+      "routeId": "governance-outcome-exact-ci",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
+      "routeState": "on_demand_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/646",
+        "https://github.com/jlhogarth/CoMind/actions/runs/48928926809",
+        "https://github.com/jlhogarth/CoMind/actions/runs/48933346431"
+      ],
+      "verifiedAt": "2026-12-11",
+      "lastObservedDate": "2026-12-12",
+      "sourceAccess": "supported_provider_api",
+      "limitation": "No protected ChatGPT OAuth consumer or hosted durable worker is enrolled for this outcome.",
+      "nextAction": "Reconcile the bounded stacked CI handoff separately. Bind the protected owner identity and durable Test worker, then verify correction, consumer receipt and stop.",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
+        "reason": "No protected ChatGPT OAuth consumer or hosted durable worker is enrolled for this outcome.",
+        "wakeCondition": "Exact hosted Test enrollment and protected chat callback verified."
       }
     }
   ],

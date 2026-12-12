@@ -1,0 +1,156 @@
+name: Governance Test outcomes
+on:
+  pull_request:
+    paths:
+      - 'scripts/governance_outcomes/**'
+      - '.github/workflows/governance-outcomes-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  issuer-discovery:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 647 && github.event.pull_request.head.repo.full_name == github.repository && github.actor_id == '83435038' && contains(github.event.pull_request.body, '[gov646-issuer-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify public CoMind Foundry Test OAuth discovery and signing metadata
+        run: python3 scripts/governance_outcomes/hosted/verify_issuer.py
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -r scripts/governance_outcomes/requirements.txt
+      - run: python3 -m unittest discover -s scripts/governance_outcomes -v
+  claim:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 647
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/governance_outcomes/hosted_trial.py claim "$RUNNER_TEMP/trial"
+        env:
+          TRIAL_READ_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interrupted-ci-assignment
+          path: ${{ runner.temp }}/trial/outcomes.db
+          retention-days: 1
+  recover:
+    needs: claim
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: install -d -m 700 "$RUNNER_TEMP/trial"
+      - uses: actions/download-artifact@v4
+        with:
+          name: interrupted-ci-assignment
+          path: ${{ runner.temp }}/trial
+      - run: python3 scripts/governance_outcomes/hosted_trial.py recover "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/receipt.json"
+        env:
+          TRIAL_READ_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-ci-receipt
+          path: ${{ runner.temp }}/receipt.json
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offered-ci-handoff
+          path: ${{ runner.temp }}/trial/outcomes.db
+          retention-days: 1
+  consume:
+    needs: [recovery, recover]
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: install -d -m 700 "$RUNNER_TEMP/trial"
+      - uses: actions/download-artifact@v4
+        with:
+          name: offered-ci-handoff
+          path: ${{ runner.temp }}/trial
+      - name: Verify the first successor and consume the next receipt in a fresh process
+        env:
+          TRIAL_READ_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/governance_outcomes/hosted_trial.py consume "$RUNNER_TEMP/trial"
+          python3 scripts/governance_outcomes/hosted_trial.py consume "$RUNNER_TEMP/trial"
+      - name: Reconcile claims and check for duplicate work
+        run: |
+          python3 scripts/governance_outcomes/hosted_trial.py audit "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/stack.json"
+          sha256sum "$RUNNER_TEMP/stack.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-stack-receipts
+          path: ${{ runner.temp }}/stack.json
+          retention-days: 7
+  # This owner-only Test workflow has no provider secrets. Each job needs its
+  # own short-lived identity and a separately pinned, expiring Test enrollment.
+  machine-enroll:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 647 && github.event.pull_request.head.repo.full_name == github.repository && github.actor_id == '83435038' && contains(github.event.pull_request.body, '[gov646-machine-proof]')
+    needs: consume
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -q -r scripts/governance_outcomes/requirements.txt
+      - name: Check denials and enroll the approved stack
+        env:
+          PR_READ_TOKEN: ${{ github.token }}
+        run: python3 -u scripts/governance_outcomes/hosted/probe.py enroll
+  machine-consume:
+    needs: machine-enroll
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -q -r scripts/governance_outcomes/requirements.txt
+      - name: Independently verify hosted receipts and observe revocation
+        env:
+          PR_READ_TOKEN: ${{ github.token }}
+        run: python3 -u scripts/governance_outcomes/hosted/probe.py verify

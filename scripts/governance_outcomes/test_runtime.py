@@ -4,10 +4,11 @@ from events import receive
 import multiprocessing
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from runtime import REPO, database, delegate, inspect_ci, ready, status, steer, tick, wake
+from runtime import apply_credit_window, REPO, database, delegate, inspect_ci, ready, status, steer, tick, wake
 
 
 def crash(directory):
@@ -49,6 +50,18 @@ class OutcomeTests(unittest.TestCase):
         outcome = tick(self.db, lambda *_: ("verified", {"proof": "fixture"}), now=220)
         self.assertEqual((outcome["attempts"], outcome["state"]), (2, "verified"))
         self.assertIsNone(tick(self.db, now=221))
+
+    def test_credit_event_selects_once_and_respects_pause(self):
+        delegate(self.db, 2, self.sha, 9)
+        steer(self.db, 1, 1, self.sha, 5, True, "hold")
+        expiry = int(time.time()) + 300
+        source = "https://account.test/verified"
+        first = apply_credit_window(self.db, source, expiry, 2)
+        self.assertEqual(first, [{"pr": 2, "revision": 1}])
+        delegate(self.db, 3, self.sha, 9)
+        self.assertEqual(apply_credit_window(self.db, source, expiry, 2), first)
+        with self.assertRaises(ValueError):
+            apply_credit_window(self.db, source, int(time.time()), 1)
 
     def test_queue_bounds_and_order(self):
         delegate(self.db, 2, self.sha, 9)

@@ -4,11 +4,13 @@ import json
 import sys
 import time
 
-from runtime import database, delegate, ready, status, steer, tick, wake
+from runtime import apply_credit_window, database, delegate, ready, status, steer, tick, wake
 
 INT = {"type": "integer"}
 STR = {"type": "string"}
 TOOLS = {
+    "apply_credit_window": (apply_credit_window, "Apply a verified opportunity to enrolled read-only work.",
+                            {"source": STR, "deadline": INT, "max_jobs": INT}),
     "delegate": (delegate, "Enroll or reopen exact-head CI inspection for a CoMind PR.",
                  {"pr": INT, "sha": STR, "priority": INT}),
     "status": (status, "Read the assignment and its last provider receipt.", {"pr": INT}),

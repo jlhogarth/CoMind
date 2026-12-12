@@ -8,6 +8,7 @@ import time
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 REPO = "jlhogarth/CoMind"
 API = "https://api.github.com/repos/" + REPO
@@ -18,6 +19,9 @@ CREATE TABLE IF NOT EXISTS assignments (
   revision INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'ready',
   note TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0,
   due INTEGER NOT NULL DEFAULT 0, receipt TEXT
+);
+CREATE TABLE IF NOT EXISTS credit_windows (
+  source TEXT NOT NULL, deadline INTEGER NOT NULL, selected TEXT NOT NULL, PRIMARY KEY(source, deadline)
 );
 CREATE TABLE IF NOT EXISTS seen_events (pr INTEGER, revision INTEGER, event_key TEXT, PRIMARY KEY(pr, revision, event_key));
 CREATE TABLE IF NOT EXISTS history (
@@ -204,3 +208,28 @@ def ready(db, remaining_seconds):
     rows = db.execute("""SELECT pr FROM assignments WHERE state IN ('ready','waiting','reading')
                          AND due<=unixepoch() ORDER BY priority DESC,due,pr""")
     return [status(db, row["pr"]) for row in rows]
+
+def apply_credit_window(db, source, deadline, max_jobs):
+    """Accept an owner-verified opportunity and accelerate only enrolled, repeatable reads."""
+    url = urlsplit(source)
+    if url.scheme != "https" or not url.hostname or url.username or url.password:
+        raise ValueError("Verified announcement or account evidence URL required")
+    integer(max_jobs, 1, 20)
+    integer(deadline, 1, 2147483647)
+    now = int(time.time())
+    with write(db):
+        previous = db.execute("SELECT selected FROM credit_windows WHERE source=? AND deadline=?",
+                              (source, deadline)).fetchone()
+        if previous:
+            return json.loads(previous["selected"])
+        slots = min(max_jobs, (deadline - now) // 120)
+        if slots < 1 or deadline - now > 604800:
+            raise ValueError("Window must allow a bounded read within the coming week")
+        rows = db.execute("""SELECT pr,revision FROM assignments WHERE state IN ('ready','waiting')
+                             AND attempts<8 ORDER BY priority DESC,due,pr LIMIT ?""", (slots,)).fetchall()
+        selected = [dict(r) for r in rows]
+        for row in rows:
+            db.execute("UPDATE assignments SET due=0 WHERE pr=?", (row["pr"],))
+            audit(db, row["pr"], "credit-window-wake", source)
+        db.execute("INSERT INTO credit_windows VALUES(?,?,?)", (source, deadline, json.dumps(selected)))
+        return selected

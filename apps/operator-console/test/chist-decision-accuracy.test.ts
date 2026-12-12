@@ -70,3 +70,34 @@ check("withdrawn old choice cannot reappear after replacement", [older, replacem
   owner("stop", "I revoke approval for a pilot.")], rollout, null);
 check("unresolved decision label", [owner("pending", "Decision: Undecided.")], ask, null);
 check("no longer approved", [older, owner("stop", "I no longer approve the staged rollout plan.")], rollout, null);
+
+const approvedRollout = owner("approved-rollout", "We approved the rollout.");
+const rolloutQuestion = "What did we decide about rollout?";
+for (const text of [
+  "I withdraw approval for the rollout because we do not know whether support is ready.",
+  "We revoke our approval of the rollout because support might be unavailable.",
+  "I no longer approve the rollout because we are unsure if support is ready.",
+]) {
+  check(text, [approvedRollout, owner("withdrawal", text)], rolloutQuestion, null);
+}
+for (const text of [
+  "If support is unavailable, I withdraw approval for the rollout.",
+  "I withdraw approval for the rollout unless support is ready because capacity might change.",
+  "I might withdraw approval for the rollout because support is unavailable.",
+  "I withdraw approval for the rollout because support might be unavailable?",
+]) {
+  check(text, [approvedRollout, owner("conditional", text)], rolloutQuestion, approvedRollout);
+}
+const us = owner("us", "We approved US deployment.");
+for (const id of ["EU", "UK", "AI", "S3"]) {
+  const selected = owner(id, `We rejected ${id} deployment.`);
+  check(`specific ${id}`, [selected, us], `What did we decide about ${id}?`, selected);
+  check(`mixed-case ${id} with shared noun`, [selected, us],
+    `What did we decide about ${id.toLowerCase()} deployment?`, selected);
+  check(`absent ${id}`, [us], `What did we decide about ${id} deployment?`, null);
+}
+check("generic short question words", [older, billing], "Do we have a decision on this?", billing);
+check("topic in rationale alone", [owner("us", "We approved US deployment because EU is pending.")],
+  "What did we decide about EU?", null);
+check("us as the audience of a generic question", [older, billing], "Tell us what we decided.", billing);
+check("US as the subject of a question", [us, billing], "Tell us what we decided about US.", us);

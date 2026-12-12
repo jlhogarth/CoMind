@@ -23,12 +23,12 @@ const uncertain = /[?]|\b(?:if|unless|whether|hypothetically|might|maybe|subject
 const inlineReason = /\bbecause\s+(?=\S)/i;
 const reasonLine = /^(?:because\s+|(?:rationale|reason|why)\s*:\s*)\S/i;
 const genericWords = new Set(
-  "about and are branch can choice chosen conversation decide decided decision decisions did does for from give have how made most latest current on our please tell that the this was were what which why with would you approve approved approval".split(" "),
+  "a an am as at be by do he i in is it me my of or so to we about and are branch can choice chosen conversation decide decided decision decisions did does for from give have how made most latest current on our please remind show tell that the this was were what which why with would you approve approved approval".split(" "),
 );
 
 function terms(text: string): string[] {
   return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-    .filter(word => word.length >= 3 && !genericWords.has(word)))];
+    .filter(word => !genericWords.has(word)))];
 }
 
 // Empty entries preserve boundaries so a rationale cannot cross a quoted
@@ -60,20 +60,25 @@ function subjectKey(text: string): string {
 export function answerFromBranch(question: string, nodes: readonly BranchMessage[]): BranchAnswer | null {
   // This projection contains neither ledger records nor point-in-time snapshots.
   if (!question.trim() || /\b(?:signed|governed|binding authority|authoritative|ledger|as of|before|originally|first|at the time)\b/i.test(question)) return null;
-  const requested = terms(question);
+  const requested = terms(question.replace(/\b(tell|give|show|remind) us\b/gi, "$1"));
   const specific = requested.filter(term => !["plan", "option", "approach", "proposal"].includes(term));
   const topics = specific.length ? specific : requested;
+  const identifiers = topics.filter(term => term.length <= 2);
+  const subjectTerms = topics.filter(term => term.length > 2);
   const active = new Map<string, { topics: Set<string>; answer: BranchAnswer }>();
   for (const node of nodes) {
     if (!node.messageId || node.role !== "user") continue;
     const lines = messageLines(node.text);
     for (const [index, line] of lines.entries()) {
-      if (uncertain.test(line)) continue;
-      const withdrawn = withdrawal.exec(line);
+      // Uncertainty inside a reason does not qualify the act of withdrawal.
+      // A question mark can qualify the whole sentence, including its reason.
+      const assertion = line.split(inlineReason, 1)[0];
+      const withdrawn = withdrawal.exec(assertion);
       if (withdrawn) {
-        active.delete(subjectKey(withdrawn[1]));
+        if (!uncertain.test(assertion) && !line.includes("?")) active.delete(subjectKey(withdrawn[1]));
         continue;
       }
+      if (uncertain.test(line)) continue;
       const revised = replacement.exec(line);
       const choice = revised?.[2] ?? commitment.exec(line)?.[1];
       if (!choice || unresolved.test(choice)) continue;
@@ -94,7 +99,10 @@ export function answerFromBranch(question: string, nodes: readonly BranchMessage
     }
   }
   for (const candidate of [...active.values()].reverse()) {
-    if (!topics.length || topics.some(term => candidate.topics.has(term))) return candidate.answer;
+    if (identifiers.every(term => candidate.topics.has(term)) &&
+        (!subjectTerms.length || subjectTerms.some(term => candidate.topics.has(term)))) {
+      return candidate.answer;
+    }
   }
   return null;
 }

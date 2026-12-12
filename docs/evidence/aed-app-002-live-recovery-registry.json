@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "observedDate": "2026-11-30",
+  "observedDate": "2026-12-10",
   "authority": "CoMind L4A Development/Test; no Production or paid activation",
   "routes": [
     {
@@ -385,6 +385,54 @@
         "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
         "reason": "Isolated synthetic process proof only; no resident provider trigger or workload identity.",
         "wakeCondition": "Existing runtime owners bind and independently accept their actual Test routes; do not promote from this fixture."
+      }
+    },
+    {
+      "routeId": "cfr-638-held-evidence-backup",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/638",
+      "routeState": "scheduled_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/639"
+      ],
+      "verifiedAt": "2026-12-10",
+      "lastObservedDate": "2026-12-10",
+      "limitation": "Owner-run backup and external restore passed. A scheduled trigger and recovery from an interrupted unattended run still need proof.",
+      "nextAction": "CFR owner checks the scheduled receipt, fresh saved-copy restore, interruption and stop controls.",
+      "sourceAccess": "canonical_comind_data",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/638",
+        "reason": "Owner-run backup and external restore passed. A scheduled trigger and recovery from an interrupted unattended run still need proof.",
+        "wakeCondition": "CFR owner checks the scheduled receipt, fresh saved-copy restore, interruption and stop controls."
+      }
+    },
+    {
+      "routeId": "cfr-638-project-intake",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/638",
+      "routeState": "scheduled_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/639"
+      ],
+      "verifiedAt": "2026-12-10",
+      "lastObservedDate": "2026-12-10",
+      "limitation": "Test job 7 ran. Controlled interruption and independent unattended recovery remain unproven.",
+      "nextAction": "CFR owner verifies catch-up after one skipped intake tick and compares the next durable receipt before promotion.",
+      "sourceAccess": "canonical_comind_data",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/638",
+        "reason": "Test job 7 ran. Controlled interruption and independent unattended recovery remain unproven.",
+        "wakeCondition": "CFR owner verifies catch-up after one skipped intake tick and compares the next durable receipt before promotion."
       }
     }
   ],

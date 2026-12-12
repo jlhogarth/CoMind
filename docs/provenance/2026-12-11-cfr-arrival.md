@@ -1,0 +1,15 @@
+# CFR-638 | Approved export arrival
+
+Issue #638, PR #639. T1 local verification. T2 Test import requires a separately authorized complete archive and the existing CHIST stream. No live personal feed is installed. This worker reads a private ZIP delivered by an approved upstream source. It never initiates an account export. A relay, a backup JSON, a partial conversation extract and an archive receipt cannot establish live acquisition.
+
+## Private runner
+
+Use Linux Node 24 with zip and unzip. In server run npm ci, npm run build and node --test test/cfr-638-arrival.test.mjs. Use a private temporary volume with space for the ZIP and extracted archive. Supply CFR_FILE as a private, owner-only file path outside Git, CFR_SHA256 from the trusted delivery manifest, and CFR_THREAD and CFR_MARKER from the private December 11 control. Deliver by atomic rename. Run node scripts/cfr-638-arrival.mjs --check. CFR_ATTEMPTS defaults to one and permits up to 1440 probes two minutes apart. Only absence retries. Stop with SIGTERM. Exit 2 means missing, 1 means blocked. Never pass secrets in command arguments.
+
+For a separately approved full export, bind CFR_APPROVED_FULL_EXPORT_SHA256 independently to the owner-approved digest, CFR_STREAM_KEY to the existing matching archive identity, and CHATGPT_ARCHIVE_DATABASE_URL and CHATGPT_RECONCILIATION_DATABASE_URL to the existing scoped logins. Require direct canonical Test host, database postgres, verified TLS with sslmode=verify-full and no other parameters. These inputs must come from a trusted operator, never from the upload. Use --apply in place of --check. Do not use this mode for an isolated chat file. Differential ingestion operates on the entire stream. Withhold the grant for any uncertain source, scope or archive completeness.
+
+The worker validates the exact four visible turns on the active path before writing, calls both existing role preflights, imports differentially and resolves the checkpoint to its original observation before CFR-001F reconciliation. Inspect classification separately. A missing live match or conflict remains unresolved. Check the resulting receipt hashes independently in cm_archive_import and cm_conversation_reconciliation_receipt, then check PM binding and cm_cfr_project_hold in the ordinary review cycle. No schedule or PM binding is changed.
+
+On interruption inspect durable attempts and checkpoints before retry. Follow CHIST recovery for unfinished attempts. A committed PASS checkpoint can be reused with the identical input, stream and approval. Reconciliation reuses the source cutoff. A WARN or FAIL requires investigation. Reverting this addition stops future use without removing evidence. No automatic rollback of an accepted archive.
+
+Local evidence covers synthetic ZIP input, real archive parser, active branch, wrong source, malformed turns, duplicate IDs, checksum, destination guard and a simulated consumer interruption. Database writes and unattended acquisition require separate evidence. Never promote this route to live on fixture results.

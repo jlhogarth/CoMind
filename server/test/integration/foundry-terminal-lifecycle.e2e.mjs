@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import { createFoundryLifecycleFixture } from '../support/foundry-lifecycle-fixture.mjs';
 
 const {
   FoundryAdapterRegistry,
@@ -36,105 +37,7 @@ const one = async (sql, params = []) => {
   return result.rows[0];
 };
 
-async function createFixture(label) {
-  const suffix = randomUUID().replaceAll('-', '');
-  const org = await one(
-    `INSERT INTO comind.cm_org (name, slug)
-     VALUES ($1::text, $2::text) RETURNING org_id::text AS id`,
-    [`Issue 169 ${label} ${suffix}`, `issue169-${label}-${suffix}`]
-  );
-  const approver = await one(
-    `INSERT INTO comind.cm_actor (org_id, kind, handle, display_name)
-     VALUES ($1::uuid, 'person', $2::text, 'Issue 169 approver')
-     RETURNING actor_id::text AS id`,
-    [org.id, `issue169-approver-${suffix}`]
-  );
-  const agentActor = await one(
-    `INSERT INTO comind.cm_actor (org_id, kind, handle, display_name)
-     VALUES ($1::uuid, 'agent', $2::text, 'Issue 169 lifecycle agent')
-     RETURNING actor_id::text AS id`,
-    [org.id, `issue169-agent-${suffix}`]
-  );
-  const agent = await one(
-    `INSERT INTO comind.cm_agent (org_id, name, description)
-     VALUES ($1::uuid, $2::text, 'Issue 169 bounded lifecycle verification')
-     RETURNING agent_id::text AS id`,
-    [org.id, `Issue 169 lifecycle agent ${suffix}`]
-  );
-  const project = await one(
-    `INSERT INTO comind.cm_project (org_id, title, slug, created_by)
-     VALUES ($1::uuid, $2::text, $3::text, $4::uuid)
-     RETURNING project_id::text AS id`,
-    [org.id, `Issue 169 ${label}`, `issue169-project-${suffix}`, approver.id]
-  );
-  const task = await one(
-    `INSERT INTO comind.cm_task (project_id, title, status)
-     VALUES ($1::uuid, $2::text, 'in_progress')
-     RETURNING task_id::text AS id`,
-    [project.id, `Issue 169 ${label} task`]
-  );
-  const profile = await one(
-    `INSERT INTO comind.cm_foundry_agent_profile (
-       agent_id, actor_id, org_id, role_code, display_name,
-       authority_floor, authority_ceiling, instruction_version,
-       runtime_defaults, competencies, status, activated_at
-     ) VALUES (
-       $1::uuid, $2::uuid, $3::uuid, $4::text, $5::text,
-       'C0', 'C1', 'issue169-v1', '{}'::jsonb, '[]'::jsonb, 'active', NOW()
-     ) RETURNING profile_id::text AS id`,
-    [agent.id, agentActor.id, org.id, `issue169_${label}`, `Issue 169 ${label}`]
-  );
-  const capabilityCode = `foundry.test.issue169.${label}.${suffix}`;
-  const capability = await one(
-    `INSERT INTO comind.cm_foundry_capability (
-       capability_code, description, action, target_kind, max_authority,
-       risk_class, cost_bearing, adapter
-     ) VALUES ($1::text, 'Issue 169 terminal lifecycle', 'verify_lifecycle',
-       'repository', 'C1', 'low', false, 'lifecycle_test')
-     RETURNING capability_id::text AS id`,
-    [capabilityCode]
-  );
-  const targetRef = `synthetic:issue169:${label}:${suffix}`;
-  await query(
-    `INSERT INTO comind.cm_foundry_capability_grant (
-       profile_id, capability_id, org_id, project_id, environment,
-       authority_ceiling, scope, granted_by_actor_id, grant_reason
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'isolated',
-       'C1', $5::jsonb, $6::uuid, 'Issue 169 isolated lifecycle verification')`,
-    [
-      profile.id,
-      capability.id,
-      org.id,
-      project.id,
-      JSON.stringify({ max_tasks: 1, synthetic_only: true, target_refs: [targetRef] }),
-      approver.id,
-    ]
-  );
-  const authorizationRequest = await one(
-    `INSERT INTO comind.cm_foundry_authorization_request (
-       requesting_profile_id, requesting_actor_id, capability_id,
-       project_id, task_id, authority_level, environment,
-       target_kind, target_ref, reason, status
-     ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
-       'C1', 'isolated', 'repository', $6::text,
-       'Issue 169 isolated terminal lifecycle verification', 'approved')
-     RETURNING authorization_request_id::text AS id`,
-    [profile.id, agentActor.id, capability.id, project.id, task.id, targetRef]
-  );
-  const decision = await one(
-    `INSERT INTO comind.cm_foundry_authorization_decision (
-       authorization_request_id, decision, decided_by_actor_id, decision_basis
-     ) VALUES ($1::uuid, 'approved', $2::uuid, 'Issue 169 isolated verification')
-     RETURNING authorization_decision_id::text AS id`,
-    [authorizationRequest.id, approver.id]
-  );
-  await query(
-    `INSERT INTO comind.cm_foundry_work_lease (task_id, max_attempts)
-     VALUES ($1::uuid, 1)`,
-    [task.id]
-  );
-  return { org, approver, agentActor, agent, project, task, profile, capability, capabilityCode, targetRef, decision };
-}
+const createFixture = (label) => createFoundryLifecycleFixture(query, label);
 
 async function claimTask(taskId, workerId) {
   const claim = await one(

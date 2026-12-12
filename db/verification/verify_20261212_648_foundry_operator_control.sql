@@ -75,5 +75,24 @@ select pg_temp.check_step(15,'dispatch','{"target":"Test"}','Dispatch no longer 
 select pg_temp.check_step(17,'settle','{"operation":"00000000-0000-4000-8000-000000000650","effect":"completed","evidence":"fixture"}','revoked');
 select pg_temp.check_step(18,'dispatch','{"target":"Test"}','Action unavailable');
 reset role;
+insert into foundry648.binding select id,'user:00000000-0000-4000-8000-000000000648','board' from pilot;
+grant select on pilot to authenticated;
+set local role authenticated;
+set local request.jwt.claim.sub='00000000-0000-4000-8000-000000000648';
+do $$
+declare snapshot jsonb;
+begin
+  snapshot := public.foundry648_review((select id from pilot));
+  if snapshot->>'state' is distinct from 'revoked' then raise exception 'Readback failed'; end if;
+  begin
+    perform public.foundry648_review((select id from pilot),18,gen_random_uuid(),'stop','{}');
+    raise exception 'Unexpected permission';
+  exception when raise_exception then
+    if sqlerrm <> 'Action unavailable' then raise; end if;
+  end;
+  snapshot := public.foundry648_review((select id from pilot),18,gen_random_uuid(),'comment','{"text":"Fixture review"}');
+  if snapshot->>'version' is distinct from '19' then raise exception 'Comment failed'; end if;
+end $$;
+reset role;
 select count(*) as receipts from foundry648.event where discussion=(select id from pilot);
 rollback;

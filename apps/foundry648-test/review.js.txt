@@ -127,4 +127,36 @@ function render(){
   }
 }
 element("refresh").onclick=()=>load();
-if(session)load();
+const verifierKey="comind-google-verifier";
+function base64url(bytes){
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
+}
+element("google").onclick=async()=>{
+  try{
+    const verifier=base64url(crypto.getRandomValues(new Uint8Array(48)));
+    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier));
+    const url=new URL("/auth/v1/authorize",base);
+    url.search=new URLSearchParams({provider:"google",redirect_to:location.origin+"/",
+      code_challenge:base64url(new Uint8Array(digest)),code_challenge_method:"s256"});
+    sessionStorage.setItem(verifierKey,verifier);
+    location.assign(url.href);
+  }catch{status("Google sign-in could not start. Please retry.")}
+};
+async function restoreSignIn(){
+  const url=new URL(location.href);
+  const code=url.searchParams.get("code");
+  const failed=url.searchParams.has("error")||new URLSearchParams(location.hash.slice(1)).has("error");
+  if(!code&&!failed){if(session)await load();return}
+  history.replaceState(null,"",url.pathname);
+  const verifier=sessionStorage.getItem(verifierKey);
+  sessionStorage.removeItem(verifierKey);
+  try{
+    if(failed||!code||!verifier)throw Error();
+    const data=await post("/auth/v1/token?grant_type=pkce",{auth_code:code,code_verifier:verifier});
+    if(!data.access_token)throw Error();
+    session=data.access_token;
+    sessionStorage.setItem("review",session);
+    await load();
+  }catch{status("Google sign-in did not finish. Try again in this tab.")}
+}
+void restoreSignIn();

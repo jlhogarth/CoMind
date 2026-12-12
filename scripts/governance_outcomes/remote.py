@@ -38,14 +38,17 @@ class TestOwnerVerifier:
                 return None
             key = await asyncio.to_thread(self.signing_key, token)
             claims = jwt.decode(token, key, algorithms=["RS256"], issuer=self.issuer,
-                                audience=self.resource, options={"require":
+                                audience=self.resource, options={"strict_aud": True, "require":
                                 ["iss", "aud", "sub", "client_id", "exp", "iat", "scope"]})
             if claims["sub"] != self.subject or claims["client_id"] != self.client:
                 return None
             if not isinstance(claims["scope"], str):
                 return None
+            scopes = claims["scope"].split(" ")
+            if "outcomes.read" not in scopes or not set(scopes) <= {"outcomes.read", "outcomes.steer"}:
+                return None
             return AccessToken(token=token, client_id=self.client, subject=self.subject,
-                               scopes=claims["scope"].split(), expires_at=claims["exp"],
+                               scopes=scopes, expires_at=claims["exp"],
                                resource=self.resource)
         except (jwt.PyJWTError, ValueError, TypeError, OSError):
             return None

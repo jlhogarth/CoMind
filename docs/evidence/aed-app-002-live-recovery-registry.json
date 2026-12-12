@@ -399,13 +399,14 @@
       "independentReceipt": null,
       "evidenceUrls": [
         "https://github.com/jlhogarth/CoMind/pull/647",
-        "https://github.com/jlhogarth/CoMind/actions/runs/48955743035"
+        "https://github.com/jlhogarth/CoMind/actions/runs/48955743035",
+        "https://github.com/jlhogarth/CoMind/actions/runs/48956982776/job/150577438695"
       ],
       "verifiedAt": "2026-12-12",
       "lastObservedDate": "2026-12-12",
       "sourceAccess": "supported_provider_api",
       "limitation": "Machine-only Test route. No personal ChatGPT grant. Exact CI runs require separate admission.",
-      "nextAction": "Verify controlled eviction and independent readback after replacement. Keep personal OAuth separate.",
+      "nextAction": "Bounded replacement and independent readback passed. Verify unattended delivery separately. Keep personal OAuth grants separate.",
       "automationBlocker": {
         "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
         "reason": "The temporary Test grant ends at revocation or expiry. No persistent unattended delegation.",

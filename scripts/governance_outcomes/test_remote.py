@@ -32,6 +32,9 @@ class TransportTests(unittest.TestCase):
                 created = call(first, token(), "delegate", args).json()["result"]
                 self.assertFalse(created["isError"])
                 for changes in ({"sub": "other"}, {"client_id": "other"}, {"aud": "https://other.test"},
+                                {"aud": [verifier.resource, "https://other.test"]},
+                                {"scope": "openid email"}, {"scope": "outcomes.steer"},
+                                {"scope": "outcomes.read other.admin"},
                                 {"exp": int(time.time())-10}):
                     self.assertEqual(call(second, token(**changes), "status", {"pr": 1}).status_code, 401)
                 args.update(revision=1, paused=True, note="Wait for review")

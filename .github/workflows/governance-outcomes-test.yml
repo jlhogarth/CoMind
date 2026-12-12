@@ -8,6 +8,18 @@ on:
 permissions:
   contents: read
 jobs:
+  issuer-discovery:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 647 && github.event.pull_request.head.repo.full_name == github.repository && github.actor_id == '83435038' && contains(github.event.pull_request.body, '[gov646-issuer-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify public CoMind Foundry Test OAuth discovery and signing metadata
+        run: python3 scripts/governance_outcomes/hosted/verify_issuer.py
   recovery:
     runs-on: ubuntu-latest
     timeout-minutes: 3

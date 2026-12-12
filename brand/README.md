@@ -141,6 +141,12 @@ All nonessential animation must become effectively static when `prefers-reduced-
 
 Applications may compose these primitives without inheriting a fixed page design.
 
+## Page appearance
+
+CoMind web pages should open in the device’s preferred appearance or use the established dark CoMind palette. Interfaces with a light presentation must supply a matching dark presentation through `prefers-color-scheme`. Use the existing field, surface, text, signal and human-decision colors. Honor an explicit appearance preference on pages that already provide one.
+
+Verify initial render, forms, navigation, disclosure panels, status text and keyboard focus at iPhone width. Record the tested routes, saved versions and deployment evidence in BRAND-001. Physical device acceptance is recorded separately.
+
 ## Accessibility contract
 
 - Visible keyboard focus is mandatory.

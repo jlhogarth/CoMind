@@ -184,13 +184,19 @@ async function validate(stack: Row[], read: typeof inspect) {
   }
   throw new Error("Missing target");
 }
-export async function drain(owner: Owner, store: Store, read = inspect) {
+export async function drain(
+  owner: Owner,
+  store: Store,
+  read = inspect,
+  stopOnClaim = false,
+) {
   for (let n = 0; n < prs.length; n++) {
     if (owner.expires - now() < 85) return;
     const stack = await store(owner, (rows) => {
       const i = rows.findIndex(eligible);
       if (i < 0) return {};
       const r = rows[i];
+      if (stopOnClaim && r.attempts > 0) return {};
       if (r.attempts >= 3) {
         r.state = "blocked";
         return { event: "exhausted" };
@@ -199,11 +205,11 @@ export async function drain(owner: Owner, store: Store, read = inspect) {
       r.state = "reading";
       r.due = now() + 100;
       return {
-        event: "claimed-" + r.pr,
+        event: (stopOnClaim ? "interrupted-" : "claimed-") + r.pr,
         value: structuredClone(rows.slice(0, i + 1)),
       };
     }) as Row[] | undefined;
-    if (!stack) return;
+    if (!stack || stopOnClaim) return;
     const claim = stack[stack.length - 1];
     const check = await validate(stack, async (pr, sha) => {
       const active = await store(owner, (rows) => {

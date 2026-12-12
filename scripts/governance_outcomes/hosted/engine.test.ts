@@ -281,3 +281,26 @@ Deno.test("an upstream pause during a recheck stops the next provider inspection
   equal(x.reads, [620, 620]);
   equal(x.rows.map((r) => r.state), ["paused", "held", "held"]);
 });
+
+Deno.test("temporary interruption entry persists just one claim without a provider call", async () => {
+  const x = fixture();
+  await x.start();
+  await drain(owner, x.store, x.read, true);
+  equal(x.rows[0].state, "reading");
+  equal(x.reads, []);
+  x.rows[0].due = 0;
+  await drain(owner, x.store, x.read, true);
+  equal(x.rows[0].attempts, 1);
+  equal(x.reads, []);
+  await x.run();
+  equal(x.events.slice(3), [
+    "interrupted-620",
+    "claimed-620",
+    "verified-620",
+    "claimed-628",
+    "verified-628",
+    "claimed-644",
+    "verified-644",
+  ]);
+  equal(x.rows.map((r) => r.attempts), [2, 1, 1]);
+});

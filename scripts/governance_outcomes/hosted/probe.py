@@ -108,7 +108,7 @@ async def enroll(session, stack):
 def audit(rows, stack):
     check_identity(rows, stack)
     for i, row in enumerate(rows):
-        require(row["state"] == "verified" and row["attempts"] == 1)
+        require(row["state"] == "verified" and row["attempts"] in ((1, 2) if i == 0 else (1,)))
         require(row["assignment_id"] == f"{REPO}/pull/{row['pr']}/exact-ci")
         receipt = row["receipt"]
         require((receipt["repository"], receipt["pr"], receipt["sha"]) == (REPO, row["pr"], row["sha"]))
@@ -128,19 +128,21 @@ def audit(rows, stack):
 
 
 async def verify(session, http):
-    async with asyncio.timeout(90):
+    async with asyncio.timeout(165):
         while True:
             rows = [await call(session, "status", pr=pr) for pr in PRS]
             if all(r["state"] == "verified" for r in rows):
                 break
             require(all(r["state"] in {"reading", "held", "waiting", "ready", "verified"} for r in rows))
-            await asyncio.sleep(3)
+            if rows[0]["state"] == "reading" and rows[0]["attempts"] == 1:
+                print("Independent client observed durable claim on #620")
+            await asyncio.sleep(5)
     stack = await current_stack(http)
     audit(rows, stack)
     require(await call(session, "ready", remaining_seconds=240) == [])
     require(await call(session, "delegate_chain", **stack) == rows)
     require(await call(session, "ready", remaining_seconds=240) == [])
-    print("Verified two bound handoffs, one attempt per current revision and no work after replay")
+    print("Verified two bound handoffs, no work after replay. Claim counts", [r["attempts"] for r in rows])
     for pr, sha in zip(PRS, stack["shas"]):
         print(f"Verified #{pr} {sha}")
 

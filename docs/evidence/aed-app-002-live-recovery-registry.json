@@ -390,7 +390,7 @@
     {
       "routeId": "governance-machine-mcp-646",
       "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
-      "routeState": "on_demand_test",
+      "routeState": "live_test_one_shot",
       "recoveryProofStatus": "unproven",
       "automated": false,
       "scenario": null,
@@ -398,13 +398,14 @@
       "recovery": null,
       "independentReceipt": null,
       "evidenceUrls": [
-        "https://github.com/jlhogarth/CoMind/pull/647"
+        "https://github.com/jlhogarth/CoMind/pull/647",
+        "https://github.com/jlhogarth/CoMind/actions/runs/48955743035"
       ],
       "verifiedAt": "2026-12-12",
       "lastObservedDate": "2026-12-12",
       "sourceAccess": "supported_provider_api",
       "limitation": "Machine-only Test route. No personal ChatGPT grant. Exact CI runs require separate admission.",
-      "nextAction": "Verify the live Actions identity, restart, independent receipts and stop under a pinned enrollment.",
+      "nextAction": "Verify controlled eviction and independent readback after replacement. Keep personal OAuth separate.",
       "automationBlocker": {
         "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
         "reason": "The temporary Test grant ends at revocation or expiry. No persistent unattended delegation.",

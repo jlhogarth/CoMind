@@ -2,6 +2,26 @@
 <title>CoMind | Review</title>
 <style>
 body{margin:0;background:#f2f6f8;color:#10293c;font:16px/1.5 -apple-system,BlinkMacSystemFont,Arial,sans-serif}main,header div{max-width:660px;margin:auto;padding:18px}header{background:#10293c;color:white}header div{display:flex;justify-content:space-between;align-items:center}b{font-size:22px;letter-spacing:-.8px}small{color:#90e4d2;letter-spacing:2px}h1{font-size:29px;line-height:1.15;letter-spacing:-1px}h2{font-size:19px;margin:12px 0}article,details{background:white;padding:16px;border-radius:14px;margin-bottom:14px;border:1px solid #dbe4eb;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:650}p{margin:8px 0 14px}button,input,textarea{font:inherit;border-radius:10px;padding:12px;box-sizing:border-box}input,textarea{width:100%;border:1px solid #a1b2c2;margin:8px 0}button{border:0;color:white;background:#11685e;margin:4px 5px 4px 0;cursor:pointer;font-weight:600}button.alt{background:#e3ebf1;color:#19374a}button.stop{background:#873039}button:disabled{opacity:.5}a{color:#006759}#status{font-size:14px;color:#43576a}#actions{position:sticky;top:0;background:#f2f6f8;padding:6px 0}label{font-weight:600}time{font-size:13px;color:#526879}h3{font-size:15px;text-transform:capitalize;margin-bottom:3px}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --cm-field: #071419;
+    --cm-panel: #0d272e;
+    --cm-raised: #12323a;
+    --cm-ink: #f2fbfb;
+    --cm-muted: #b1c8cb;
+    --cm-line: #527078;
+    --cm-link: #90d9f9;
+    --cm-human: #f0c79d;
+  }
+  :focus-visible { outline: 3px solid var(--cm-human); outline-offset: 2px; }
+  body, #actions { background: var(--cm-field); color: var(--cm-ink); }
+  header, article, details { background: var(--cm-panel); border-color: var(--cm-line); }
+  input, textarea { background: var(--cm-field); color: var(--cm-ink); border-color: var(--cm-line); }
+  button.alt { background: var(--cm-raised); color: var(--cm-ink); }
+  a { color: var(--cm-link); }
+  #status, time { color: var(--cm-muted); }
+}
 </style><header><div><b>CoMind</b><small>FOUNDRY / TEST</small></div></header>
 <main><h1 id="title">Private review</h1><div id="status" role="status"></div>
 <section id="login"><article><h2>Sign in to review</h2><button type="button" id="google">Sign in with Google</button><br><label for="email">Account email</label><input id="email" type="email" autocomplete="email"><button id="send">Email sign-in instructions</button>

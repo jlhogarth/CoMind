@@ -1,0 +1,16 @@
+name: Governance Test outcomes
+on:
+  pull_request:
+    paths:
+      - 'scripts/governance_outcomes/**'
+      - '.github/workflows/governance-outcomes-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s scripts/governance_outcomes -v

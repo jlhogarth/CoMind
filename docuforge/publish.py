@@ -143,9 +143,10 @@ def prepare(source_bytes, engine, request_id, folder):
 def check_folder(drive, folder):
     meta = drive.metadata(folder)
     if (not meta or meta.get("id") != folder or meta.get("mimeType") != FOLDER_MIME
+            or meta.get("ownedByMe") is not True
             or meta.get("trashed") is not False or meta.get("shared") is not False
             or meta.get("capabilities", {}).get("canAddChildren") is not True):
-        raise PublicationError("Approved Test destination is unavailable, shared, or not writable")
+        raise PublicationError("Approved Test destination is unavailable, unowned, shared, or not writable")
 
 
 def toolchain_versions(office):
@@ -225,6 +226,26 @@ def verify_saved_receipt(payload, verified):
         raise PublicationError("Saved receipt differs from verified publication") from error
 
 
+def reconcile_drive_ids(connection, drive, state, names):
+    """The ledger owns IDs. A name match can block a write, never supply an ID."""
+    ids = [state["docx_id"], state["pdf_id"], state["receipt_id"]]
+    if all(value is None for value in ids):
+        reserved = connection.execute(
+            "SELECT 1 FROM event WHERE request_id=? AND stage='drive_ids_reserved' LIMIT 1",
+            (state["id"],)).fetchone()
+        if reserved or state["receipt"] is not None:
+            raise PublicationError("Missing Drive IDs for an existing reservation")
+    elif (not all(isinstance(value, str) and FILE_ID.fullmatch(value) for value in ids)
+          or len(set(ids)) != 3):
+        raise PublicationError("Incomplete or invalid Drive ID reservation")
+    for name, file_id in zip(names, ids, strict=True):
+        matches = drive.files_named(state["folder"], name)
+        if matches and (file_id is None or len(matches) != 1 or matches[0].get("id") != file_id
+                        or matches[0].get("trashed") is not False):
+            raise PublicationError(f"Drive and ledger disagree for {name}. Reconcile before retry")
+    return ids
+
+
 def publish(connection, drive, source_bytes, request_id, folder, engine="soffice"):
     from publisher_preflight import block_preflight_publish
     block_preflight_publish()
@@ -265,9 +286,12 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
             if (item["name"] not in payloads or digest(payloads[item["name"]]) != item["sha256"]
                     or len(payloads[item["name"]]) != item["bytes"]):
                 raise PublicationError("Durable local artifact differs from its validated digest")
-        phase = "reserve_drive_ids"
-        file_ids = [state["docx_id"], state["pdf_id"], state["receipt_id"]]
+        phase = "reconcile_drive_ids"
+        receipt_name = f"{key}_{request_id}_receipt.json"
+        names = [item["name"] for item in manifest["artifacts"]] + [receipt_name]
+        file_ids = reconcile_drive_ids(connection, drive, state, names)
         if file_ids[0] is None:
+            phase = "reserve_drive_ids"
             file_ids = drive.reserve(3)
             connection.execute("UPDATE request SET docx_id=?, pdf_id=?, receipt_id=? WHERE id=?",
                                (*file_ids, request_id))
@@ -290,7 +314,6 @@ def publish(connection, drive, source_bytes, request_id, folder, engine="soffice
             phase = "verify_publication"
             if not verify_publication(manifest, receipts, directory):
                 raise PublicationError("Publication manifest verification failed")
-        receipt_name = f"{key}_{request_id}_receipt.json"
         receipt_payload = state["receipt"]
         if receipt_payload is None:
             receipt_payload = receipt_bytes(manifest)

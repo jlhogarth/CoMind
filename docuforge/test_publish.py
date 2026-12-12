@@ -25,6 +25,7 @@ class FixtureDrive:
         self.root = root
         self.stop_after_create = False
         self.folder_shared = False
+        self.folder_owned = True
 
     def reserve(self, count):
         path = self.root / "reserve"
@@ -35,6 +36,7 @@ class FixtureDrive:
     def metadata(self, file_id):
         if file_id == FOLDER:
             return {"id": FOLDER, "mimeType": FOLDER_MIME, "shared": self.folder_shared,
+                    "ownedByMe": self.folder_owned,
                     "trashed": False, "capabilities": {"canAddChildren": True}}
         entry = self.root / f"{file_id}.json"
         return json.loads(entry.read_text()) if entry.exists() else None
@@ -93,6 +95,49 @@ class PublishTests(unittest.TestCase):
     def read_events(self):
         with closing(open_state(self.db)) as conn:
             return events(conn, REQUEST)
+
+    def test_missing_ledger_with_prior_receipt_blocks_before_reservation(self):
+        self.drive.create("fixture-id-prior", f"{work_key()}_{REQUEST}_receipt.json",
+                          "application/json", FOLDER, b"prior")
+        with self.assertRaisesRegex(PublicationError, "reconcile_drive_ids"):
+            self.run_request()
+        self.assertFalse((self.root / "reserve").exists())
+        self.assertEqual(len(list(self.root.glob("fixture-id-*.json"))), 1)
+        self.assertEqual(self.read_events()[-1]["detail"]["phase"], "reconcile_drive_ids")
+
+    def test_conflicting_document_blocks_before_pending_receipt_create(self):
+        self.interrupt_receipt(False)
+        self.drive.create("fixture-id-conflict", "fixture.pdf", "application/pdf", FOLDER, b"other")
+        with self.assertRaisesRegex(PublicationError, "reconcile_drive_ids"):
+            self.run_request()
+        self.assertIsNone(self.drive.metadata("fixture-id-2"))
+
+    def test_trashed_reserved_file_blocks_before_other_writes(self):
+        self.interrupt_receipt(False)
+        path = self.root / "fixture-id-0.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "trashed": True}))
+        with self.assertRaisesRegex(PublicationError, "reconcile_drive_ids"):
+            self.run_request()
+        self.assertIsNone(self.drive.metadata("fixture-id-2"))
+
+    def test_lost_reservation_cannot_allocate_replacement_ids(self):
+        with patch.object(self.drive, "create", side_effect=PublicationError("transport")):
+            with self.assertRaisesRegex(PublicationError, "transport"):
+                self.run_request()
+        for pdf_id in ("fixture-id-1", None):
+            with closing(open_state(self.db)) as conn:
+                conn.execute("UPDATE request SET docx_id=NULL, pdf_id=?, receipt_id=NULL WHERE id=?",
+                             (pdf_id, REQUEST))
+                conn.commit()
+            with self.assertRaisesRegex(PublicationError, "reconcile_drive_ids"):
+                self.run_request()
+        self.assertEqual((self.root / "reserve").read_text().splitlines(), ["reserve"])
+
+    def test_unowned_folder_blocks_before_reservation(self):
+        self.drive.folder_owned = False
+        with self.assertRaisesRegex(PublicationError, "destination"):
+            self.run_request()
+        self.assertFalse((self.root / "reserve").exists())
 
     def test_abrupt_exit_after_word_create_resumes_same_ids(self):
         pid = os.fork()

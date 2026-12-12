@@ -50,6 +50,15 @@ class DriveTests(unittest.TestCase):
         self.assertIn("name = 'D\\'FG.docx'", parse_qs(urlsplit(first.full_url).query)["q"][0])
         self.assertEqual(parse_qs(urlsplit(second.full_url).query)["pageToken"], ["next"])
 
+    def test_reconciliation_includes_trash_and_rejects_incomplete_later_page(self):
+        self.open.side_effect = [BytesIO(b'{"files":[],"nextPageToken":"next"}'),
+                                 BytesIO(b'{"incompleteSearch":true,"files":[]}')]
+        with self.assertRaisesRegex(PublicationError, "incomplete"):
+            self.drive.files_named("private-folder-id", "fixture.pdf")
+        query = parse_qs(urlsplit(self.open.call_args.args[0].full_url).query)
+        self.assertNotIn("trashed", query["q"][0])
+        self.assertIn("incompleteSearch", query["fields"][0])
+
     def test_safe_reads_retry_retry_after_once(self):
         self.open.side_effect = [
             HTTPError("https://www.googleapis.com", 503, "unavailable",

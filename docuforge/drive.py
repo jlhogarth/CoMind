@@ -140,15 +140,18 @@ class Drive:
                              retry_safe=True)
 
     def files_named(self, folder, name):
-        """List exact-name children to detect duplicate Test publications."""
+        """Include trashed children so a prior effect cannot authorize a new ID."""
         if not FILE_ID.fullmatch(folder) or not name or len(name) > 255:
             raise PublicationError("Invalid Drive folder or artifact name")
         quoted = lambda value: value.replace("\\", "\\\\").replace("'", "\\'")
-        query = {"q": f"'{quoted(folder)}' in parents and name = '{quoted(name)}' and trashed = false",
-                 "fields": "nextPageToken,files(id,name,parents,trashed)", "pageSize": 100}
+        query = {"q": f"'{quoted(folder)}' in parents and name = '{quoted(name)}'",
+                 "fields": "nextPageToken,incompleteSearch,files(id,name,parents,trashed)",
+                 "pageSize": 100}
         found = []
         for _ in range(10):
             page = json.loads(self._request("/drive/v3/files", query=query, retry_safe=True))
+            if page.get("incompleteSearch", False) is not False:
+                raise PublicationError("Google Drive returned an incomplete search")
             files = page.get("files")
             if not isinstance(files, list):
                 raise PublicationError("Invalid Google Drive listing response")

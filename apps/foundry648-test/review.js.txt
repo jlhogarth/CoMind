@@ -28,7 +28,7 @@ function clearSession(){
 element("exit").onclick=()=>{clearSession();location.reload()};
 element("send").onclick=async()=>{
   try{
-    await post("/auth/v1/otp",{email:element("email").value.trim(),create_user:false});
+    await post("/auth/v1/otp?redirect_to="+encodeURIComponent(location.origin+"/"),{email:element("email").value.trim(),create_user:false});
     status("Check the inbox for your Test account.");
   }catch{status("Email unavailable. Check your address or try again later.")}
 };

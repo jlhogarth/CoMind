@@ -50,17 +50,38 @@ async def verify_denials(http):
 
 
 async def current_stack(http):
+    # Restrict the ephemeral repository token to these three fixed GETs.
+    token = os.environ["PR_READ_TOKEN"]
+    require(bool(token.strip()))
     heads = []
     for pr in PRS:
-        response = await http.get(f"https://api.github.com/repos/{REPO}/pulls/{pr}")
+        response = await http.get(f"https://api.github.com/repos/{REPO}/pulls/{pr}",
+                                  headers={"Authorization": "Bearer " + token},
+                                  follow_redirects=False)
+        if response.status_code != 200:
+            print(f"GitHub read #{pr} HTTP {response.status_code}")
+            for key in ("x-ratelimit-remaining", "retry-after"):
+                value = response.headers.get(key, "")
+                if re.fullmatch(r"[0-9]{1,10}", value):
+                    print(key, value)
         response.raise_for_status()
+        require(response.status_code == 200)
         data = response.json()
         require(data["number"] == pr and data["state"] == "open")
         require(data["base"]["repo"]["full_name"] == data["head"]["repo"]["full_name"] == REPO)
         require(not heads or data["base"]["sha"] == heads[-1])
         require(re.fullmatch("[a-f0-9]{40}", data["head"]["sha"]))
         heads.append(data["head"]["sha"])
+    print("Verified current GitHub PR stack")
     return {"prs": PRS, "shas": heads, "priority": 5}
+
+
+def grant_denied(response):
+    if response.status_code == 403:
+        require(response.json() == {"error": "No current grant"})
+        return True
+    require(response.status_code == 200)
+    return False
 
 
 async def call(session, name, **arguments):
@@ -160,7 +181,7 @@ async def run(mode):
             probe = await http.post(RESOURCE, json=message, headers=access)
             if i == 0 or probe.status_code != 403:
                 print("Bound machine preflight HTTP", probe.status_code)
-            if probe.status_code != 403:
+            if not grant_denied(probe):
                 break
             await asyncio.sleep(5)
         require(probe.status_code == 200)
@@ -180,10 +201,9 @@ async def run(mode):
             print("Waiting for operator-side grant shutdown")
             for _ in range(25):
                 result = await http.post(RESOURCE, json=message, headers=access)
-                if result.status_code == 403:
-                    print("Revocation verified. Same unexpired client now denied HTTP 403")
+                if grant_denied(result):
+                    print("Same signed client denied HTTP 403. Check operator shutdown against enrollment expiry")
                     return
-                require(result.status_code == 200)
                 await asyncio.sleep(5)
             raise ValueError("No revocation observed")
 
@@ -201,7 +221,8 @@ if __name__ == "__main__":
             for child in getattr(error, "exceptions", ()):
                 report(child)
             if isinstance(error, httpx.HTTPStatusError):
-                print("HTTP error", error.response.status_code)
+                source = "GitHub" if error.request.url.host == "api.github.com" else "transport"
+                print(source, "HTTP error", error.response.status_code)
             print("Error category", type(error).__name__)
         report(exc)
         raise SystemExit(f"Protected #646 {phase} failed. Reconcile Test state before retry.") from None

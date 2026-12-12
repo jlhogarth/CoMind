@@ -69,6 +69,8 @@ The audience is the exact Test endpoint `https://xqpbvkoidkpdgjwzlpxh.supabase.c
 
 ### Evidence boundaries
 
+Both hosted clients check the same three PRs through the GitHub API with the job's ephemeral read-only repository token. Only the two final probe steps receive it. They send it only to fixed GitHub PR URLs and refuse redirects. The separate audience-bound identity authenticates the MCP client. A GitHub denial stops the independent audit. A generic 403 is insufficient for shutdown evidence. Require the service's exact missing-grant response after successful replay and independently verify the grant was disabled before expiry. Retain each journal and use a fresh, reviewed run after an unsuccessful trial.
+
 The Test operation uses T2 cross-worker receipts, L4A, GOV-DEV-016/017 and AED-APP-002. No changes to #569 work leases, #630 monitoring sessions, #640 branch acceptance or #633 user enrollment. Normal traversal uses up to 18 public GitHub reads plus client-side confirmation. Triggered background work is bounded by each request lifetime. A durable journal can recover on the next authorized request after eviction. Unattended wake from a signed provider event, protected personal OAuth enrollment and physical device acceptance require independent proof. No release or merge permission follows from the machine trial.
 
 Run the Deno tests for auth, engine and inspect from the hosted directory with Deno 2 and run db.test.mjs with Node 24 after installing the locked server dependencies. These use synthetic keys, fetch fixtures and isolated PostgreSQL. The live test uses the owner-only jobs in governance-outcomes-test.yml.

@@ -3,6 +3,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { answerFromBranch, type BranchAnswer } from "@/lib/chist/branch-answer";
+import { BranchChat } from "./branch-chat";
 import styles from "../conversation.module.css";
 
 type Match = { conversationId: string; title: string | null; updatedAt: string | null; messageCount: number };
@@ -12,6 +13,8 @@ type Detail = Match & {
   certifiedAt: string;
   attachmentCount: number;
   topologyHash: string;
+  sourceHash: string;
+  archiveHash: string;
   branches: { id: string; active: boolean }[];
   selectedBranch: string | null;
   nodes: { nodeId: string; parentId: string | null; role: string | null; messageId: string | null; text: string }[];
@@ -199,6 +202,11 @@ export function CertifiedHistory() {
       {detail.selectedBranch && !continuing &&
         <button type="button" disabled={busy} onClick={() => setContinuing(true)}>Continue from this branch</button>}
       {continuing && <BranchContinuation detail={detail} />}
+      {process.env.NEXT_PUBLIC_CHIST_CHAT_TEST === "enabled" && !busy && token && detail.selectedBranch &&
+        <BranchChat key={JSON.stringify([subject.current,detail.importId,detail.conversationId,detail.selectedBranch,detail.topologyHash,detail.certifiedAt,detail.archiveHash,detail.sourceHash])}
+          token={token} source={{importId:detail.importId,conversationId:detail.conversationId,
+            selectedBranch:detail.selectedBranch,topologyHash:detail.topologyHash,sourceHash:detail.sourceHash,
+            archiveHash:detail.archiveHash,certifiedAt:detail.certifiedAt}}/>}
       <ol className={styles.historyMessages}>{detail.nodes.filter(node => node.messageId).map(node =>
         <li key={node.nodeId} id={archiveMessageAnchor(node.nodeId)} tabIndex={-1}>
         <strong>{node.role ?? "Unknown role"}</strong>

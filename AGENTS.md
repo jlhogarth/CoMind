@@ -92,3 +92,7 @@ Preserve established CoMind agent names and their canonical identifiers. Do not 
 ## No silent delegated work
 
 Long-running delegated operations must have a durable owner, status, terminal condition, recovery or escalation path, and an appropriate completion notification. Any temporary monitor must be retired after its terminal condition is verified. Do not claim a monitor exists unless its configuration has been verified.
+
+## GOV-DEV-017 prerequisite readiness
+
+Apply [GOV-DEV-017](docs/governance/GOV-DEV-017-PREREQUISITE-READINESS.md) in every CoMind Development/Test lane. Verify every prerequisite before any dependent action. At discovery, reuse or immediately prepare authorized objects once their own prerequisites pass. Parallelize independent work safely. Verify actual use, record evidence, invalidate stale proof and hold only the affected steps. Preserve all existing authority boundaries.

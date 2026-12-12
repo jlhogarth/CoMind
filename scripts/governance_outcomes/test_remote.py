@@ -40,3 +40,15 @@ class TransportTests(unittest.TestCase):
                 self.assertFalse(call(second, token(), "steer", args).json()["result"]["isError"])
                 result = call(first, token(), "status", {"pr": 1}).json()["result"]
                 self.assertEqual(json.loads(result["content"][0]["text"])["state"], "paused")
+
+                chain = {"prs": [2, 3], "shas": ["b" * 40, "c" * 40], "priority": 5}
+                reader = token(scope="outcomes.read")
+                denied = call(second, reader, "delegate_chain", chain).json()["result"]
+                self.assertTrue(denied["isError"])
+                self.assertTrue(call(first, reader, "status", {"pr": 2}).json()["result"]["isError"])
+                enrolled = call(first, token(), "delegate_chain", chain).json()["result"]
+                self.assertFalse(enrolled["isError"])
+                rows = [json.loads(item["text"]) for item in enrolled["content"]]
+                self.assertEqual([row["pr"] for row in rows], chain["prs"])
+                observed = call(second, reader, "status", {"pr": 3}).json()["result"]
+                self.assertEqual(json.loads(observed["content"][0]["text"]), rows[1])

@@ -51,3 +51,34 @@ jobs:
           name: recovered-ci-receipt
           path: ${{ runner.temp }}/receipt.json
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offered-ci-handoff
+          path: ${{ runner.temp }}/trial/outcomes.db
+          retention-days: 1
+  consume:
+    needs: [recovery, recover]
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: install -d -m 700 "$RUNNER_TEMP/trial"
+      - uses: actions/download-artifact@v4
+        with:
+          name: offered-ci-handoff
+          path: ${{ runner.temp }}/trial
+      - name: Verify the first successor and consume the next receipt in a fresh process
+        run: |
+          python3 scripts/governance_outcomes/hosted_trial.py consume "$RUNNER_TEMP/trial"
+          python3 scripts/governance_outcomes/hosted_trial.py consume "$RUNNER_TEMP/trial"
+      - name: Reconcile claims and check for duplicate work
+        run: |
+          python3 scripts/governance_outcomes/hosted_trial.py audit "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/stack.json"
+          sha256sum "$RUNNER_TEMP/stack.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-stack-receipts
+          path: ${{ runner.temp }}/stack.json
+          retention-days: 7

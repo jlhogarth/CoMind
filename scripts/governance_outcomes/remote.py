@@ -9,8 +9,9 @@ from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import StrictInt
 
-from runtime import apply_credit_window, database, delegate, ready, status, steer, wake
+from runtime import apply_credit_window, database, delegate, delegate_chain, ready, status, steer, wake
 
 
 def https(value):
@@ -74,6 +75,11 @@ def server(directory, verifier):
     def enroll(pr: int, sha: str, priority: int):
         """Enroll or reopen this owner's exact-head CI inspection."""
         return call(delegate, pr, sha, priority, mutation=True)
+
+    @mcp.tool(name="delegate_chain")
+    def enroll_chain(prs: list[StrictInt], shas: list[str], priority: StrictInt):
+        """Enroll two or three stacked CoMind PRs and matching SHAs, base first. Require prior CI evidence."""
+        return call(delegate_chain, prs, shas, priority, mutation=True)
 
     @mcp.tool(name="status")
     def read(pr: int):

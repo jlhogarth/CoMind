@@ -1,4 +1,4 @@
-"""Two isolated hosted workers; the only provider operation is a public CI read."""
+"""Bounded hosted trial. Workers only read public PR metadata and Actions runs."""
 import argparse
 import json
 import os
@@ -6,9 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from runtime import database, delegate, github, status, steer, tick
+from runtime import database, delegate_chain, digest, github, receipt_digest, status, steer, tick
 
-PR = 644
+# Explicit enrollment by the #646 Test owner. No targets derived from PR text or events.
+PRS = [620, 628, 644]
+ROOT = PRS[0]
 
 
 def run(phase, directory):
@@ -16,32 +18,58 @@ def run(phase, directory):
     if phase == "claim":
         if db.execute("SELECT count(*) FROM assignments").fetchone()[0]:
             raise RuntimeError("Require a fresh isolated trial journal")
-        head = github(f"/pulls/{PR}")["head"]["sha"]
-        delegate(db, PR, head)
+        heads = [github(f"/pulls/{pr}")["head"]["sha"] for pr in PRS]
+        delegate_chain(db, PRS, heads, 5)
         child = subprocess.run([sys.executable, __file__, "interrupt", directory], check=False)
-        if child.returncode != 75 or status(db, PR)["state"] != "reading":
+        if child.returncode != 75 or status(db, ROOT)["state"] != "reading":
             raise RuntimeError("Expected process death after durable claim")
+        print("Interrupted after claim", ROOT, heads)
     elif phase == "interrupt":
         tick(db, lambda *_: os._exit(75))
         raise RuntimeError("No assignment claimed")
-    else:
-        row = status(db, PR)
+    elif phase == "recover":
+        row = status(db, ROOT)
         if row["state"] != "reading" or row["attempts"] != 1:
             raise RuntimeError("Interrupted assignment missing")
-        row = steer(db, PR, row["revision"], row["sha"], 9, True, "Hold for successor readback")
+        row = steer(db, ROOT, row["revision"], row["sha"], 5, True, "Hold for successor readback")
         if tick(db) is not None:
             raise RuntimeError("Paused work was dispatched")
-        steer(db, PR, row["revision"], row["sha"], 9, False, "Resume exact-head CI only")
+        steer(db, ROOT, row["revision"], row["sha"], 5, False, "Resume exact-head CI only")
         result = tick(db)
-        if result["state"] != "verified" or tick(db) is not None:
-            raise RuntimeError(f"CI readback did not verify: {result}")
+        if result["state"] != "verified" or status(db, PRS[1])["state"] != "ready":
+            raise RuntimeError(f"No verified predecessor: {result}")
         print(json.dumps(result))
+    elif phase == "consume":
+        # This process has no enrollment, steering or forced-wake step.
+        result = tick(db)
+        if not result or result["state"] != "verified" or not result["handoff"]["accepted_at"]:
+            raise RuntimeError(f"Missing consumer receipt: {result}")
+        print("Accepted", result["pr"], result["sha"], len(result["receipt"]["runs"]), "runs")
+    else:
+        rows = [status(db, pr) for pr in PRS]
+        if [r["state"] for r in rows] != ["verified"]*len(PRS) or tick(db) is not None:
+            raise RuntimeError("Incomplete chain or duplicate work")
+        if db.execute("SELECT count(*) FROM handoffs").fetchone()[0] != len(PRS)-1:
+            raise RuntimeError("Unexpected handoff count")
+        for i, row in enumerate(rows):
+            events = [r[0] for r in db.execute("SELECT event FROM history WHERE pr=? AND revision=?",
+                                             (row["pr"], row["revision"]))]
+            if any(events.count(event) != 1 for event in ["read-start", "verified"] +
+                   (["handoff-offered", "handoff-accepted"] if i else [])):
+                raise RuntimeError("Claim or receipt mismatch")
+            if i:
+                link = row["handoff"]
+                if (not link["accepted_at"] or link["digest"] != receipt_digest(rows[i-1])
+                        or row["receipt"]["base_sha"] != rows[i-1]["sha"]):
+                    raise RuntimeError("Unbound handoff")
+        print(json.dumps(dict(operation=rows[0]["chain"]["chain_key"], receipts=rows,
+                              receipt_sha256=digest(rows), pending=0)))
     db.close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("phase", choices=("claim", "interrupt", "recover"))
+    parser.add_argument("phase", choices=("claim", "interrupt", "recover", "consume", "audit"))
     parser.add_argument("directory")
     args = parser.parse_args()
     run(args.phase, str(Path(args.directory)))

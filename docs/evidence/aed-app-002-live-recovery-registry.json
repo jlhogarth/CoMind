@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "observedDate": "2026-12-11",
+  "observedDate": "2026-12-12",
   "authority": "CoMind L4A Development/Test; no Production or paid activation",
   "routes": [
     {
@@ -399,13 +399,14 @@
       "independentReceipt": null,
       "evidenceUrls": [
         "https://github.com/jlhogarth/CoMind/issues/646",
-        "https://github.com/jlhogarth/CoMind/actions/runs/48928926809"
+        "https://github.com/jlhogarth/CoMind/actions/runs/48928926809",
+        "https://github.com/jlhogarth/CoMind/actions/runs/48933346431"
       ],
       "verifiedAt": "2026-12-11",
-      "lastObservedDate": "2026-12-11",
+      "lastObservedDate": "2026-12-12",
       "sourceAccess": "supported_provider_api",
       "limitation": "No protected ChatGPT OAuth consumer or hosted durable worker is enrolled for this outcome.",
-      "nextAction": "Bind the protected owner identity and durable Test worker, then verify correction, consumer receipt and stop.",
+      "nextAction": "Reconcile the bounded stacked CI handoff separately. Bind the protected owner identity and durable Test worker, then verify correction, consumer receipt and stop.",
       "automationBlocker": {
         "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/646",
         "reason": "No protected ChatGPT OAuth consumer or hosted durable worker is enrolled for this outcome.",

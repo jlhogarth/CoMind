@@ -4,15 +4,20 @@ import json
 import sys
 import time
 
-from runtime import apply_credit_window, database, delegate, ready, status, steer, tick, wake
+from runtime import apply_credit_window, database, delegate, delegate_chain, ready, status, steer, tick, wake
 
 INT = {"type": "integer"}
 STR = {"type": "string"}
+KINDS = {"integer": int, "string": str, "boolean": bool, "array": list}
 TOOLS = {
     "apply_credit_window": (apply_credit_window, "Apply a verified opportunity to enrolled read-only work.",
                             {"source": STR, "deadline": INT, "max_jobs": INT}),
     "delegate": (delegate, "Enroll or reopen exact-head CI inspection for a CoMind PR.",
                  {"pr": INT, "sha": STR, "priority": INT}),
+    "delegate_chain": (delegate_chain, "Enroll two or three stacked CoMind PRs and matching SHAs, base first. "
+                       "Each successor requires its predecessor's verified evidence.",
+                       {"prs": {"type": "array", "items": INT},
+                        "shas": {"type": "array", "items": STR}, "priority": INT}),
     "status": (status, "Read the assignment and its last provider receipt.", {"pr": INT}),
     "steer": (steer, "Correct revision, change priority, pause or resume using compare-and-set.",
               {"pr": INT, "revision": INT, "sha": STR, "priority": INT,
@@ -48,9 +53,11 @@ def serve(db):
                 if not isinstance(args, dict) or set(args) != set(props):
                     raise ValueError("Invalid tool arguments")
                 for key, schema in props.items():
-                    kind = {"integer": int, "string": str, "boolean": bool}[schema["type"]]
-                    if type(args[key]) is not kind:
+                    if type(args[key]) is not KINDS[schema["type"]]:
                         raise ValueError("Invalid type for " + key)
+                    if schema["type"] == "array" and any(
+                            type(item) is not KINDS[schema["items"]["type"]] for item in args[key]):
+                        raise ValueError("Invalid item type for " + key)
                 value = func(db, **args)
                 result = {"content": [{"type": "text", "text": json.dumps(value)}]}
             elif method == "ping":

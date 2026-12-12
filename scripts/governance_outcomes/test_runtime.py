@@ -108,6 +108,11 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(verify([dict(run, pull_requests=[])]), "waiting")
         self.assertEqual(verify([run], dict(head, state="closed")), "blocked")
         self.assertEqual(verify([]), "waiting")
+        head["base"] = {"repo": {"full_name": REPO}, "sha": "b"*40}
+        self.assertEqual(verify([run]), "blocked")
+        run["pull_requests"][0]["base"] = {"sha": "b"*40}
+        self.assertEqual(verify([run]), "verified")
+        self.assertEqual(verify([run], dict(head, base=dict(head["base"], sha="c"*40))), "blocked")
 
 
 if __name__ == "__main__":

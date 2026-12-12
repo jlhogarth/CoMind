@@ -1,0 +1,130 @@
+const element=id=>document.getElementById(id);
+const base="https://sbgfuanxiqepcoboxzcl.supabase.co";
+const key=globalThis.COMIND_TEST_PUBLISHABLE_KEY;
+let session=sessionStorage.getItem("review");
+let review;
+let busy=false;
+function add(parent,tag,text){
+  const node=document.createElement(tag);
+  node.textContent=text;
+  parent.append(node);
+  return node;
+}
+async function post(path,body){
+  const response=await fetch(base+path,{method:"POST",headers:{apikey:key,"Content-Type":"application/json",...(session?{Authorization:"Bearer "+session}:{})},body:JSON.stringify(body)});
+  if(!response.ok)throw Error();
+  return response.json();
+}
+function status(text){element("status").textContent=text}
+function clearSession(){
+  session=null;
+  sessionStorage.clear();
+  element("desk").hidden=true;
+  element("login").hidden=false;
+  element("content").replaceChildren();
+  element("actions").replaceChildren();
+  element("title").textContent="Private review";
+}
+element("exit").onclick=()=>{clearSession();location.reload()};
+element("send").onclick=async()=>{
+  try{
+    await post("/auth/v1/otp",{email:element("email").value.trim(),create_user:false});
+    status("Check the inbox for your Test account.");
+  }catch{status("Email unavailable. Check your address or try again later.")}
+};
+element("verify").onclick=async()=>{
+  try{
+    const value=element("code").value.trim();
+    element("code").value="";
+    let request={email:element("email").value.trim(),token:value,type:"email"};
+    if(value.startsWith("https://")){
+      const url=new URL(value);
+      if(url.origin!==base||url.pathname!=="/auth/v1/verify"||!url.searchParams.get("token"))throw Error();
+      request={token_hash:url.searchParams.get("token"),type:"email"};
+    }
+    const data=await post("/auth/v1/verify",request);
+    if(!data.access_token)throw Error();
+    session=data.access_token;
+    sessionStorage.setItem("review",session);
+    await load();
+  }catch{status("Sign-in failed. Check the latest code or link.")}
+};
+async function load(command,body={}){
+  if(busy)return;
+  busy=true;
+  try{
+    review=await post("/rest/v1/rpc/foundry648_review",{target:"72ee71d9-b8ef-4667-9ee4-91c8ff2c1cd8",...(command?{command,body,request_id:crypto.randomUUID(),expected:review.version}:{})});
+    render();
+  }catch{
+    if(!command)clearSession();
+    status(command?"Action unconfirmed. Refresh and check history before retrying.":"Sign in with an authorized Test account.");
+  }finally{busy=false}
+}
+function render(){
+  element("login").hidden=true;
+  element("desk").hidden=false;
+  element("title").textContent="Memory research";
+  const content=element("content"), actions=element("actions");
+  content.replaceChildren();
+  actions.replaceChildren();
+  const {state,version,plan,events,artifact,duty}=review;
+  const restored=events.some(e=>e.payload.text==="Test rollback verified for "+artifact);
+  status((restored?"Test rollback verified":state.replaceAll("_"," "))+" · Revision "+version+" · "+duty);
+  function control(parent,label,cmd,data={},style=""){
+    const button=add(parent,"button",label);
+    button.className=style;
+    button.onclick=()=>{if(confirm(label+" for Test revision "+version+"?"))load(cmd,data)};
+  }
+  if(duty==="owner"&&!restored&&!["stopped","denied","revoked","stopping","revoking"].includes(state)){
+    if(!["paused","pausing"].includes(state))control(actions,"Pause","pause",{},"alt");
+    control(actions,"Revoke","revoke",{},"alt");
+    control(actions,"Stop","stop",{},"stop");
+  }
+  if(review.active_operation)add(content,"p","Awaiting runner acknowledgement.");
+  const card=add(content,"article","");
+  add(card,"h2",plan?.objective||"Waiting for a proposal");
+  if(plan){
+    add(card,"p",plan.scope);
+    add(card,"p",plan.cost);
+    const detail=add(content,"details","");
+    add(detail,"summary","Project plan");
+    for(const [field,value] of Object.entries(plan)){
+      if(field==="source"&&String(value).startsWith("https://")){
+        const link=add(detail,"a","Read original research");
+        link.href=value;link.target="_blank";link.rel="noreferrer";
+      }else{add(detail,"h3",field);add(detail,"p",String(value))}
+    }
+  }
+  if(artifact)add(card,"p","SHA-256 "+artifact);
+  if(duty==="owner"&&plan&&["paused","revoked","denied","failed"].includes(state))control(card,"Return plan to review","plan",plan);
+  if(duty==="owner"&&state==="review"){
+    control(card,"Approve Test plan","approve",{target:"Test"});
+    control(card,"Deny","deny",{target:"Test"},"stop");
+  }
+  if(duty==="owner"&&state==="candidate")control(card,"Rehearse Test release","authorize_test_release",{target:"Test",sha256:artifact});
+  const discussion=add(content,"article","");
+  add(discussion,"h2","Board discussion");
+  let parent=null;
+  const thread=add(discussion,"p","");
+  for(const event of events.filter(e=>e.action==="comment")){
+    add(discussion,"h3","Comment "+event.version+(event.payload.replyTo?" · Reply to "+event.payload.replyTo:""));
+    add(discussion,"p",event.payload.text);
+    add(discussion,"time",new Date(event.recorded_at).toLocaleString());
+    const reply=add(discussion,"button","Reply");
+    reply.className="alt";
+    reply.onclick=()=>{parent=event.version;thread.textContent="Replying to comment "+parent;input.focus()};
+  }
+  const input=add(discussion,"textarea","");
+  input.placeholder="Add a question or propose a change";
+  input.setAttribute("aria-label","Board comment");
+  add(discussion,"button","Comment").onclick=()=>{if(input.value.trim())load("comment",{text:input.value.trim(),replyTo:parent})};
+  const history=add(content,"details","");
+  add(history,"summary","Evidence and history ("+events.length+")");
+  for(const event of events.slice().reverse()){
+    add(history,"h3",event.version+" · "+event.action);
+    add(history,"p",event.principal+" · "+event.resulting_state);
+    add(history,"p",JSON.stringify(event.payload));
+  }
+}
+element("refresh").onclick=()=>load();
+if(session)load();

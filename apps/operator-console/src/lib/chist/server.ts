@@ -1,7 +1,9 @@
 import { Client } from "pg";
 
 const project = "sbgfuanxiqepcoboxzcl";
-const login = "comind_chist_console_test_login";
+const originalLogin = "comind_chist_console_test_login";
+const continuationLogin = "comind_chist_c02_test_login";
+const continuationBranch = "issue-627-chist-branch-continuation";
 export const historyPath = "/conversations/history";
 
 export function historyPreviewEnabled() {
@@ -18,6 +20,7 @@ export async function readCertifiedHistory(subject: string, intent: HistoryReque
   if (!historyPreviewEnabled() || !binding || !ca?.includes("-----BEGIN CERTIFICATE-----")) {
     throw new Error("Certified history Test binding unavailable");
   }
+  const login = process.env.VERCEL_GIT_COMMIT_REF === continuationBranch ? continuationLogin : originalLogin;
   const endpoint = new URL(binding);
   const direct = endpoint.hostname === "db." + project + ".supabase.co" && endpoint.username === login;
   const pooled = /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(endpoint.hostname) &&

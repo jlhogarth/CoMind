@@ -18,3 +18,36 @@ jobs:
           python-version: "3.12"
       - run: python3 -m pip install -r scripts/governance_outcomes/requirements.txt
       - run: python3 -m unittest discover -s scripts/governance_outcomes -v
+  claim:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 647
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/governance_outcomes/hosted_trial.py claim "$RUNNER_TEMP/trial"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interrupted-ci-assignment
+          path: ${{ runner.temp }}/trial/outcomes.db
+          retention-days: 1
+  recover:
+    needs: claim
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: install -d -m 700 "$RUNNER_TEMP/trial"
+      - uses: actions/download-artifact@v4
+        with:
+          name: interrupted-ci-assignment
+          path: ${{ runner.temp }}/trial
+      - run: python3 scripts/governance_outcomes/hosted_trial.py recover "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/receipt.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-ci-receipt
+          path: ${{ runner.temp }}/receipt.json
+          retention-days: 7

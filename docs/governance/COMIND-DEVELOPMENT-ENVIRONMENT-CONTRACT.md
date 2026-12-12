@@ -13,6 +13,10 @@ This contract defines the default operating agreement for every CoMind or relate
 
 The objective is to preserve an execution style that combines meaningful autonomy with visible human oversight: proceed within existing authority, keep Joseph informed of consequential work, protect neighboring lanes, preserve evidence, minimize unnecessary operator friction, and stop building infrastructure once the intended outcome can be produced reliably.
 
+## Google sign-in on CoMind web pages
+
+Every CoMind-controlled web page must provide access to Sign in with Google through its shared navigation or sign-in screen. Preserve public browsing, existing sign-in methods and authorized sessions. After sign-in, return the user to the intended protected HTTPS page and enforce existing role, enrollment and environment controls. Verify the return path on mobile and confirm that an unenrolled account cannot access private data. For provider-hosted pages, reuse the host’s supported identity flow and record any limitation.
+
 ## Authority and Boundaries
 
 A Development Lane has authority to make the changes reasonably necessary to complete its assigned work successfully, subject to existing CoMind governance, security, Production, financial, and human-authorization boundaries.

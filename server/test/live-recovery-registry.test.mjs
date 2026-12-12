@@ -8,7 +8,7 @@ const registry = JSON.parse(readFileSync(file, 'utf8'));
 const clone = () => structuredClone(registry);
 
 test('current live registry validates without claiming universal automation', () => {
-  assert.deepEqual(validateRegistry(registry), { routes: 16, provenScenarios: 5, automated: 0 });
+  assert.deepEqual(validateRegistry(registry), { routes: 17, provenScenarios: 5, automated: 0 });
 });
 
 test('GitHub source evidence survives branch deletion by pinning an immutable commit', () => {
@@ -37,7 +37,9 @@ test('source uncertainty cannot be turned into automation by filling receipt lab
 test('observation dates cannot predate the evidence or exceed the inventory date', () => {
   const copy = clone(); copy.routes[0].lastObservedDate = '2026-11-28';
   assert.throws(() => validateRegistry(copy), /Inconsistent observation dates/);
-  copy.routes[0].lastObservedDate = '2026-12-01';
+  const future = new Date(copy.observedDate);
+  future.setUTCDate(future.getUTCDate() + 1);
+  copy.routes[0].lastObservedDate = future.toISOString().slice(0, 10);
   assert.throws(() => validateRegistry(copy), /Inconsistent observation dates/);
 });
 

@@ -41,6 +41,9 @@ declare
   duty_name text;
   caller name := coalesce(nullif(current_setting('role'),'none')::name,session_user);
 begin
+  if caller='authenticated' then
+    caller := ('user:'||auth.uid()::text)::name;
+  end if;
   select * into strict item from foundry648.review where discussion=target for update;
   select duty into strict duty_name from foundry648.binding
     where discussion=target and principal=caller for share;
@@ -126,4 +129,29 @@ begin
 end $$;
 revoke all on function foundry648.act(uuid,bigint,uuid,text,jsonb) from public, anon, authenticated, service_role;
 revoke all on all tables in schema foundry648 from public, anon, authenticated, service_role;
+-- Browser access is limited to individually bound human participants.
+create or replace function public.foundry648_review(
+  target uuid, expected bigint default null, request_id uuid default null,
+  command text default null, body jsonb default null
+) returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
+declare
+  member text;
+  result jsonb;
+begin
+  if current_setting('role') <> 'authenticated' or auth.uid() is null then
+    raise exception 'Sign in required';
+  end if;
+  select duty into strict member from foundry648.binding where discussion=target
+    and principal=('user:'||auth.uid()::text)::name and duty in ('owner','board','consultant');
+  if command is not null then
+    perform foundry648.act(target,expected,request_id,command,body);
+  end if;
+  select to_jsonb(r)||jsonb_build_object('duty',member,'events',coalesce((
+    select jsonb_agg(to_jsonb(e) order by e.version) from foundry648.event e
+      where e.discussion=target
+  ),'[]'::jsonb)) into strict result from foundry648.review r where r.discussion=target;
+  return result;
+end $$;
+revoke all on function public.foundry648_review(uuid,bigint,uuid,text,jsonb) from public,anon,service_role;
+grant execute on function public.foundry648_review(uuid,bigint,uuid,text,jsonb) to authenticated;
 commit;

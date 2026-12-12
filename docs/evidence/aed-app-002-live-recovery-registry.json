@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "observedDate": "2026-11-30",
+  "observedDate": "2026-12-12",
   "authority": "CoMind L4A Development/Test; no Production or paid activation",
   "routes": [
     {
@@ -385,6 +385,27 @@
         "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
         "reason": "Isolated synthetic process proof only; no resident provider trigger or workload identity.",
         "wakeCondition": "Existing runtime owners bind and independently accept their actual Test routes; do not promote from this fixture."
+      }
+    },
+    {
+      "routeId": "agcol004-assignment-intake",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/643",
+      "routeState": "scheduled_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": "Test job routes owner-bound improvements to scoped leases and pending requests. Only an approved recipient can claim the brief.",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/645"
+      ],
+      "verifiedAt": "2026-12-12",
+      "lastObservedDate": "2026-12-12",
+      "sourceAccess": "canonical_comind_data",
+      "limitation": "Scheduled intake verified. No live specialist read or execution receipt.",
+      "nextAction": "Bind the approved Test host and prove scoped pickup, restart, stop and independent recipient readback.",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/643",
+        "reason": "Scheduled intake verified. No live specialist read or execution receipt.",
+        "wakeCondition": "Bind the approved Test host and prove scoped pickup, restart, stop and independent recipient readback."
       }
     }
   ],

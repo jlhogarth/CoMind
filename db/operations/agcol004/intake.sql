@@ -51,6 +51,38 @@ begin
    jsonb_build_array(x.improvement_id));
   n:=n+1;
  end loop;
+ -- A revised brief invalidates a pending automatic request. Keep its audit row.
+ -- Never replace a decision, a manual request, an active lease or a stopped task.
+ for x in
+  select v.*, r.authorization_request_id as previous_id
+  from agcol004.assignment_candidates v
+  join comind.cm_task t using(task_id)
+  join comind.cm_foundry_work_lease l using(task_id)
+  join comind.cm_foundry_authorization_request r using(task_id)
+  where l.state='ready' and l.not_before='infinity' and l.attempt_count=0
+   and r.status='pending' and r.expires_at is null
+   and r.project_id=v.project_id and r.requesting_profile_id=v.profile_id
+   and r.requesting_actor_id=v.actor_id and r.capability_id=v.capability_id
+   and r.target_kind='assignment' and r.environment='isolated' and r.authority_level='C1'
+   and r.reason='Automatic intake on behalf of assigned profile. Request only. No execution or provider approval.'
+   and r.evidence_refs->>0=v.improvement_id::text and r.target_ref<>v.target
+   and not exists(select from comind.cm_foundry_authorization_decision d
+                  where d.authorization_request_id=r.authorization_request_id)
+   and not exists(select from comind.cm_foundry_authorization_request other
+                  where other.task_id=v.task_id and other.authorization_request_id<>r.authorization_request_id
+                  and (other.status<>'cancelled' or other.target_ref=v.target))
+  order by v.priority,v.task_id limit (32-n) for update of t,l,r skip locked
+ loop
+  update comind.cm_foundry_authorization_request set status='cancelled'
+   where authorization_request_id=x.previous_id and status='pending';
+  if not found then continue; end if;
+  insert into comind.cm_foundry_authorization_request
+  (requesting_profile_id,requesting_actor_id,capability_id,project_id,task_id,authority_level,environment,target_kind,target_ref,reason,evidence_refs)
+  values(x.profile_id,x.actor_id,x.capability_id,x.project_id,x.task_id,'C1','isolated','assignment',x.target,
+   'Automatic intake on behalf of assigned profile. Request only. No execution or provider approval.',
+   jsonb_build_array(x.improvement_id,x.previous_id));
+  n:=n+1;
+ end loop;
  return n;
 end $fn$;
 revoke all on function agcol004.route_assignments() from public,anon,authenticated;

@@ -30,6 +30,20 @@ begin
  execute format('set local role %I',a.principal);
  if exists(select from agcol004.claim_assignment()) then raise exception 'pending disclosure'; end if;
  reset role;
+ update comind.cm_task set description='Revised for review' where task_id=fixture;
+ begin
+  if agcol004.route_assignments()<>1 then raise exception 'stale request was not replaced'; end if;
+  if agcol004.route_assignments()<>0 then raise exception 'replacement replay'; end if;
+  if not exists(select from comind.cm_foundry_authorization_request where authorization_request_id=req and status='cancelled')
+   or (select count(*) from comind.cm_foundry_authorization_request r
+       join agcol004.assignment_candidates v using(task_id)
+       where r.task_id=fixture and r.target_ref=v.target and r.status='pending'
+         and r.evidence_refs->>1=req::text)<>1 then raise exception 'replacement provenance'; end if;
+  raise exception using errcode='Z0101';
+ exception when sqlstate 'Z0101' then null; end;
+ if not exists(select from comind.cm_foundry_authorization_request where authorization_request_id=req and status='pending')
+ then raise exception 'interrupted replacement lost original'; end if;
+ update comind.cm_task set description='Rollback only' where task_id=fixture;
  perform comind.record_ce_improvement_event(imp,reviewer,'approved','success','Rollback only','{}','test',fixture::text);
  select * into strict x from agcol004.assignment_candidates where task_id=fixture;
  update comind.cm_foundry_authorization_request set status='approved' where authorization_request_id=req;
@@ -41,6 +55,7 @@ begin
  if exists(select from agcol004.claim_assignment() where task_id=fixture) then raise exception 'wrong agent'; end if;
  reset role;
  update comind.cm_task set description='Modified' where task_id=fixture;
+ if agcol004.route_assignments()<>0 then raise exception 'decided request replaced'; end if;
  execute format('set local role %I',a.principal);
  if exists(select from agcol004.claim_assignment() where task_id=fixture) then raise exception 'stale approval'; end if;
  reset role;

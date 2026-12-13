@@ -22,3 +22,9 @@ An authenticated host must assume the assigned principal and call agcol004.claim
 On December 12, Test runs 94965 and 94969 succeeded. One assignment produced one held lease and one pending request, with zero claims. Rolled-back synthetic checks exercised transaction loss, replay, pending denial, wrong principal, changed brief, successful claim, expiry, fencing and stop. A real host receipt remains outstanding.
 
 To pause intake, use cron.alter_job with active set to false on the job named agcol004-assignment-intake. Disable the exact principal to stop additional claims, then verify no unexpired lease remains before declaring a stop. Preserve audit rows. To roll back after stopping, remove only this job and the two new functions and private projection. Keep the capability and linked requests for provenance. Reconcile existing reservations before reactivation.
+
+### Revised assignment briefs
+
+A changed title, description or instruction version invalidates the exact request target. The intake job can retire an undecided automatic request only for the same isolated principal and capability on an unattempted, held lease. The replacement stays pending and references its predecessor. A return to an earlier cancelled target requires review. A prior decision, manual request, active claim or conflicting request stops replacement. The 32-row budget covers both new and revised assignments. Run verify-intake.sql with rollback to check recovery, replay and the decision boundary.
+
+For the existing December 12 Test installation, repair-source-routes.sql is a single-use transaction guarded by the original view fingerprint and 28-route manifest. Apply it transactionally only to that revision. Fresh installations use install.sql. Non-JSON task descriptions do not participate in draft routing.

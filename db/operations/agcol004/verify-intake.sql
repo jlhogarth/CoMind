@@ -1,5 +1,10 @@
 -- Test only. All synthetic permissions and claims roll back.
 begin;
+-- Within this rollback transaction only, isolate existing read grants from fixtures.
+update comind.cm_foundry_capability_grant g set revoked_at=clock_timestamp()
+from agcol004.case_binding b,comind.cm_foundry_capability c
+where g.project_id=b.project_id and g.capability_id=c.capability_id
+ and c.capability_code='agcol004.assignment.read' and g.environment='isolated' and g.revoked_at is null;
 do $test$
 declare a record; other_role name; fixture uuid; imp uuid; reviewer uuid; req uuid;
  x record; n int; first_token uuid;

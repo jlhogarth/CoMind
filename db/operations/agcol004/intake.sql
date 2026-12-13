@@ -20,7 +20,13 @@ join agcol004.agent_principal a on a.profile_id=p.profile_id
 join comind.cm_foundry_capability c on c.capability_code='agcol004.assignment.read'
 where a.enabled and t.status='todo' and p.status='active' and p.retired_at is null
  and p.authority_ceiling='C1' and p.authority_floor in ('C0','C1')
- and p.runtime_defaults @> '{"environment":"isolated","paid_provider_allowed":false}'
+ and p.runtime_defaults @> '{"paid_provider_allowed":false}'
+ and (p.runtime_defaults->>'environment'='isolated'
+      or (not (p.runtime_defaults ? 'environment')
+          and p.runtime_defaults @> '{"production_target_allowed":false}'
+          and ((p.role_code='console_usability_auditor' and p.runtime_defaults->>'execution_mode'='isolated_local')
+            or (p.role_code='emerging_technology_research_analyst' and p.runtime_defaults->>'execution_mode'='isolated'))))
+ and j.meta->>'environment'='isolated' and j.slug='agcol-004'
  and c.action='read' and c.adapter='agcol004' and c.target_kind='assignment' and c.max_authority='C1' and not c.cost_bearing
  and i.current_state in ('proposed','approved') and i.current_outcome not in ('blocked','failed','rejected')
  and not exists(select 1 from comind.cm_ce_improvement x where x.task_id=t.task_id and x.improvement_id<>i.improvement_id)
@@ -113,7 +119,19 @@ begin
  and (r.expires_at is null or r.expires_at>clock_timestamp())
  and d.decided_by_actor_id<>v.actor_id and g.granted_by_actor_id<>v.actor_id
  and not exists(select 1 from comind.cm_foundry_authorization_decision z where z.authorization_request_id=r.authorization_request_id and z.decision<>'approved')
- and not exists(select 1 from comind.cm_foundry_authorization_request z where z.task_id=v.task_id and z.authorization_request_id<>r.authorization_request_id)
+ and not exists(
+   select from comind.cm_foundry_authorization_request z
+   where z.task_id=v.task_id and z.authorization_request_id<>r.authorization_request_id
+    and not (z.status='cancelled' and z.target_ref<>v.target
+      and z.requesting_profile_id=v.profile_id and z.requesting_actor_id=v.actor_id
+      and z.capability_id=v.capability_id and z.project_id=v.project_id
+      and z.environment='isolated' and z.authority_level='C1' and z.target_kind='assignment'
+      and z.reason='Automatic intake on behalf of assigned profile. Request only. No execution or provider approval.'
+      and exists(select from comind.cm_foundry_authorization_request successor
+        where successor.task_id=v.task_id and successor.evidence_refs->>1=z.authorization_request_id::text
+          and successor.evidence_refs->>0=v.improvement_id::text)
+      and not exists(select from comind.cm_foundry_authorization_decision old
+        where old.authorization_request_id=z.authorization_request_id)))
  order by v.priority,v.task_id limit 1 for update of l,t skip locked;
  if not found or x.until_at<=clock_timestamp() then return; end if;
  update comind.cm_foundry_work_lease l set state='leased',attempt_count=l.attempt_count+1,

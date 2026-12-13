@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
-import { answerFromBranch, type BranchAnswer } from "@/lib/chist/branch-answer";
+import { evidenceFromBranch, type BranchEvidence } from "@/lib/chist/branch-answer";
 import styles from "../conversation.module.css";
 
 type Match = { conversationId: string; title: string | null; updatedAt: string | null; messageCount: number };
@@ -17,7 +17,7 @@ type Detail = Match & {
   nodes: { nodeId: string; parentId: string | null; role: string | null; messageId: string | null; text: string }[];
 };
 
-type Turn = { question: string; answer: BranchAnswer | null };
+type Turn = { question: string; answer: BranchEvidence };
 
 function archiveMessageAnchor(nodeId: string) {
   return "archived-message-" + nodeId;
@@ -31,7 +31,7 @@ function BranchContinuation({ detail }: { detail: Detail }) {
     event.preventDefault();
     const text = question.trim();
     if (!text) return;
-    const answer = answerFromBranch(text, detail.nodes);
+    const answer = evidenceFromBranch(text, detail.nodes);
     setTurns(current => [...current, { question: text, answer }]);
     setQuestion("");
   }
@@ -40,7 +40,7 @@ function BranchContinuation({ detail }: { detail: Detail }) {
     <h3>Ask this branch</h3>
     <p>Answers cite explicit choices in owner messages on this branch. Governed approvals are recorded separately. Try “What did we decide and why?”</p>
     <div role="log" aria-label="Branch answers">
-      {turns.map(({ question: asked, answer }, index) => <article key={index}>
+      {turns.map(({ question: asked, answer: { answer, withdrawn, conditions } }, index) => <article key={index}>
         <h4>{asked}</h4>
         {answer ? <>
           <p><strong>Archived owner statement</strong></p>
@@ -53,7 +53,16 @@ function BranchContinuation({ detail }: { detail: Detail }) {
               : <blockquote>{answer.rationale.excerpt}</blockquote>}
             <a href={"#" + encodeURIComponent(archiveMessageAnchor(answer.rationale.nodeId))}>Open rationale source</a>
           </> : <p>This branch did not state a rationale alongside the decision.</p>}
+        </> : withdrawn ? <>
+          <p><strong>Withdrawn by the owner on this branch</strong></p>
+          <blockquote>{withdrawn.excerpt}</blockquote>
+          <a href={"#" + encodeURIComponent(archiveMessageAnchor(withdrawn.nodeId))}>Open withdrawal source</a>
         </> : <p>No explicit owner decision matching this question was found in the selected branch.</p>}
+        {conditions.map((condition, i) => <div key={i}>
+          <p><strong>Conditional withdrawal</strong> · Outcome unverified</p>
+          <blockquote>{condition.excerpt}</blockquote>
+          <a href={"#" + encodeURIComponent(archiveMessageAnchor(condition.nodeId))}>Open condition source</a>
+        </div>)}
       </article>)}
     </div>
     <form className={styles.testTurnComposer} onSubmit={ask}>

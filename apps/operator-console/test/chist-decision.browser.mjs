@@ -13,6 +13,13 @@ try {
       text: "We chose to cancel the staged rollout plan." },
   ];
   const alternate = { ...nodes[0], nodeId: "alternate", text: "If we decided to delete the archive, we would lose provenance." };
+  const eu = { ...nodes[0], nodeId: "eu", messageId: "eu", text: "We approved EU deployment." };
+  const uk = { ...eu, nodeId: "uk", messageId: "uk", parentId: "eu", text: "We approved UK deployment." };
+  const revoke = "I withdraw approval for EU deployment because costs might rise.";
+  const condition = "If the audit fails, I withdraw approval for UK deployment.";
+  const acts = { ...uk, nodeId: "acts", messageId: "acts", parentId: "uk", text: revoke + " " + condition };
+  const recap = { ...acts, role: "assistant", nodeId: "a", messageId: "a", parentId: "acts", text: "Both approvals were withdrawn." };
+  const sibling = { ...acts, nodeId: "b", messageId: "b", parentId: "uk", text: "> I withdraw approval for EU deployment." };
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -22,8 +29,8 @@ try {
     const selectedBranch = intent.branch ?? "recap";
     const json = "search" in intent ? { matches: [match], more: false, conversationCount: 1 } :
       { ...match, importId: "fixture", certifiedAt: "2026-12-06", attachmentCount: 0, topologyHash: "synthetic",
-        selectedBranch, branches: [{ id: "recap", active: true }, { id: "alternate", active: false }],
-        nodes: selectedBranch === "recap" ? nodes : [alternate] };
+        selectedBranch, branches: [{ id: "recap", active: true }, { id: "alternate", active: false }, { id: "a", active: false }, { id: "b", active: false }],
+        nodes: selectedBranch === "recap" ? nodes : selectedBranch === "a" ? [eu, uk, acts, recap] : selectedBranch === "b" ? [eu, uk, sibling] : [alternate] };
     return route.fulfill({ json });
   });
   await page.addInitScript(() => {
@@ -53,6 +60,30 @@ try {
   await askBranch();
   await log.getByText("No explicit owner decision", { exact: false }).waitFor();
   assert.equal(await log.locator("a, blockquote").count(), 0);
+  const observed = {};
+  async function inspect(branch, topic, expected) {
+    await page.getByLabel("Archived branch").selectOption(branch);
+    const start = page.getByRole("button", { name: "Continue from this branch" });
+    if (await start.isVisible()) await start.click();
+    await page.getByLabel("Ask about a decision").fill("What did we decide about " + topic + " deployment?");
+    await page.getByRole("button", {name: "Ask branch"}).click();
+    const turn = log.locator("article").last();
+    await turn.getByText("What did we decide about " + topic + " deployment?", {exact:true}).waitFor();
+    observed[branch + "/" + topic] = await turn.locator("blockquote").allTextContents();
+    assert.deepEqual(observed[branch + "/" + topic], expected.map(item => item[0]));
+    for (const [excerpt, link, id] of expected) {
+      await turn.getByRole("link", {name:link}).click();
+      assert.equal(new URL(page.url()).hash, "#archived-message-" + id);
+      assert.ok((await page.locator(":target p").textContent()).includes(excerpt));
+    }
+    if (!expected.length) await turn.getByText("No explicit owner decision", {exact:false}).waitFor();
+  }
+  await inspect("a","EU",[[revoke,"Open withdrawal source","acts"]]);
+  await inspect("a","UK",[[uk.text,"Open decision source","uk"],[condition,"Open condition source","acts"]]);
+  await inspect("a","S3",[]);
+  await inspect("b","EU",[[eu.text,"Open decision source","eu"]]);
+  await inspect("b","UK",[[uk.text,"Open decision source","uk"]]);
+  console.log(JSON.stringify(observed));
   console.log("PASS 390px synthetic branch continuation, both source links, branch switch and abstention");
 } finally {
   await browser.close();

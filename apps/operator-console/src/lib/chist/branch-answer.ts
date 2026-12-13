@@ -57,15 +57,24 @@ function subjectKey(text: string): string {
     .replace(/^(?:to |the |a |an )+/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-export function answerFromBranch(question: string, nodes: readonly BranchMessage[]): BranchAnswer | null {
+export type BranchEvidence = {
+  answer: BranchAnswer | null;
+  withdrawn: Citation | null;
+  conditions: Citation[];
+};
+
+export function evidenceFromBranch(question: string, nodes: readonly BranchMessage[]): BranchEvidence {
+  const empty: BranchEvidence = { answer: null, withdrawn: null, conditions: [] };
   // This projection contains neither ledger records nor point-in-time snapshots.
-  if (!question.trim() || /\b(?:signed|governed|binding authority|authoritative|ledger|as of|before|originally|first|at the time)\b/i.test(question)) return null;
+  if (!question.trim() || /\b(?:signed|governed|binding authority|authoritative|ledger|as of|before|originally|first|at the time)\b/i.test(question)) return empty;
   const requested = terms(question.replace(/\b(tell|give|show|remind) us\b/gi, "$1"));
   const specific = requested.filter(term => !["plan", "option", "approach", "proposal"].includes(term));
   const topics = specific.length ? specific : requested;
   const identifiers = topics.filter(term => term.length <= 2);
   const subjectTerms = topics.filter(term => term.length > 2);
   const active = new Map<string, { topics: Set<string>; answer: BranchAnswer }>();
+  const withdrawals = new Map<string, Citation>();
+  const conditions = new Map<string, Citation[]>();
   for (const node of nodes) {
     if (!node.messageId || node.role !== "user") continue;
     const lines = messageLines(node.text);
@@ -73,9 +82,26 @@ export function answerFromBranch(question: string, nodes: readonly BranchMessage
       // Uncertainty inside a reason does not qualify the act of withdrawal.
       // A question mark can qualify the whole sentence, including its reason.
       const assertion = line.split(inlineReason, 1)[0];
+      const prefix = /^(?:if|unless) [^,]+,\s*(.+)$/i.exec(line);
+      const suffix = /^(.+?)\s+(?:if|unless)\s+.+$/i.exec(assertion);
+      const conditionalAct = prefix?.[1] ?? suffix?.[1];
+      if (conditionalAct && !line.includes("?")) {
+        const subject = withdrawal.exec(conditionalAct)?.[1];
+        if (subject) {
+          const key = subjectKey(subject);
+          if (active.has(key)) conditions.set(key, [...(conditions.get(key) ?? []), { nodeId: node.nodeId, excerpt: line }]);
+          continue;
+        }
+      }
       const withdrawn = withdrawal.exec(assertion);
       if (withdrawn) {
-        if (!uncertain.test(assertion) && !line.includes("?")) active.delete(subjectKey(withdrawn[1]));
+        if (!uncertain.test(assertion) && !line.includes("?")) {
+          const key = subjectKey(withdrawn[1]);
+          active.delete(key);
+          conditions.delete(key);
+          withdrawals.delete(key);
+          withdrawals.set(key, { nodeId: node.nodeId, excerpt: line });
+        }
         continue;
       }
       if (uncertain.test(line)) continue;
@@ -89,6 +115,8 @@ export function answerFromBranch(question: string, nodes: readonly BranchMessage
       const reason = inlineReason.test(line) ? line : reasonLine.test(next) && !uncertain.test(next) ? next : null;
       // Refresh insertion order even when an owner re-approves an older choice.
       active.delete(key);
+      conditions.delete(key);
+      withdrawals.delete(key);
       active.set(key, {
         topics: new Set(terms((revised ? revised[1] + " " + choice : choice).split(inlineReason)[0])),
         answer: {
@@ -98,11 +126,19 @@ export function answerFromBranch(question: string, nodes: readonly BranchMessage
       });
     }
   }
-  for (const candidate of [...active.values()].reverse()) {
+  for (const [key, candidate] of [...active.entries()].reverse()) {
     if (identifiers.every(term => candidate.topics.has(term)) &&
         (!subjectTerms.length || subjectTerms.some(term => candidate.topics.has(term)))) {
-      return candidate.answer;
+      return { answer: candidate.answer, withdrawn: null, conditions: conditions.get(key) ?? [] };
     }
   }
-  return null;
+  for (const [key, citation] of [...withdrawals.entries()].reverse()) {
+    const words = terms(key);
+    if (topics.length && topics.every(term => words.includes(term))) return { ...empty, withdrawn: citation };
+  }
+  return empty;
+}
+
+export function answerFromBranch(question: string, nodes: readonly BranchMessage[]): BranchAnswer | null {
+  return evidenceFromBranch(question, nodes).answer;
 }

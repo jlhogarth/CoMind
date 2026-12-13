@@ -61,7 +61,10 @@ create or replace view agcol004.source_routes as
  where d.deliberation_id=(select discussion_id from agcol004.case_binding) and d.project_id=(select project_id from agcol004.case_binding)
  and project.meta->>'environment'='isolated' and d.status='open' and sp.status='active' and rp.status='active'
  and e.event_type='proposal' and e.evidence_refs->>2='operator-relay:private-test-draft'
- and t.description::jsonb->>'profile_id'=rp.profile_id::text and t.description::jsonb->'brief'->'deps' ? sp.display_name;
+ and case when pg_input_is_valid(t.description, 'jsonb') then
+   t.description::jsonb->>'profile_id'=rp.profile_id::text
+   and t.description::jsonb->'brief'->'deps' ? sp.display_name
+ else false end;
 
 create or replace function agcol004.tick() returns integer language plpgsql security definer set search_path=pg_catalog as $$
 declare delivered integer;
@@ -195,7 +198,9 @@ revoke all on function agcol004.read_inbox(),agcol004.submit(uuid,uuid,text,text
 do $$declare row record; principal_name name;begin
  for row in select dp.profile_id,dp.participant_id,t.task_id from comind.cm_foundry_deliberation_participant dp
  join comind.cm_foundry_deliberation d using(deliberation_id) join comind.cm_task t on t.project_id=d.project_id
- and t.title like 'AGCOL-004 / %' and t.description::jsonb->>'profile_id'=dp.profile_id::text
+ and t.title like 'AGCOL-004 / %' and case when pg_input_is_valid(t.description, 'jsonb') then
+   t.description::jsonb->>'profile_id'=dp.profile_id::text
+ else false end
  where d.deliberation_id=(select discussion_id from agcol004.case_binding) loop
  principal_name:='agcol004_'||replace(row.profile_id::text,'-','');
  if not exists(select from pg_roles where rolname=principal_name) then execute format('create role %I nologin',principal_name);

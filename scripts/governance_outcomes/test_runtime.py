@@ -1,5 +1,6 @@
 import json
 import hmac
+from http.client import IncompleteRead
 from events import receive
 import multiprocessing
 import os
@@ -80,6 +81,44 @@ class OutcomeTests(unittest.TestCase):
             wake(self.db, 1, self.sha)
         self.assertEqual(status(self.db, 1)["state"], "blocked")
         self.assertIsNone(tick(self.db, now=10000))
+
+    def test_interrupted_response_does_not_stop_independent_work(self):
+        delegate(self.db, 2, "b" * 40, 1)
+
+        def interrupted(pr, sha):
+            raise IncompleteRead(b"partial")
+
+        self.assertEqual(tick(self.db, interrupted, now=100)["state"], "waiting")
+        def success(pr, sha):
+            return "verified", {"pr": pr}
+
+        self.assertEqual(tick(self.db, success, now=101)["pr"], 2)
+        self.assertIsNone(tick(self.db, success, now=129))
+        self.assertEqual(tick(self.db, success, now=130)["attempts"], 2)
+
+    def test_completion_during_read_survives_restart_and_replay(self):
+        key = os.urandom(32)
+        body = json.dumps({"action": "completed", "repository": {"full_name": REPO},
+            "workflow_run": {"id": 13, "run_attempt": 1, "event": "pull_request",
+                "head_repository": {"full_name": REPO}, "head_sha": self.sha,
+                "pull_requests": [{"number": 1}]}}).encode()
+        sig = "sha256=" + hmac.digest(key, body, "sha256").hex()
+        listener = database(self.tmp.name)
+        self.addCleanup(listener.close)
+
+        def during_read(pr, sha):
+            receive(listener, key, sig, "workflow_run", body)
+            self.assertIsNone(tick(listener, now=101))
+            return "waiting", {}
+
+        first = tick(self.db, during_read, now=100)
+        self.assertEqual((first["state"], first["due"]), ("waiting", 0))
+        self.db.close()
+        replacement = database(self.tmp.name)
+        self.addCleanup(replacement.close)
+        second = tick(replacement, during_read, now=102)
+        self.assertEqual((second["attempts"], second["due"]), (2, 162))
+        self.assertIsNone(tick(replacement, now=103))
 
     def test_signed_event_is_only_a_wake_hint(self):
         key = os.urandom(32)

@@ -8,6 +8,7 @@ import stat
 import time
 import urllib.request
 from contextlib import contextmanager
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -269,6 +270,11 @@ def inspect_chain(db, parents, target, inspect):
     return state, evidence
 
 
+def event_count(db, job):
+    return db.execute("SELECT count(*) FROM seen_events WHERE pr=? AND revision=?",
+                      (job["pr"], job["revision"])).fetchone()[0]
+
+
 def tick(db, inspect=inspect_ci, now=None):
     now = int(time.time()) if now is None else now
     # Reading GitHub is repeatable. Lease only the read; never replay a provider write.
@@ -287,20 +293,25 @@ def tick(db, inspect=inspect_ci, now=None):
         audit(db, job["pr"], "read-start", str(attempt))
         target = status(db, job["pr"])
         parents = relatives(db, target, -1)
+        events_at_claim = event_count(db, job)
     try:
         if "chain" in target:
             state, receipt = inspect_chain(db, parents, target, inspect)
         else:
             state, receipt = inspect(job["pr"], job["sha"])
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
         state, receipt = "waiting", {"reason": type(error).__name__, "detail": str(error)[:300]}
     if state == "waiting" and attempt >= 8:
         state = "blocked"
         receipt["reason"] = "Read budget exhausted; inspect evidence and resume"
     with write(db):
+        # Coalesce new completion hints without shortening an active read lease.
+        due = now + min(900, 15 * 2**min(6, attempt))
+        if state == "waiting" and event_count(db, job) > events_at_claim:
+            due = 0
         row = db.execute("""UPDATE assignments SET state=?,due=?,receipt=?
                 WHERE pr=? AND revision=? AND attempts=? AND state='reading'""",
-                (state, now + min(900, 15 * 2**min(6, attempt)), json.dumps(receipt),
+                (state, due, json.dumps(receipt),
                  job["pr"], job["revision"], attempt))
         if row.rowcount:
             audit(db, job["pr"], state, json.dumps(receipt))

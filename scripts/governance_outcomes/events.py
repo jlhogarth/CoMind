@@ -23,7 +23,7 @@ def receive(db, key, signature, event, payload):
         return 0
     count = 0
     for pr in run["pull_requests"]:
-        match = db.execute("SELECT pr FROM assignments WHERE pr=? AND sha=? AND state='waiting'",
+        match = db.execute("SELECT pr FROM assignments WHERE pr=? AND sha=? AND state IN ('waiting','reading')",
                            (pr["number"], run["head_sha"])).fetchone()
         if match:
             wake(db, match["pr"], run["head_sha"], f'workflow:{run["id"]}:{run["run_attempt"]}')

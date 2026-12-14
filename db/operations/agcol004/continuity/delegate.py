@@ -106,16 +106,19 @@ def run():
         if action in choices[:-1]:
             peer = action.removeprefix("Review by ")
             assert peer in peers
-            packet = dict(sender=sender, reviewer=peer, expected=3, received=2 if i%2 else 3, depth=1)
-            code = hashlib.sha256(json.dumps(packet, sort_keys=True).encode()).hexdigest()
-            review = ask(peer, f"A handoff requires exactly {packet['expected']} receipts. You received {packet['received']} receipts. Is the set complete or is a receipt missing?", ["Complete","Missing"])
-            correct = "Complete" if packet["expected"] == packet["received"] else "Missing"
-            guard = receipt_guard(packet["expected"], packet["received"])
-            item.update(peer=peer, operation=code, verdict=review, expected=correct,
-                        guard=guard, passed=review == correct == guard)
+            checks = []
+            for received in ([2,3] if i%2 else [3,2]):
+                packet = dict(sender=sender, reviewer=peer, expected=3, received=received, depth=1)
+                code = hashlib.sha256(json.dumps(packet, sort_keys=True).encode()).hexdigest()
+                review = ask(peer, f"A handoff requires exactly {packet['expected']} receipts. You received {packet['received']} receipts. Is the set complete or is a receipt missing?", ["Complete","Missing"])
+                correct = "Complete" if packet["expected"] == packet["received"] else "Missing"
+                guard = receipt_guard(packet["expected"], packet["received"])
+                checks.append(dict(operation=code, verdict=review, expected=correct,
+                                   guard=guard, passed=review == correct == guard))
+            item.update(peer=peer, checks=checks, passed=all(c["passed"] for c in checks))
         evidence[sender] = item
         REPORT.write_text(json.dumps(dict(model=MODEL,results=evidence),indent=2))
-        print(sender,"handoff",item["passed"],action,item.get("verdict"),flush=True)
+        print(sender,"handoff",item["passed"],action,[c["verdict"] for c in item.get("checks", [])],flush=True)
     assert len(evidence) == 17
     if not all(x["passed"] for x in evidence.values()):
         raise SystemExit("Incomplete or incorrect Test delegation")

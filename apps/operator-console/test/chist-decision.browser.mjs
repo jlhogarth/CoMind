@@ -104,10 +104,14 @@ try {
   await page.getByRole("button", { name: "Ask branch" }).click();
   await log.locator("article").nth(3).waitFor();
   console.log("PASS save, edited answer rejection, reload, source and continuation");
+  await page.getByRole("button", { name: "Define AIMS" }).click();
+  await newest.getByText("What does AIMS stand for?", { exact: true }).waitFor();
+  await newest.getByText("Artificial Intelligence Management System", { exact: true }).waitFor();
   await page.getByLabel("Archived branch").selectOption("alternate");
   await askBranch();
   await log.getByText("No explicit owner decision", { exact: false }).waitFor();
   assert.equal(await log.locator("a, blockquote").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Define AIMS" }).count(), 0);
   const observed = {};
   async function inspect(branch, topic, expected) {
     await page.getByLabel("Archived branch").selectOption(branch);

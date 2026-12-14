@@ -128,3 +128,11 @@ test("different explicit expansions retain both sources", () => {
   ]);
   assert.deepEqual(result.definition?.sources.map(source => source.nodeId), ["one", "two"]);
 });
+
+test("brief definition questions resolve the same source without displacing short decision topics", () => {
+  const source = owner("definition", "AIMS means Artificial Intelligence Management System.", "assistant");
+  for (const query of ["What is AIMS?", "AIMS?", "What’s AIMS?", "What does the acronym AIMS stand for in this policy?"]) {
+    assert.equal(answerBranchQuestion(query, [source]).definition?.sources[0].nodeId, source.nodeId);
+  }
+  assert.equal(answerBranchQuestion("EU?", [owner("eu", "We approved EU deployment.")]).answer?.decision.nodeId, "eu");
+});

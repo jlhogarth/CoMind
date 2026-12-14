@@ -150,11 +150,15 @@ export function answerFromBranch(question: string, nodes: readonly BranchMessage
 }
 
 // Definition evidence can come from either speaker. Keep it out of decision resolution.
-export function answerBranchQuestion(question: string, nodes: readonly BranchMessage[]): BranchEvidence {
+export function answerBranchQuestion(question: string, nodes: readonly BranchMessage[], originalSyntax = false): BranchEvidence {
   const match = /\bwhat\s+does\s+([a-z][a-z0-9]{1,19})\s+(?:stand\s+for|mean)(?:\s+(?:here|in (?:this (?:branch|conversation)|comind)))?\s*[?.!]*$/i.exec(question.trim());
-  if (!match) return evidenceFromBranch(question, nodes);
+  const normalized = question.replace(/[\u200b-\u200d\ufeff]/g, "").trim();
+  const explicit = /\bwhat\s+does\s+(?:the\s+(?:acronym|term)\s+)?([a-z][a-z0-9]{1,19})\s+(?:stands?\s+for|mean)\b/i.exec(normalized);
+  const short = /^(?:(?:what(?:\s+is|['’]s)|define|explain|meaning of)\s+)?([a-z][a-z0-9]{1,19})(?:\s+(?:here|in comind|meanings?))?\s*[?.!]*$/i.exec(normalized);
+  const candidate = originalSyntax ? match : explicit ?? short;
+  if (!candidate) return evidenceFromBranch(question, nodes);
 
-  const term = match[1].toUpperCase();
+  const term = candidate[1].toUpperCase();
   const direct = new RegExp("^" + term + "\\s+(?:means|stands for|is short for)\\s+(.+)$", "i");
   const parenthetical = new RegExp("^(.{2,160}?)\\s+\\(" + term + "\\)", "i");
   const sources = new Map<string, Citation & { role: string }>();
@@ -170,5 +174,22 @@ export function answerBranchQuestion(question: string, nodes: readonly BranchMes
       sources.set(expansion.toLowerCase(), { role: node.role, nodeId: node.nodeId, excerpt: expansion });
     }
   }
+  // Preserve short decision queries such as "EU?" when there is no definition.
+  if (!originalSyntax && !explicit && !sources.size) return evidenceFromBranch(question, nodes);
   return { answer: null, withdrawn: null, conditions: [], definition: { term, sources: [...sources.values()] } };
+}
+
+export function suggestedAcronyms(nodes: readonly BranchMessage[]): string[] {
+  const candidates = new Set<string>();
+  for (const node of nodes) {
+    if (!node.messageId || (node.role !== "user" && node.role !== "assistant")) continue;
+    for (const match of node.text.matchAll(/\b([A-Z][A-Z0-9]{1,19})\b[*_]*\s+(?:means|stands for|is short for)\b|\(([A-Z][A-Z0-9]{1,19})\)/g)) {
+      candidates.add(match[1] ?? match[2]);
+      if (candidates.size >= 12) break;
+    }
+    if (candidates.size >= 12) break;
+  }
+  return [...candidates].filter(term =>
+    answerBranchQuestion("What does " + term + " stand for?", nodes).definition?.sources.length
+  ).slice(0, 4);
 }

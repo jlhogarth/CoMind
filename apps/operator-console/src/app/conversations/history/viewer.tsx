@@ -1,9 +1,9 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { downloadConversation, readConversation, transcript, type Turn } from "@/lib/chist/saved-conversation";
-import { answerBranchQuestion, evidenceFromBranch } from "@/lib/chist/branch-answer";
+import { answerBranchQuestion, evidenceFromBranch, suggestedAcronyms } from "@/lib/chist/branch-answer";
 import styles from "../conversation.module.css";
 
 type Match = { conversationId: string; title: string | null; updatedAt: string | null; messageCount: number };
@@ -57,15 +57,20 @@ function BranchContinuation({ detail, onAsk, initial }: { detail: Detail; onAsk:
     latest.current?.scrollIntoView({ block: "start" });
   }, [turns]);
 
+  const acronyms = useMemo(() => suggestedAcronyms(detail.nodes), [detail.nodes]);
+
   function ask(event: FormEvent) {
     event.preventDefault();
-    const text = question.trim();
+    submitQuestion(question.trim());
+    setQuestion("");
+  }
+
+  function submitQuestion(text: string) {
     if (!text) return;
     const answer = answerBranchQuestion(text, detail.nodes);
     setSaveStatus("");
     onAsk();
     setTurns(current => [...current, { question: text, answer }]);
-    setQuestion("");
   }
 
   return <section aria-label="Branch continuation">
@@ -114,6 +119,10 @@ function BranchContinuation({ detail, onAsk, initial }: { detail: Detail; onAsk:
     </>}
     <form className={styles.testTurnComposer} onSubmit={ask}>
       <label htmlFor="history-branch-question">Ask about a decision or acronym</label>
+      {acronyms.length > 0 && <div aria-label="Definitions in this branch" role="group">
+        {acronyms.map(term => <button type="button" key={term}
+          onClick={() => submitQuestion("What does " + term + " stand for?")}>Define {term}</button>)}
+      </div>}
       <input ref={input} id="history-branch-question" value={question} maxLength={300}
         onChange={event => setQuestion(event.target.value)} />
       <button type="submit" disabled={!question.trim()}>Ask branch</button>
@@ -221,7 +230,8 @@ export function CertifiedHistory() {
       if (saved && transcript(data, replay) !== saved.text) {
         // Older files used decision-only retrieval even for acronym questions.
         const legacy = saved.questions.map(question => ({ question, answer: evidenceFromBranch(question, data.nodes) }));
-        if (transcript(data, legacy) !== saved.text) {
+        const previous = saved.questions.map(question => ({ question, answer: answerBranchQuestion(question, data.nodes, true) }));
+        if (transcript(data, legacy) !== saved.text && transcript(data, previous) !== saved.text) {
           throw new Error("The file differs from the current certified branch or its answers. Open the text file in Files to read the saved copy.");
         }
       }

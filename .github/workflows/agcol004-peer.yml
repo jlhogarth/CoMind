@@ -5,6 +5,7 @@ on:
       - '.github/workflows/agcol004-peer.yml'
       - 'db/operations/agcol004/continuity/interpret.py'
       - 'db/operations/agcol004/continuity/delegate.py'
+      - 'db/operations/agcol004/continuity/authority_review.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +16,7 @@ jobs:
   trial:
     if: github.repository == 'jlhogarth/CoMind' && (github.head_ref || github.ref_name) == 'issue-643-agcol-004'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     services:
       ollama:
         image: ollama/ollama:0.40.8
@@ -36,10 +37,15 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Test peer choice and peer review without grants
         run: python3 db/operations/agcol004/continuity/delegate.py
+      - name: Score independent authority judgments on blind cases
+        if: success() || failure()
+        run: python3 db/operations/agcol004/continuity/authority_review.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: agcol004-peer-${{ github.run_id }}
-          path: delegations.json
+          path: |
+            delegations.json
+            authority-review.json
           retention-days: 14
           if-no-files-found: warn

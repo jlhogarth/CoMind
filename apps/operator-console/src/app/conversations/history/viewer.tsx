@@ -2,13 +2,16 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
-import { evidenceFromBranch, type BranchEvidence } from "@/lib/chist/branch-answer";
+import { downloadConversation, readConversation, transcript, type Turn } from "@/lib/chist/saved-conversation";
+import { evidenceFromBranch } from "@/lib/chist/branch-answer";
 import styles from "../conversation.module.css";
 
 type Match = { conversationId: string; title: string | null; updatedAt: string | null; messageCount: number };
 type Results = { matches: Match[]; more: boolean; conversationCount: number };
 type Detail = Match & {
   importId: string;
+  archiveHash: string;
+  sourceHash: string;
   certifiedAt: string;
   attachmentCount: number;
   topologyHash: string;
@@ -17,7 +20,7 @@ type Detail = Match & {
   nodes: { nodeId: string; parentId: string | null; role: string | null; messageId: string | null; createdAt?: string | null; text: string }[];
 };
 
-type Turn = { question: string; answer: BranchEvidence };
+type Saved = Awaited<ReturnType<typeof readConversation>>;
 
 const messageTime = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Indiana/Indianapolis", month: "short", day: "numeric", year: "numeric",
@@ -28,9 +31,19 @@ function archiveMessageAnchor(nodeId: string) {
   return "archived-message-" + nodeId;
 }
 
-function BranchContinuation({ detail, onAsk }: { detail: Detail; onAsk: () => void }) {
+function BranchContinuation({ detail, onAsk, initial }: { detail: Detail; onAsk: () => void; initial: Turn[] }) {
   const [question, setQuestion] = useState("");
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurns] = useState(initial);
+  const [saveStatus, setSaveStatus] = useState("");
+
+  function save() {
+    try {
+      downloadConversation(detail, turns);
+      setSaveStatus("Download requested. Keep the text file in Files to reopen it later.");
+    } catch {
+      setSaveStatus("Could not download this conversation. Your questions are still here.");
+    }
+  }
 
   const latest = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -49,6 +62,7 @@ function BranchContinuation({ detail, onAsk }: { detail: Detail; onAsk: () => vo
     const text = question.trim();
     if (!text) return;
     const answer = evidenceFromBranch(text, detail.nodes);
+    setSaveStatus("");
     onAsk();
     setTurns(current => [...current, { question: text, answer }]);
     setQuestion("");
@@ -56,7 +70,7 @@ function BranchContinuation({ detail, onAsk }: { detail: Detail; onAsk: () => vo
 
   return <section aria-label="Branch continuation">
     <h3 id="branch-questions">Questions on this branch</h3>
-    <p>Ask about a recorded decision. Questions stay here until you change branches, search again or leave the page.</p>
+    <p>Save before switching branches or leaving. The file includes your questions, answers and cited excerpts.</p>
     <div role="log" aria-label="Branch answers">
       {turns.map(({ question: asked, answer: { answer, withdrawn, conditions } }, index) => <article key={index}
         ref={index === turns.length - 1 ? latest : null} tabIndex={-1} className={styles.branchTurn}>
@@ -86,6 +100,10 @@ function BranchContinuation({ detail, onAsk }: { detail: Detail; onAsk: () => vo
         </div>)}
       </article>)}
     </div>
+    {turns.length > 0 && <>
+      <button type="button" onClick={save}>Save conversation</button>
+      <p role="status">{saveStatus}</p>
+    </>}
     <form className={styles.testTurnComposer} onSubmit={ask}>
       <label htmlFor="history-branch-question">Ask about a decision</label>
       <input ref={input} id="history-branch-question" value={question} maxLength={300}
@@ -108,6 +126,8 @@ export function CertifiedHistory() {
       title.current?.scrollIntoView({ block: "center" });
     }
   }, [detail]);
+  const [restored, setRestored] = useState<Turn[]>([]);
+  const [sessionKey, setSessionKey] = useState(0);
   const [continuing, setContinuing] = useState(false);
   const [status, setStatus] = useState("Sign in to view the certified native export.");
   const [busy, setBusy] = useState(false);
@@ -122,6 +142,7 @@ export function CertifiedHistory() {
       setMatches(null);
       setDetail(null);
       setQuery("");
+      setRestored([]);
       setContinuing(false);
     };
     const { data: { subscription } } = getBrowserSupabaseClient().auth.onAuthStateChange((_event, session) => {
@@ -155,12 +176,22 @@ export function CertifiedHistory() {
     if (error) setStatus("Sign-out failed. Try again before switching accounts.");
   }
 
-  async function load(intent: { search: string } | { conversation: string; branch?: string }) {
+  async function load(request: { search: string } | { conversation: string; branch?: string } | File) {
     if (!token || active.current) return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
     try {
+      let saved: Saved | undefined;
+      if (request instanceof File) {
+        try {
+          saved = await readConversation(request);
+        } catch {
+          throw new Error("Choose an unmodified CoMind conversation file up to 8 MB.");
+        }
+      }
+      if (controller.signal.aborted) return;
+      const intent = saved ? { conversation: saved.conversation, branch: saved.branch } : request;
       const reply = await fetch("/api/chist/history", {
         method: "POST", cache: "no-store", redirect: "error", signal: controller.signal,
         headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -175,7 +206,16 @@ export function CertifiedHistory() {
         }
         throw new Error(data.error);
       }
-      setContinuing(false);
+      // The file supplies questions only. Rebuild answers from the authorized branch.
+      const replay = saved?.questions.map(question => ({
+        question, answer: evidenceFromBranch(question, data.nodes),
+      })) ?? [];
+      if (saved && transcript(data, replay) !== saved.text) {
+        throw new Error("The file differs from the current certified branch or its answers. Open the text file in Files to read the saved copy.");
+      }
+      setSessionKey(key => key + 1);
+      setRestored(replay);
+      setContinuing(!!saved);
       setShowResults("search" in intent);
       if ("search" in intent) {
         const results = data as Results;
@@ -186,7 +226,7 @@ export function CertifiedHistory() {
           : "No matching conversation titles.");
       } else {
         setDetail(data as Detail);
-        setStatus("Certified source conversation loaded.");
+        setStatus(saved ? "Saved conversation reopened." : "Certified source conversation loaded.");
       }
     } catch (error) {
       if (!controller.signal.aborted) setStatus(error instanceof Error ? error.message : "Certified history is unavailable.");
@@ -215,6 +255,15 @@ export function CertifiedHistory() {
       <input id="history-title" type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)} />
       <button type="submit" disabled={busy}>Search history</button>
     </form>}
+    {token && <div className={styles.testTurnComposer}>
+      <label htmlFor="saved-conversation">Open saved conversation</label>
+      <input id="saved-conversation" type="file" accept=".txt,text/plain" disabled={busy}
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void load(file);
+        }} />
+    </div>}
     {matches && <section aria-label="Search results">
       {detail && <button type="button" aria-expanded={showResults} aria-controls="history-matches"
         onClick={() => setShowResults(open => !open)}>
@@ -244,7 +293,7 @@ export function CertifiedHistory() {
       {detail.selectedBranch && (!continuing || busy) &&
         <button type="button" disabled={busy} onClick={() => { setShowResults(false); setContinuing(true); }}>Continue from this branch</button>}
       {continuing && <div hidden={busy}>
-        <BranchContinuation detail={detail} onAsk={() => setShowResults(false)} />
+        <BranchContinuation key={sessionKey} initial={restored} detail={detail} onAsk={() => setShowResults(false)} />
       </div>}
       <div className={styles.archiveLabel}>
         <strong>Historical conversation</strong>

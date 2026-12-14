@@ -1,4 +1,5 @@
 // Run against a local history-enabled build with synthetic public configuration.
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
@@ -28,7 +29,7 @@ try {
     const match = { conversationId: "fixture", title: "Synthetic decision history", messageCount: 3 };
     const selectedBranch = intent.branch ?? "recap";
     const json = "search" in intent ? { matches: [match, { ...match, conversationId: "other", title: "Other result" }], more: false, conversationCount: 2 } :
-      { ...match, importId: "fixture", certifiedAt: "2026-12-06", attachmentCount: 0, topologyHash: "synthetic",
+      { ...match, importId: "fixture", certifiedAt: "2026-12-06", attachmentCount: 0, topologyHash: "synthetic", archiveHash: "archive", sourceHash: "source",
         selectedBranch, branches: [{ id: "recap", active: true }, { id: "alternate", active: false }, { id: "a", active: false }, { id: "b", active: false }],
         nodes: selectedBranch === "recap" ? nodes : selectedBranch === "a" ? [eu, uk, acts, recap] : selectedBranch === "b" ? [eu, uk, sibling] : [alternate] };
     return route.fulfill({ json });
@@ -77,6 +78,26 @@ try {
   assert.equal(await other.isVisible(), false);
   const box = await newest.boundingBox();
   assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save conversation" }).click();
+  const saved = await readFile(await (await download).path(), "utf8");
+  assert.ok(saved.includes(approval) && saved.includes(followup));
+  assert.ok(!saved.includes("access_token") && !saved.includes(recap.text));
+  await page.reload();
+  const open = page.getByLabel("Open saved conversation");
+  const file = { name: "branch.txt", mimeType: "text/plain", buffer: Buffer.from(saved) };
+  await open.setInputFiles({ ...file, buffer: Buffer.from(saved.replace(approval, "Changed answer")) });
+  await page.getByText("The file differs", { exact: false }).waitFor();
+  assert.equal(await log.count(), 0);
+  await open.setInputFiles(file);
+  await newest.getByText(followup, { exact: true }).waitFor();
+  assert.equal(await log.locator("article").count(), 2);
+  await log.getByRole("link", { name: "Open decision source" }).click();
+  assert.equal(await page.locator(":target p").textContent(), approval);
+  await page.getByLabel("Ask about a decision").fill("What did we decide?");
+  await page.getByRole("button", { name: "Ask branch" }).click();
+  await log.locator("article").nth(2).waitFor();
+  console.log("PASS save, edited answer rejection, reload, source and continuation");
   await page.getByLabel("Archived branch").selectOption("alternate");
   await askBranch();
   await log.getByText("No explicit owner decision", { exact: false }).waitFor();

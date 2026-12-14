@@ -27,7 +27,11 @@ const genericWords = new Set(
 );
 
 function terms(text: string): string[] {
-  return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+  // Keep the reference together so an issue number cannot satisfy a PR query.
+  const normalized = text.toLowerCase().replace(/\bpull request\s*#?\s*(\d+)\b/g, "pr $1");
+  const references = [...normalized.matchAll(/\b(pr|issue)\s*#?\s*(\d+)\b/g)]
+    .map(match => match[1] + "#" + match[2]);
+  return [...references, ...new Set((normalized.match(/[\p{L}\p{N}]+/gu) ?? [])
     .filter(word => !genericWords.has(word)))];
 }
 
@@ -70,8 +74,9 @@ export function evidenceFromBranch(question: string, nodes: readonly BranchMessa
   const requested = terms(question.replace(/\b(tell|give|show|remind) us\b/gi, "$1"));
   const specific = requested.filter(term => !["plan", "option", "approach", "proposal"].includes(term));
   const topics = specific.length ? specific : requested;
-  const identifiers = topics.filter(term => term.length <= 2);
-  const subjectTerms = topics.filter(term => term.length > 2);
+  const isIdentifier = (term: string) => term.length <= 2 || /\d/.test(term);
+  const identifiers = topics.filter(isIdentifier);
+  const subjectTerms = topics.filter(term => !isIdentifier(term));
   const active = new Map<string, { topics: Set<string>; answer: BranchAnswer }>();
   const withdrawals = new Map<string, Citation>();
   const conditions = new Map<string, Citation[]>();

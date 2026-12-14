@@ -101,3 +101,12 @@ check("topic in rationale alone", [owner("us", "We approved US deployment becaus
   "What did we decide about EU?", null);
 check("us as the audience of a generic question", [older, billing], "Tell us what we decided.", billing);
 check("US as the subject of a question", [us, billing], "Tell us what we decided about US.", us);
+
+const merge = owner("merge", "I approve the T3 merge of PR #134.");
+const laterMerge = owner("later-merge", "I approve the T3 merge of PR #135.");
+check("shared merge wording cannot substitute a different PR", [merge], "T3 merge of PR #135?", null);
+check("unseen long PR number abstains", [merge], "T3 merge of PR #99999?", null);
+check("exact PR survives a newer similar merge", [merge, laterMerge], "T3 merge of PR #134?", merge);
+check("number alone selects the exact decision", [merge, laterMerge], "#134?", merge);
+check("unrelated issue number cannot satisfy PR reference",
+  [owner("linked", "I approve the T3 merge of PR #134 for issue #135.")], "T3 merge of PR #135?", null);

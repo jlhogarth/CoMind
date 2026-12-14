@@ -11,7 +11,7 @@ try {
   const nodes = [
     { nodeId: "owner", parentId: null, messageId: "m1", role: "user", text: approval, createdAt: "2026-10-26T20:49:24Z" },
     { nodeId: "recap", parentId: "owner", messageId: "m2", role: "assistant",
-      text: "We chose to cancel the staged rollout plan." },
+      text: "We chose to cancel the staged rollout plan.\n**AIMS means Artificial Intelligence Management System.** For CoMind, this is a governance framework." },
   ];
   const alternate = { ...nodes[0], nodeId: "alternate", text: "If we decided to delete the archive, we would lose provenance." };
   const eu = { ...nodes[0], nodeId: "eu", messageId: "eu", text: "We approved EU deployment." };
@@ -78,6 +78,12 @@ try {
   assert.equal(await other.isVisible(), false);
   const box = await newest.boundingBox();
   assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
+  const definitionQuestion = "In very brief- what does AIMS stand for?";
+  await page.getByLabel("Ask about a decision").fill(definitionQuestion);
+  await page.getByRole("button", { name: "Ask branch" }).click();
+  await newest.getByText("Artificial Intelligence Management System", { exact: true }).waitFor();
+  await newest.getByRole("link", { name: "Open definition source" }).click();
+  assert.equal(new URL(page.url()).hash, "#archived-message-recap");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save conversation" }).click();
   const saved = await readFile(await (await download).path(), "utf8");
@@ -90,13 +96,13 @@ try {
   await page.getByText("The file differs", { exact: false }).waitFor();
   assert.equal(await log.count(), 0);
   await open.setInputFiles(file);
-  await newest.getByText(followup, { exact: true }).waitFor();
-  assert.equal(await log.locator("article").count(), 2);
+  await newest.getByText(definitionQuestion, { exact: true }).waitFor();
+  assert.equal(await log.locator("article").count(), 3);
   await log.getByRole("link", { name: "Open decision source" }).click();
   assert.equal(await page.locator(":target p").textContent(), approval);
   await page.getByLabel("Ask about a decision").fill("What did we decide?");
   await page.getByRole("button", { name: "Ask branch" }).click();
-  await log.locator("article").nth(2).waitFor();
+  await log.locator("article").nth(3).waitFor();
   console.log("PASS save, edited answer rejection, reload, source and continuation");
   await page.getByLabel("Archived branch").selectOption("alternate");
   await askBranch();

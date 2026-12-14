@@ -3,7 +3,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { downloadConversation, readConversation, transcript, type Turn } from "@/lib/chist/saved-conversation";
-import { evidenceFromBranch } from "@/lib/chist/branch-answer";
+import { answerBranchQuestion, evidenceFromBranch } from "@/lib/chist/branch-answer";
 import styles from "../conversation.module.css";
 
 type Match = { conversationId: string; title: string | null; updatedAt: string | null; messageCount: number };
@@ -61,7 +61,7 @@ function BranchContinuation({ detail, onAsk, initial }: { detail: Detail; onAsk:
     event.preventDefault();
     const text = question.trim();
     if (!text) return;
-    const answer = evidenceFromBranch(text, detail.nodes);
+    const answer = answerBranchQuestion(text, detail.nodes);
     setSaveStatus("");
     onAsk();
     setTurns(current => [...current, { question: text, answer }]);
@@ -72,12 +72,20 @@ function BranchContinuation({ detail, onAsk, initial }: { detail: Detail; onAsk:
     <h3 id="branch-questions">Questions on this branch</h3>
     <p>Save before switching branches or leaving. The file includes your questions, answers and cited excerpts.</p>
     <div role="log" aria-label="Branch answers">
-      {turns.map(({ question: asked, answer: { answer, withdrawn, conditions } }, index) => <article key={index}
+      {turns.map(({ question: asked, answer: { answer, withdrawn, conditions, definition } }, index) => <article key={index}
         ref={index === turns.length - 1 ? latest : null} tabIndex={-1} className={styles.branchTurn}>
         <small>Your question</small>
         <h4>{asked}</h4>
         <strong>Branch answer</strong>
-        {answer ? <>
+        {definition ? <>
+          {!definition.sources.length && <p>No explicit expansion of {definition.term} was found on this branch.</p>}
+          {definition.sources.length > 1 && <p>This branch gives different meanings for {definition.term}.</p>}
+          {definition.sources.map(source => <div key={source.nodeId + source.excerpt}>
+            <blockquote>{source.excerpt}</blockquote>
+            <p>Archived {source.role === "user" ? "owner" : "assistant"} definition</p>
+            <a href={"#" + encodeURIComponent(archiveMessageAnchor(source.nodeId))}>Open definition source</a>
+          </div>)}
+        </> : answer ? <>
           <p><strong>Archived owner statement</strong></p>
           <blockquote>{answer.decision.excerpt}</blockquote>
           <a href={"#" + encodeURIComponent(archiveMessageAnchor(answer.decision.nodeId))}>Open decision source</a>
@@ -105,7 +113,7 @@ function BranchContinuation({ detail, onAsk, initial }: { detail: Detail; onAsk:
       <p role="status">{saveStatus}</p>
     </>}
     <form className={styles.testTurnComposer} onSubmit={ask}>
-      <label htmlFor="history-branch-question">Ask about a decision</label>
+      <label htmlFor="history-branch-question">Ask about a decision or acronym</label>
       <input ref={input} id="history-branch-question" value={question} maxLength={300}
         onChange={event => setQuestion(event.target.value)} />
       <button type="submit" disabled={!question.trim()}>Ask branch</button>
@@ -208,10 +216,14 @@ export function CertifiedHistory() {
       }
       // The file supplies questions only. Rebuild answers from the authorized branch.
       const replay = saved?.questions.map(question => ({
-        question, answer: evidenceFromBranch(question, data.nodes),
+        question, answer: answerBranchQuestion(question, data.nodes),
       })) ?? [];
       if (saved && transcript(data, replay) !== saved.text) {
-        throw new Error("The file differs from the current certified branch or its answers. Open the text file in Files to read the saved copy.");
+        // Older files used decision-only retrieval even for acronym questions.
+        const legacy = saved.questions.map(question => ({ question, answer: evidenceFromBranch(question, data.nodes) }));
+        if (transcript(data, legacy) !== saved.text) {
+          throw new Error("The file differs from the current certified branch or its answers. Open the text file in Files to read the saved copy.");
+        }
       }
       setSessionKey(key => key + 1);
       setRestored(replay);

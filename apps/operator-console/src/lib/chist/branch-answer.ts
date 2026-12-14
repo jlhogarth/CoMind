@@ -62,6 +62,7 @@ function subjectKey(text: string): string {
 }
 
 export type BranchEvidence = {
+  definition?: { term: string; sources: (Citation & { role: string })[] };
   answer: BranchAnswer | null;
   withdrawn: Citation | null;
   conditions: Citation[];
@@ -146,4 +147,28 @@ export function evidenceFromBranch(question: string, nodes: readonly BranchMessa
 
 export function answerFromBranch(question: string, nodes: readonly BranchMessage[]): BranchAnswer | null {
   return evidenceFromBranch(question, nodes).answer;
+}
+
+// Definition evidence can come from either speaker. Keep it out of decision resolution.
+export function answerBranchQuestion(question: string, nodes: readonly BranchMessage[]): BranchEvidence {
+  const match = /\bwhat\s+does\s+([a-z][a-z0-9]{1,19})\s+(?:stand\s+for|mean)(?:\s+(?:here|in (?:this (?:branch|conversation)|comind)))?\s*[?.!]*$/i.exec(question.trim());
+  if (!match) return evidenceFromBranch(question, nodes);
+
+  const term = match[1].toUpperCase();
+  const direct = new RegExp("^" + term + "\\s+(?:means|stands for|is short for)\\s+(.+)$", "i");
+  const parenthetical = new RegExp("^(.{2,160}?)\\s+\\(" + term + "\\)", "i");
+  const sources = new Map<string, Citation & { role: string }>();
+  for (const node of nodes) {
+    if (!node.messageId || (node.role !== "user" && node.role !== "assistant")) continue;
+    for (const line of messageLines(node.text)) {
+      const clean = line.replace(/[*_]/g, "").split(/(?<=[.!?])\s+/, 1)[0].replace(/^[-•]\s+/, "");
+      const definition = direct.exec(clean) ?? parenthetical.exec(clean);
+      if (!definition || uncertain.test(clean)) continue;
+      const expansion = definition[1].replace(/[.!]+$/, "").trim();
+      const words = expansion.match(/[\p{L}\p{N}]+/gu) ?? [];
+      if (words.map(word => word[0]).join("").toUpperCase() !== term) continue;
+      sources.set(expansion.toLowerCase(), { role: node.role, nodeId: node.nodeId, excerpt: expansion });
+    }
+  }
+  return { answer: null, withdrawn: null, conditions: [], definition: { term, sources: [...sources.values()] } };
 }

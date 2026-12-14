@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answerFromBranch } from "../src/lib/chist/branch-answer";
+import { answerBranchQuestion, answerFromBranch } from "../src/lib/chist/branch-answer";
 
 const owner = (nodeId: string, text: string, role = "user") => ({
   nodeId, messageId: "m-" + nodeId, role, text,
@@ -110,3 +110,21 @@ check("exact PR survives a newer similar merge", [merge, laterMerge], "T3 merge 
 check("number alone selects the exact decision", [merge, laterMerge], "#134?", merge);
 check("unrelated issue number cannot satisfy PR reference",
   [owner("linked", "I approve the T3 merge of PR #134 for issue #135.")], "T3 merge of PR #135?", null);
+
+test("acronym questions use only this branch and never turn assistant definitions into decisions", () => {
+  const source = owner("definition", "**AIMS means Artificial Intelligence Management System.** More context.", "assistant");
+  const question = "In very brief- what does AIMS stand for?";
+  assert.deepEqual(answerBranchQuestion(question, [source]).definition?.sources, [
+    { nodeId: "definition", role: "assistant", excerpt: "Artificial Intelligence Management System" },
+  ]);
+  assert.deepEqual(answerBranchQuestion(question, [owner("other", "I approve the AIMS policy.")]).definition?.sources, []);
+  assert.equal(answerBranchQuestion("What did we approve about AIMS?", [source]).answer, null);
+});
+
+test("different explicit expansions retain both sources", () => {
+  const result = answerBranchQuestion("What does ABC mean?", [
+    owner("one", "Alpha Beta Charlie (ABC)"),
+    owner("two", "ABC stands for Another Branch Choice.", "assistant"),
+  ]);
+  assert.deepEqual(result.definition?.sources.map(source => source.nodeId), ["one", "two"]);
+});

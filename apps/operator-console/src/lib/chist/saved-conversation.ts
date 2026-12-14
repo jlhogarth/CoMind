@@ -22,9 +22,14 @@ function reference(source: Source) {
 
 export function transcript(source: Source, turns: Turn[]) {
   const lines = ["CoMind branch conversation", source.title || "Untitled conversation"];
-  for (const { question, answer: { answer, withdrawn, conditions } } of turns) {
+  for (const { question, answer: { answer, withdrawn, conditions, definition } } of turns) {
     lines.push("", "Your question", question, "");
-    if (answer) {
+    if (definition) {
+      if (!definition.sources.length) lines.push("No explicit expansion of " + definition.term + " was found on this branch.");
+      for (const source of definition.sources) {
+        lines.push(definition.term + " · Archived " + source.role + " definition", source.excerpt, "Source " + source.nodeId);
+      }
+    } else if (answer) {
       lines.push("Archived owner statement", answer.decision.excerpt, "Source " + answer.decision.nodeId);
       if (answer.rationale && answer.rationale.excerpt !== answer.decision.excerpt) {
         lines.push("Rationale", answer.rationale.excerpt, "Source " + answer.rationale.nodeId);

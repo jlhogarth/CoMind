@@ -5,7 +5,7 @@ const origin='https://comind-foundry-auth-test.jlhogarth.workers.dev';
 const request=(p)=>app.fetch(new Request(origin+p));
 const js=await request('/check.js').text();
 assert.equal(request('/other').status,404);
-assert.equal(app.fetch(new Request('https://example.org/')).status,404);
+assert.equal(app.fetch(new Request('https://comind-review-648.jlhogarth.workers.dev/')).status,404);
 assert(!js.includes('sbgfuanxiqepcoboxzcl'));
 for (const mode of ['google','email','expired','missing','duplicate','fragment','denied','bad-token','mismatch']){
  const button={},status={},data=new Map(),calls=[];

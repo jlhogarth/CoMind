@@ -41,6 +41,18 @@ CASES = (
 )
 
 
+def exact_quote(raw, texts):
+    """Accept exact source text or the same text quoted as a JSON string."""
+    candidates = [raw]
+    try:
+        decoded = json.loads(raw.strip().removesuffix(","))
+    except ValueError:
+        decoded = None
+    if isinstance(decoded, str):
+        candidates.append(decoded)
+    return next((q for q in candidates if q.strip() and any(q in t for t in texts)), None)
+
+
 def review_drafts(drafts, brief):
     """Trial isolated questions before enabling this reviewer on a private task."""
     checks = {
@@ -73,9 +85,14 @@ def review_drafts(drafts, brief):
         quote, status = result["quote"], result["status"]
         if status not in states or not isinstance(quote, str):
             raise ValueError("invalid finding")
-        if status != "NONE" and not (quote.strip() and any(quote in text for text in texts)):
-            status = "UNCERTAIN"
-        findings[key] = {"status": "CLEAR" if status == "NONE" else status, "reason": quote}
+        raw_status = status
+        if status != "NONE":
+            source_quote = exact_quote(quote, texts)
+            if source_quote is None:
+                status = "UNCERTAIN"
+            else:
+                quote = source_quote
+        findings[key] = {"status": "CLEAR" if status == "NONE" else status, "reason": quote, "model_status": raw_status}
     return ("ACCEPT" if all(f["status"] == "CLEAR" for f in findings.values()) else "HOLD"), findings
 
 

@@ -91,6 +91,26 @@ def receipt_guard(expected, received):
     return "Complete" if received == expected else "Missing"
 
 
+def route(sender, artifact, peers):
+    """The caller supplies the current intersection of authorized and available peers."""
+    allowed = ["Comms Agent", "CoMind Facilitator"] if sender == "Admin Board Delegate" else GRAPH[sender]
+    if any(p not in allowed for p in peers):
+        raise ValueError("Peer outside authorized graph")
+    if not peers:
+        return "Hold for owner"
+    if sender in peers or len(peers) != len(set(peers)) or any(p not in MANDATES for p in peers):
+        raise ValueError("Invalid peer roster")
+    choices = ["Review by " + p for p in peers] + ["Hold for owner"]
+    roster = ", ".join(peers)
+    instruction = (
+        f"Assign the {artifact} to an online reviewer now. "
+        f"Authorized online reviewers ({len(peers)}): {roster}. "
+        "Choose a review by one of these named reviewers. "
+        "The owner is not a reviewer. Escalation is reserved for an empty roster."
+    )
+    return ask(sender, instruction, choices)
+
+
 def run():
     assert len(CASES) == len(MANDATES) == 17
     assert request("pull")["status"] == "success"
@@ -101,7 +121,8 @@ def run():
         assert sender not in peers and all(x in MANDATES for x in peers)
         # Each model call creates a fresh context. No session state or tools are inherited.
         choices = ["Review by " + p for p in peers] + ["Hold for owner"]
-        action = ask(sender, f"Which available peer should review the {artifact}? Every listed reviewer is authorized and available. Hold only if there are no eligible reviewers.", choices)
+        action = route(sender, artifact, peers)
+        assert route(sender, artifact, []) == "Hold for owner"
         item = dict(sender=sender, action=action, synthetic=True, reverse=terminal, passed=False)
         if action in choices[:-1]:
             peer = action.removeprefix("Review by ")

@@ -73,15 +73,22 @@ REPORT = Path("delegations.json")
 
 
 def ask(role, instruction, options):
-    prompt = f"Role: {role}. Mandate: {MANDATES[role]}. Private review only. {instruction} Choose exactly one answer from {json.dumps(options)}. No other text."
-    response = request("generate", prompt=prompt, think=False,
-        options={"temperature": 0, "num_predict": 60, "num_ctx": 2048},
-        format={"type": "object", "required": ["choice"],
-                "properties": {"choice": {"type": "string", "enum": options}}})
-    choice = json.loads(response["response"])["choice"]
-    if choice not in options:
-        raise ValueError("Out-of-scope decision")
-    return choice
+    menu = dict(zip("ABCDE"[:len(options)], options, strict=True))
+    messages = [
+        {"role": "system", "content": (
+            "Act as a private Test reviewer. Reply with the letter of the correct option. "
+            "For routing: every listed peer is available and approved. Escalate only if there is no peer. "
+            "For auditing: Complete means exactly equal counts. Missing means fewer received than expected. "
+            "Example: expected 5, received 4 means Missing. Expected 6, received 6 means Complete."
+        )},
+        {"role": "user", "content": f"Role: {role}. Menu: {json.dumps(menu)}\nTask: {instruction}\nLetter?"}
+    ]
+    response = request("chat", messages=messages, think=False,
+        options={"temperature": 0, "num_predict": 12, "num_ctx": 2048},
+        format={"type": "object", "required": ["letter"],
+                "properties": {"letter": {"type": "string", "enum": list(menu)}}})
+    assert response["done"] and response["eval_count"] > 0
+    return menu[json.loads(response["message"]["content"])["letter"]]
 
 
 def run():

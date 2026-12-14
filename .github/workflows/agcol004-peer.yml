@@ -1,0 +1,46 @@
+name: Foundry isolated peer review
+on:
+  push:
+    branches: [issue-643-agcol-004]
+    paths:
+      - '.github/workflows/agcol004-peer.yml'
+      - 'db/operations/agcol004/continuity/interpret.py'
+      - 'db/operations/agcol004/continuity/delegate.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agcol004-peer-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  trial:
+    if: github.repository == 'jlhogarth/CoMind' && (github.head_ref || github.ref_name) == 'issue-643-agcol-004'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      ollama:
+        image: ollama/ollama:0.40.8
+        env:
+          OLLAMA_NO_CLOUD: '1'
+          OLLAMA_NUM_PARALLEL: '1'
+        ports:
+          - 11434:11434
+        options: >-
+          --health-cmd "ollama list >/dev/null 2>&1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Test peer choice and peer review without grants
+        run: python3 db/operations/agcol004/continuity/delegate.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agcol004-peer-${{ github.run_id }}
+          path: delegations.json
+          retention-days: 14
+          if-no-files-found: warn

@@ -36,11 +36,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Test peer choice and peer review without grants
-        run: python3 db/operations/agcol004/continuity/delegate.py
       - name: Score independent authority judgments on blind cases
-        if: success() || failure()
         run: python3 db/operations/agcol004/continuity/authority_review.py
+      - name: Test peer choice and peer review without grants
+        if: success() || failure()
+        run: python3 db/operations/agcol004/continuity/delegate.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

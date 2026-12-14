@@ -8,7 +8,7 @@ const registry = JSON.parse(readFileSync(file, 'utf8'));
 const clone = () => structuredClone(registry);
 
 test('current live registry validates without claiming universal automation', () => {
-  assert.deepEqual(validateRegistry(registry), { routes: 17, provenScenarios: 5, automated: 0 });
+  assert.deepEqual(validateRegistry(registry), { routes: 18, provenScenarios: 5, automated: 0 });
 });
 
 test('GitHub source evidence survives branch deletion by pinning an immutable commit', () => {
@@ -63,4 +63,11 @@ test('no recovery proof can omit an independent receipt or evidence URL', () => 
     copy.routes[0][field] = field === 'evidenceUrls' ? [] : null;
     assert.throws(() => validateRegistry(copy));
   }
+});
+
+test('peer observation alone does not prove independent recovery', () => {
+  const route = registry.routes.find(r => r.routeId === 'agcol004-peer-review');
+  assert.equal(route.routeState, 'scheduled_test');
+  assert.equal(route.recoveryProofStatus, 'unproven');
+  assert.equal(route.automated, false);
 });

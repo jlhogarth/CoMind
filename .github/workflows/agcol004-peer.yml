@@ -1,7 +1,6 @@
 name: Foundry isolated peer review
 on:
-  push:
-    branches: [issue-643-agcol-004]
+  pull_request:
     paths:
       - '.github/workflows/agcol004-peer.yml'
       - 'db/operations/agcol004/continuity/interpret.py'

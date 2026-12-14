@@ -97,3 +97,28 @@ passed through the Next history viewer and recovered its saved turn in a second 
 context. The console TypeScript check and all 155 existing tests passed. The installed system
 Chromium launcher lacked its executable, so the fixture used a separately installed headless
 Chromium binary. No disposable identity, archive text or test turn was sent to a hosted service.
+
+## Protected Test runtime adapter
+
+The Node host uses `createProtectedArchiveChat` from `server/lib/chist-protected-runtime.mjs`
+with the compatible CFR conversation registrar from #639. Mount only POST
+`/api/chist/chat` on the HTTPS origin that serves the history viewer. Keep the
+inner CFR instance private. The host must close the adapter on shutdown.
+
+The adapter requires `CHIST_CHAT_TEST=enabled`, `CHIST_CHAT_TEST_ORIGIN`,
+`CHIST_CHAT_TEST_OWNER_ID`, `CHIST_CHAT_TEST_EXPIRES_AT`,
+`CHIST_CHAT_TEST_SUPABASE_KEY` (publishable), `CHIST_CHAT_TEST_DATABASE_URL`
+and `CHIST_CHAT_TEST_DATABASE_CA`. It validates the bearer with canonical Test
+Supabase Auth, requires the exact enrolled owner and project, and re-reads
+the certified owner binding and selection in the PostgreSQL transaction.
+The deployment-side expiration bounds the configured owner; disable ingress to
+revoke immediately. The adapter refuses elevated or role-assuming logins.
+The named login is a requirement, with permissions and credentials to be
+provisioned and independently verified before mounting the endpoint.
+
+The local adapter test exercises anonymous and wrong-owner denial, restricted
+database identity checks, rollback, and valid save, replay, reopen and held
+record readback through the real CFR route using synthetic identity and
+PGlite. Hosting requires the same-origin ingress, restricted credentials and
+a branch that includes compatible CFR code. Provider authentication, native
+database-role privileges and physical Safari require hosted acceptance.

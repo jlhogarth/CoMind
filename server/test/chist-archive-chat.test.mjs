@@ -10,6 +10,7 @@ import {citext} from '@electric-sql/pglite/contrib/citext';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {pg_trgm} from '@electric-sql/pglite/contrib/pg_trgm';
 import {vector} from '@electric-sql/pglite/vector';
+import {createProtectedArchiveChat} from '../lib/chist-protected-runtime.mjs';
 import {createArchiveChat} from '../lib/chist-archive-chat.mjs';
 
 test('certified branch handoff through protected Test and CFR', {skip:!process.env.CFR_ROOT && 'requires built CFR_ROOT from #639'}, async t=>{
@@ -134,6 +135,51 @@ test('certified branch handoff through protected Test and CFR', {skip:!process.e
   assert.equal(await count(),2);
   assert.equal(await rawDigest(),rawBefore);
   assert.equal((await app.inject({url:'/api/conversations'})).statusCode,404);
+  const login = 'comind_chist_chat_test_login';
+  const hostedAdapter = createProtectedArchiveChat({
+    env: {
+      CHIST_CHAT_TEST: 'enabled', CHIST_CHAT_TEST_ORIGIN: origin,
+      CHIST_CHAT_TEST_OWNER_ID: ownerId, CHIST_CHAT_TEST_SUPABASE_KEY: 'sb_publishable_fixture',
+      CHIST_CHAT_TEST_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
+      CHIST_CHAT_TEST_DATABASE_CA: '-----BEGIN CERTIFICATE-----',
+      CHIST_CHAT_TEST_DATABASE_URL: `postgresql://${login}:fixture@db.sbgfuanxiqepcoboxzcl.supabase.co:5432/postgres`,
+    },
+    registerConversationRoutes,
+    fetchUser: async (_url,{headers}) => Response.json({
+      id: headers.authorization === 'Bearer owner' ? ownerId : other,
+    }),
+    makePool: () => ({
+      connect: async () => ({
+        // PGlite supplies real transactions for the local fixture. The production
+        // connection identity is covered separately by the guarded pool tests.
+        query: (statement, args) => statement.includes('FROM pg_catalog.pg_roles')
+          ? { rows: [{ current_role: login, rolname: login, rolcanlogin: true, privileged: false, has_memberships: false }] }
+          : db.query(statement, args),
+        release() {},
+      }),
+      async end() {},
+    }),
+  });
+  t.after(() => hostedAdapter.close());
+  const throughRuntime = (token,payload) => hostedAdapter.inject({
+    method:'POST',url:'/api/chist/chat',headers:{origin,authorization:`Bearer ${token}`},payload,
+  });
+  assert.equal((await throughRuntime('wrong', {source:left})).statusCode,404);
+  const runtimeTurn = {...turn,turnKey:sha('protected runtime fixture'),content:'Protected Test fixture'};
+  const stored = await throughRuntime('owner', {source:left,...runtimeTurn});
+  assert.equal(stored.statusCode,200);
+  const runtimeReplay = await throughRuntime('owner', {source:left,...runtimeTurn});
+  assert.deepEqual(runtimeReplay.json(),stored.json());
+  const runtimeReopen = await throughRuntime('owner', {source:left});
+  assert.equal(runtimeReopen.json().conversationId,cid);
+  assert.equal(runtimeReopen.json().messages.filter(message=>message.content===runtimeTurn.content).length,1);
+  const heldRuntimeTurn = await db.query(`select count(*)::int n from comind.cm_cfr_project_hold
+    where kind='message' and source_key=$1`,[
+      runtimeReopen.json().messages.find(message=>message.content===runtimeTurn.content).msg_id,
+    ]);
+  assert.equal(heldRuntimeTurn.rows[0].n,1);
+  assert.equal(await rawDigest(),rawBefore);
+
   if (process.env.CHIST_UI_FIXTURE === '1') {
     const {chromium} = await import('playwright');
     const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});

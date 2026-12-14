@@ -16,6 +16,7 @@ join comind.cm_task t on t.task_id=a.tid
 join comind.cm_foundry_work_lease l on l.task_id=t.task_id
 join comind.cm_foundry_authorization_request r on r.authorization_request_id=o.request_id
 join comind.cm_foundry_capability_grant g on g.grant_id=o.grant_id
+join comind.cm_foundry_capability k on k.capability_id=g.capability_id and k.capability_code='agcol004.private.draft' and not k.cost_bearing and k.max_authority='C1'
 where a.agent in ('RADAR','Scout','PROOF') and a.stored is not null
 and o.digest=encode(sha256(convert_to(o.body,'UTF8')),'hex')
 and l.state='completed' and l.fencing_epoch=o.epoch and l.lease_token is null
@@ -55,14 +56,15 @@ select c.* from agcol004.release_contract c where exists (
  select from comind.cm_foundry_authorization_request r
  join comind.cm_foundry_capability_grant g on g.capability_id=r.capability_id and g.profile_id=c.profile_id
  and g.project_id=c.project_id and g.org_id=c.org_id
+ join comind.cm_foundry_capability k on k.capability_id=r.capability_id and k.capability_code='agcol004.private.draft' and not k.cost_bearing and k.max_authority='C1'
  where r.project_id=c.project_id and r.task_id=c.downstream and r.requesting_profile_id=c.profile_id
  and r.authority_level='C1' and r.environment='isolated' and r.status='approved'
  and r.target_kind='private_handoff' and r.target_ref=c.contract_digest
- and clock_timestamp() between r.requested_at and r.expires_at
+ and clock_timestamp() between r.requested_at and r.expires_at and r.expires_at>clock_timestamp()
  and g.environment='isolated' and g.authority_ceiling='C1' and g.revoked_at is null
  and g.granted_at<=clock_timestamp() and clock_timestamp()<g.expires_at
  and g.scope=jsonb_build_object('request_id',r.authorization_request_id,'task_id',c.downstream,'target_ref',c.contract_digest)
- and (select d.decision='approved' and d.decided_by_actor_id is not null
+ and (select d.decision='approved' and d.decided_by_actor_id<>r.requesting_actor_id
  and (d.effective_until is null or d.effective_until>clock_timestamp())
  from comind.cm_foundry_authorization_decision d where d.authorization_request_id=r.authorization_request_id
  and d.decided_at<=clock_timestamp() order by d.decided_at desc,d.authorization_decision_id desc limit 1));

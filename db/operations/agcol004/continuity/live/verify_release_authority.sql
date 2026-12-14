@@ -18,8 +18,8 @@ do $$declare def text:=pg_get_viewdef('agcol004.authorized_release'::regclass,tr
  execute 'create temp view eligible_test as '||def;
 end$$;
 insert into contracts values(gen_random_uuid(),'synthetic-target',gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'synthetic-pair','synthetic-verdict',repeat('1',64));
-insert into requests(authorization_request_id,task_id,project_id,requesting_profile_id,capability_id,requested_at,expires_at,environment,authority_level,status,target_kind,target_ref)
-select gen_random_uuid(),downstream,project_id,profile_id,gen_random_uuid(),now()-interval '1 minute',now()+interval '1 hour','isolated','C1','approved','private_handoff',contract_digest from contracts;
+insert into requests(authorization_request_id,task_id,project_id,requesting_profile_id,requesting_actor_id,capability_id,requested_at,expires_at,environment,authority_level,status,target_kind,target_ref)
+select gen_random_uuid(),downstream,project_id,profile_id,gen_random_uuid(),(select capability_id from comind.cm_foundry_capability where capability_code='agcol004.private.draft'),now()-interval '1 minute',now()+interval '1 hour','isolated','C1','approved','private_handoff',contract_digest from contracts;
 insert into grants(grant_id,profile_id,capability_id,org_id,project_id,environment,authority_ceiling,scope,granted_at,expires_at)
 select gen_random_uuid(),c.profile_id,r.capability_id,c.org_id,c.project_id,'isolated','C1',jsonb_build_object('request_id',r.authorization_request_id,'task_id',c.downstream,'target_ref',c.contract_digest),r.requested_at,r.expires_at from contracts c,requests r;
 insert into decisions(authorization_decision_id,authorization_request_id,decision,decided_by_actor_id,decided_at)
@@ -32,7 +32,8 @@ do $$declare fault text;begin
  'update requests set target_kind=''private_output''','update requests set status=''cancelled''',
  'update grants set scope=scope-''request_id''','update grants set revoked_at=now()',
  'update grants set expires_at=now()','update decisions set decision=''denied''',
- 'delete from decisions'
+ 'update decisions set decided_by_actor_id=(select requesting_actor_id from requests)',
+ 'update requests set capability_id=gen_random_uuid()', 'delete from decisions'
  ] loop
  begin
  execute fault;
@@ -59,5 +60,5 @@ do $$declare def text:=pg_get_viewdef('agcol004.verified_release_inputs'::regcla
  end;
  end loop;
 end$$;
-select 'Matched scoped release, 11 authority denials, 3 historical receipts, 6 recovery denials' as verified;
+select 'Matched scoped release, 13 authority denials, 3 historical receipts, 6 recovery denials' as verified;
 rollback;

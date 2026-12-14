@@ -14,34 +14,55 @@ type Detail = Match & {
   topologyHash: string;
   branches: { id: string; active: boolean }[];
   selectedBranch: string | null;
-  nodes: { nodeId: string; parentId: string | null; role: string | null; messageId: string | null; text: string }[];
+  nodes: { nodeId: string; parentId: string | null; role: string | null; messageId: string | null; createdAt?: string | null; text: string }[];
 };
 
 type Turn = { question: string; answer: BranchEvidence };
+
+const messageTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Indiana/Indianapolis", month: "short", day: "numeric", year: "numeric",
+  hour: "numeric", minute: "2-digit", timeZoneName: "short",
+});
 
 function archiveMessageAnchor(nodeId: string) {
   return "archived-message-" + nodeId;
 }
 
-function BranchContinuation({ detail }: { detail: Detail }) {
+function BranchContinuation({ detail, onAsk }: { detail: Detail; onAsk: () => void }) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
+
+  const latest = useRef<HTMLElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!turns.length) {
+      input.current?.focus();
+      return;
+    }
+    latest.current?.focus({ preventScroll: true });
+    latest.current?.scrollIntoView({ block: "start" });
+  }, [turns]);
 
   function ask(event: FormEvent) {
     event.preventDefault();
     const text = question.trim();
     if (!text) return;
     const answer = evidenceFromBranch(text, detail.nodes);
+    onAsk();
     setTurns(current => [...current, { question: text, answer }]);
     setQuestion("");
   }
 
   return <section aria-label="Branch continuation">
-    <h3>Ask this branch</h3>
-    <p>Answers cite explicit choices in owner messages on this branch. Governed approvals are recorded separately. Try “What did we decide and why?”</p>
+    <h3 id="branch-questions">Questions on this branch</h3>
+    <p>Ask about a recorded decision. Questions stay here until you change branches, search again or leave the page.</p>
     <div role="log" aria-label="Branch answers">
-      {turns.map(({ question: asked, answer: { answer, withdrawn, conditions } }, index) => <article key={index}>
+      {turns.map(({ question: asked, answer: { answer, withdrawn, conditions } }, index) => <article key={index}
+        ref={index === turns.length - 1 ? latest : null} tabIndex={-1} className={styles.branchTurn}>
+        <small>Your question</small>
         <h4>{asked}</h4>
+        <strong>Branch answer</strong>
         {answer ? <>
           <p><strong>Archived owner statement</strong></p>
           <blockquote>{answer.decision.excerpt}</blockquote>
@@ -67,7 +88,7 @@ function BranchContinuation({ detail }: { detail: Detail }) {
     </div>
     <form className={styles.testTurnComposer} onSubmit={ask}>
       <label htmlFor="history-branch-question">Ask about a decision</label>
-      <input id="history-branch-question" value={question} maxLength={300}
+      <input ref={input} id="history-branch-question" value={question} maxLength={300}
         onChange={event => setQuestion(event.target.value)} />
       <button type="submit" disabled={!question.trim()}>Ask branch</button>
     </form>
@@ -79,6 +100,14 @@ export function CertifiedHistory() {
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<Results | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [showResults, setShowResults] = useState(true);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (detail) {
+      title.current?.focus({ preventScroll: true });
+      title.current?.scrollIntoView({ block: "center" });
+    }
+  }, [detail]);
   const [continuing, setContinuing] = useState(false);
   const [status, setStatus] = useState("Sign in to view the certified native export.");
   const [busy, setBusy] = useState(false);
@@ -131,7 +160,6 @@ export function CertifiedHistory() {
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
-    setContinuing(false);
     try {
       const reply = await fetch("/api/chist/history", {
         method: "POST", cache: "no-store", redirect: "error", signal: controller.signal,
@@ -147,6 +175,8 @@ export function CertifiedHistory() {
         }
         throw new Error(data.error);
       }
+      setContinuing(false);
+      setShowResults("search" in intent);
       if ("search" in intent) {
         const results = data as Results;
         setMatches(results);
@@ -186,16 +216,22 @@ export function CertifiedHistory() {
       <button type="submit" disabled={busy}>Search history</button>
     </form>}
     {matches && <section aria-label="Search results">
-      <p>{matches.conversationCount.toLocaleString()} conversations in the certified export</p>
-      <ul className={styles.historyResults}>{matches.matches.map(match => <li key={match.conversationId}>
-        <button type="button" disabled={busy} onClick={() => void load({ conversation: match.conversationId })}>
-          {match.title || "Untitled conversation"}
-        </button>
-        <span>{match.messageCount} messages</span>
-      </li>)}</ul>
+      {detail && <button type="button" aria-expanded={showResults} aria-controls="history-matches"
+        onClick={() => setShowResults(open => !open)}>
+        {showResults ? "Hide results" : "Show results"} ({matches.matches.length})
+      </button>}
+      <div id="history-matches" hidden={!!detail && !showResults}>
+        <p>{matches.conversationCount.toLocaleString()} conversations in the certified export</p>
+        <ul className={styles.historyResults}>{matches.matches.map(match => <li key={match.conversationId}>
+          <button type="button" disabled={busy} onClick={() => void load({ conversation: match.conversationId })}>
+            {match.title || "Untitled conversation"}
+          </button>
+          <span>{match.messageCount} messages</span>
+        </li>)}</ul>
+      </div>
     </section>}
     {detail && <section aria-label="Archived conversation" className={styles.historyDetail}>
-      <h2>{detail.title || "Untitled conversation"}</h2>
+      <h2 ref={title} tabIndex={-1} className={styles.historyTitle}>{detail.title || "Untitled conversation"}</h2>
       <p>Certified {new Date(detail.certifiedAt).toLocaleDateString()} · {detail.attachmentCount} attachment references</p>
       {detail.branches.length > 0 && <label>Archived branch{" "}
         <select value={detail.selectedBranch ?? ""} disabled={busy}
@@ -205,12 +241,21 @@ export function CertifiedHistory() {
           </option>)}
         </select>
       </label>}
-      {detail.selectedBranch && !continuing &&
-        <button type="button" disabled={busy} onClick={() => setContinuing(true)}>Continue from this branch</button>}
-      {continuing && <BranchContinuation detail={detail} />}
+      {detail.selectedBranch && (!continuing || busy) &&
+        <button type="button" disabled={busy} onClick={() => { setShowResults(false); setContinuing(true); }}>Continue from this branch</button>}
+      {continuing && <div hidden={busy}>
+        <BranchContinuation detail={detail} onAsk={() => setShowResults(false)} />
+      </div>}
+      <div className={styles.archiveLabel}>
+        <strong>Historical conversation</strong>
+        {continuing && <a href="#branch-questions">Back to questions</a>}
+      </div>
       <ol className={styles.historyMessages}>{detail.nodes.filter(node => node.messageId).map(node =>
         <li key={node.nodeId} id={archiveMessageAnchor(node.nodeId)} tabIndex={-1}>
         <strong>{node.role ?? "Unknown role"}</strong>
+        {node.createdAt && Number.isFinite(Date.parse(node.createdAt))
+          ? <time dateTime={node.createdAt}>{messageTime.format(new Date(node.createdAt))}</time>
+          : <small>Original time unavailable</small>}
         {node.text && <p>{node.text}</p>}
       </li>)}</ol>
       <details><summary>Source provenance</summary>

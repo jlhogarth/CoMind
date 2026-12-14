@@ -8,7 +8,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
   const approval = "I approve the staged rollout because it preserves provenance.";
   const nodes = [
-    { nodeId: "owner", parentId: null, messageId: "m1", role: "user", text: approval },
+    { nodeId: "owner", parentId: null, messageId: "m1", role: "user", text: approval, createdAt: "2026-10-26T20:49:24Z" },
     { nodeId: "recap", parentId: "owner", messageId: "m2", role: "assistant",
       text: "We chose to cancel the staged rollout plan." },
   ];
@@ -27,7 +27,7 @@ try {
     const intent = route.request().postDataJSON();
     const match = { conversationId: "fixture", title: "Synthetic decision history", messageCount: 3 };
     const selectedBranch = intent.branch ?? "recap";
-    const json = "search" in intent ? { matches: [match], more: false, conversationCount: 1 } :
+    const json = "search" in intent ? { matches: [match, { ...match, conversationId: "other", title: "Other result" }], more: false, conversationCount: 2 } :
       { ...match, importId: "fixture", certifiedAt: "2026-12-06", attachmentCount: 0, topologyHash: "synthetic",
         selectedBranch, branches: [{ id: "recap", active: true }, { id: "alternate", active: false }, { id: "a", active: false }, { id: "b", active: false }],
         nodes: selectedBranch === "recap" ? nodes : selectedBranch === "a" ? [eu, uk, acts, recap] : selectedBranch === "b" ? [eu, uk, sibling] : [alternate] };
@@ -43,6 +43,13 @@ try {
   await page.goto(origin + "/conversations/history");
   await page.getByRole("button", { name: "Search history" }).click();
   await page.getByRole("button", { name: "Synthetic decision history" }).click();
+  await page.getByRole("heading", { name: "Synthetic decision history" }).waitFor();
+  const other = page.getByRole("button", { name: "Other result" });
+  assert.equal(await other.isVisible(), false);
+  await page.getByRole("button", { name: "Show results (2)" }).click();
+  assert.ok(await other.isVisible());
+  await page.getByText("Historical conversation", { exact: true }).waitFor();
+  assert.match(await page.locator("time").first().innerText(), /Oct 26, 2026.*4:49 PM EDT/);
   async function askBranch() {
     await page.getByRole("button", { name: "Continue from this branch" }).click();
     await page.getByLabel("Ask about a decision").fill("What did we decide about the staged rollout plan?");
@@ -56,6 +63,20 @@ try {
     assert.equal(new URL(page.url()).hash, "#archived-message-owner");
     assert.equal(await page.locator(":target p").textContent(), approval);
   }
+  await page.getByRole("link", { name: "Back to questions" }).click();
+  assert.equal(await other.isVisible(), false);
+  await page.getByRole("button", { name: "Show results (2)" }).click();
+  const followup = "What did we decide about billing?";
+  await page.getByLabel("Ask about a decision").fill(followup);
+  await page.getByRole("button", { name: "Ask branch" }).click();
+  const newest = log.locator("article").last();
+  await newest.getByText(followup, { exact: true }).waitFor();
+  await newest.getByText("No explicit owner decision", { exact: false }).waitFor();
+  await page.waitForSelector("article:focus");
+  assert.equal(await log.locator("article").count(), 2);
+  assert.equal(await other.isVisible(), false);
+  const box = await newest.boundingBox();
+  assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
   await page.getByLabel("Archived branch").selectOption("alternate");
   await askBranch();
   await log.getByText("No explicit owner decision", { exact: false }).waitFor();

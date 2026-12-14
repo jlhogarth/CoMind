@@ -6,6 +6,7 @@ on:
       - 'db/operations/agcol004/continuity/interpret.py'
       - 'db/operations/agcol004/continuity/delegate.py'
       - 'db/operations/agcol004/continuity/authority_review.py'
+      - 'db/operations/agcol004/continuity/live.py'
   workflow_dispatch:
 permissions:
   contents: read

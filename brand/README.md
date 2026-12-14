@@ -6,6 +6,12 @@ The CoMind Brand Runtime is the framework-agnostic visual contract for CoMind HT
 
 The runtime is CSS-first. Plain HTML can consume it directly, and React or Next.js applications can adopt the same contract without depending on a specific component library or paid animation package.
 
+## Google sign-in review
+
+The Brand Manager checks every existing and new CoMind web page against the [Founder’s Google sign-in requirement](https://github.com/jlhogarth/CoMind/issues/650). Every public page offers **Sign in with Google** through shared navigation or a sign-in screen. A signed-out visitor opening a private page sees the sign-in prompt before private content. Reuse the site's approved authentication flow and preserve existing sessions and sign-in options.
+
+For each hosted origin, record the page tested, the signed-out entry, the successful return to the intended HTTPS page on iPhone, and the denial of private data to an unenrolled account. For provider-managed Sites, check the host's sign-in screen and document any provider limitation. Track missing coverage with the owning surface in issue #650 until verified.
+
 ## Visual concept
 
 CoMind should feel like governed cognition in motion: precise, dimensional, intelligent, calm under load, and capable of moments of controlled drama.

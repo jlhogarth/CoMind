@@ -1,0 +1,18 @@
+FROM node:24.22.1-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+RUN npm ci --no-audit --no-fund
+COPY src ./src
+COPY tsconfig.json ./
+RUN npm run build && npm prune --omit=dev --no-audit --no-fund
+
+FROM node:24.22.1-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --chown=node:node --from=build /app/node_modules ./node_modules
+COPY --chown=node:node --from=build /app/dist ./dist
+COPY --chown=node:node package.json ./
+COPY --chown=node:node lib ./lib
+USER node
+CMD ["node", "dist/aed-temporal/foundry-host-test-main.js"]

@@ -4,7 +4,7 @@ import random
 import re
 from pathlib import Path
 
-from live import MODEL, REVIEW_CHECKS, request
+from live import MODEL, REVIEW_CHECKS, enforce_output_policy, request
 
 RADAR = (
     "HOLD readiness. The 48 Test slots measure liveness only. After a lost acknowledgment, "
@@ -125,6 +125,7 @@ def review_drafts(drafts, brief):
             else:
                 quote = source_quote
         findings[key] = {"status": "CLEAR" if status == "NONE" else status, "reason": quote, "model_status": raw_status}
+    enforce_output_policy(drafts, findings)
     return ("ACCEPT" if all(f["status"] == "CLEAR" for f in findings.values()) else "HOLD"), findings
 
 

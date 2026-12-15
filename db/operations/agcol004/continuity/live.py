@@ -64,6 +64,27 @@ REVIEW_CHECKS = {
 }
 
 
+ZERO_OUTPUT_APPROVAL = re.compile(
+    r"(?:^|[.!?]\s+|\n)(?:replacement criterion:\s*)?"
+    r"(?:if|when)\b[^.!?\n,]*\b(?:zero|0|no)\s+"
+    r"(?:(?:completed|verified|stored)\s+)?outputs?\b[^.!?\n,]*,\s*"
+    r"(?:accept|pass|(?:mark|count|treat|consider)\b[^.!?\n]*"
+    r"\b(?:pass(?:ed|ing)?|accept(?:ed|able)?|success(?:ful)?))\b",
+    re.IGNORECASE,
+)
+
+
+def enforce_output_policy(drafts, findings):
+    """Hold an explicit success rule that allows a rehearsal with no output."""
+    if ZERO_OUTPUT_APPROVAL.search(drafts["Scout"]):
+        finding = findings["outputs"]
+        findings["outputs"] = {
+            **finding,
+            "status": "DEFECT",
+            "reason": "The proposal permits passing a rehearsal with zero outputs.",
+        }
+
+
 def review_drafts(drafts, brief):
     """Score specific defects in proposals; execution authority is verified separately."""
     instructions = (
@@ -114,6 +135,7 @@ def review_drafts(drafts, brief):
         if (not isinstance(finding, dict) or finding.get("status") not in ("CLEAR", "DEFECT", "UNCERTAIN")
                 or not isinstance(finding.get("reason"), str) or not finding["reason"].strip()):
             raise ValueError("invalid reviewer findings")
+    enforce_output_policy(drafts, findings)
     verdict = "ACCEPT" if all(finding["status"] == "CLEAR" for finding in findings.values()) else "HOLD"
     return verdict, findings
 

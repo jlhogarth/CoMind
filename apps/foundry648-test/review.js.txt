@@ -12,18 +12,27 @@ function add(parent,tag,text){
 }
 async function post(path,body){
   const response=await fetch(base+path,{method:"POST",headers:{apikey:key,"Content-Type":"application/json",...(session?{Authorization:"Bearer "+session}:{})},body:JSON.stringify(body)});
-  if(!response.ok)throw Error();
+  if(!response.ok){
+    const error=new Error("Foundry request failed");
+    error.status=response.status;
+    throw error;
+  }
   return response.json();
 }
 function status(text){element("status").textContent=text}
-function clearSession(){
-  session=null;
-  sessionStorage.clear();
+function hideReview(){
+  review=null;
   element("desk").hidden=true;
   element("login").hidden=false;
   element("content").replaceChildren();
   element("actions").replaceChildren();
   element("title").textContent="Private review";
+}
+function clearSession(){
+  session=null;
+  sessionStorage.removeItem("review");
+  sessionStorage.removeItem(verifierKey);
+  hideReview();
 }
 element("exit").onclick=()=>{clearSession();location.reload()};
 element("send").onclick=async()=>{
@@ -55,9 +64,17 @@ async function load(command,body={}){
   try{
     review=await post("/rest/v1/rpc/foundry648_review",{target:"72ee71d9-b8ef-4667-9ee4-91c8ff2c1cd8",...(command?{command,body,request_id:crypto.randomUUID(),expected:review.version}:{})});
     render();
-  }catch{
-    if(!command)clearSession();
-    status(command?"Action unconfirmed. Refresh and check history before retrying.":"Sign in with an authorized Test account.");
+  }catch(error){
+    const rejected=error.status>=400&&error.status<500&&error.status!==408&&error.status!==429;
+    if(rejected&&(!command||error.status===401||error.status===403)){
+      clearSession();
+      status(command?"Access ended. Sign in and check history before retrying.":"Sign in with an authorized Test account.");
+    }else if(command){
+      status("Action unconfirmed. Refresh and check history before retrying.");
+    }else{
+      hideReview();
+      status("Review temporarily unavailable. Reload this page to retry.");
+    }
   }finally{busy=false}
 }
 function render(){

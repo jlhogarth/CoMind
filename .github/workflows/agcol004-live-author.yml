@@ -9,7 +9,7 @@ permissions:
   id-token: write
 jobs:
   author:
-    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645
+    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645 && contains(github.event.pull_request.labels.*.name, 'foundry-test-live-admission')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -34,7 +34,7 @@ jobs:
         run: |
           python3 db/operations/agcol004/continuity/live.py author || test "$?" = 75
   recover:
-    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645
+    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645 && contains(github.event.pull_request.labels.*.name, 'foundry-test-live-admission')
     needs: author
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -47,7 +47,7 @@ jobs:
         run: |
           python3 db/operations/agcol004/continuity/live.py recover
   design:
-    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645
+    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645 && contains(github.event.pull_request.labels.*.name, 'foundry-test-live-admission')
     needs: recover
     runs-on: ubuntu-latest
     timeout-minutes: 15

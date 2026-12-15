@@ -9,7 +9,7 @@ permissions:
   id-token: write
 jobs:
   review:
-    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645
+    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645 && contains(github.event.pull_request.labels.*.name, 'foundry-test-live-admission')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:

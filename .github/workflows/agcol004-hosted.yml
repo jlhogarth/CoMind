@@ -7,7 +7,7 @@ on:
 permissions: {}
 jobs:
   verify:
-    if: github.repository == 'jlhogarth/CoMind' && github.event.pull_request.number == 645 && github.actor_id == '83435038' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'issue-643-agcol-004'
+    if: github.repository == 'jlhogarth/CoMind' && github.event.pull_request.number == 645 && github.actor_id == '83435038' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'issue-643-agcol-004' && contains(github.event.pull_request.labels.*.name, 'foundry-test-receipt-probe')
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:

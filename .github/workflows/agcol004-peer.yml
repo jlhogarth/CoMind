@@ -36,6 +36,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check reviewer evidence validation
+        run: python3 db/operations/agcol004/continuity/verify_reviewer.py
       - name: Score independent authority judgments on blind cases
         run: python3 db/operations/agcol004/continuity/authority_review.py
       - name: Test peer choice and peer review without grants

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "observedDate": "2026-11-30",
+  "observedDate": "2026-12-15",
   "authority": "CoMind L4A Development/Test; no Production or paid activation",
   "routes": [
     {
@@ -385,6 +385,23 @@
         "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/598",
         "reason": "Isolated synthetic process proof only; no resident provider trigger or workload identity.",
         "wakeCondition": "Existing runtime owners bind and independently accept their actual Test routes; do not promote from this fixture."
+      }
+    },
+    {
+      "routeId": "finops-weekly-github-test-journal",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/654",
+      "routeState": "staged_not_deployed",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "verifiedAt": "2026-12-15",
+      "lastObservedDate": "2026-12-15",
+      "sourceAccess": "canonical_comind_data",
+      "limitation": "Test source projection checked. Friday pickup, delivery and recovery still require hosted evidence.",
+      "nextAction": "Confirm a single private journal entry after Friday trigger and retry. Verify reader receipt and stop.",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/654",
+        "reason": "Default-branch trigger and private delivery not yet observed together.",
+        "wakeCondition": "Verify scheduled Actions run, interrupted retry, independent reader and disable control."
       }
     }
   ],

@@ -24,6 +24,10 @@ jobs:
     if: github.repository == 'jlhogarth/CoMind'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        codex-version: ['0.172.0', '0.178.0']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,17 +38,23 @@ jobs:
           node-version: '24'
       - name: Install pinned stable CLI without provider credentials
         shell: bash
+        env:
+          NCAP_CODEX_VERSION: ${{ matrix.codex-version }}
         run: |
           set -euo pipefail
-          npm install --prefix "$RUNNER_TEMP/ncap-codex" --ignore-scripts --no-audit --no-fund @openai/codex@0.172.0
+          npm install --prefix "$RUNNER_TEMP/ncap-codex" --ignore-scripts --no-audit --no-fund "@openai/codex@$NCAP_CODEX_VERSION"
           echo "$RUNNER_TEMP/ncap-codex/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Verify exact source and sandbox prerequisite
         shell: bash
+        env:
+          NCAP_CODEX_VERSION: ${{ matrix.codex-version }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha || github.sha }}'
           git rev-parse HEAD
-          codex --version
+          installed_version="$(codex --version)"
+          printf '%s\n' "$installed_version"
+          test "$installed_version" = "codex-cli $NCAP_CODEX_VERSION"
           bwrap --ro-bind / / --unshare-net /bin/true
       - name: Run native session restart without inference
         shell: bash
@@ -55,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ncap-native-codex-probe
+          name: ncap-native-codex-probe-${{ matrix.codex-version }}
           path: evidence/
           if-no-files-found: ignore
           retention-days: 7

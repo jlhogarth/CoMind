@@ -27,3 +27,30 @@
   font: inherit;
   box-sizing: border-box;
 }
+
+.historyResults,
+.historyMessages {
+  padding: 0;
+  list-style: none;
+}
+
+.historyResults li,
+.historyMessages li {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid currentColor;
+}
+
+.historyResults button {
+  justify-self: start;
+  text-align: left;
+}
+
+.historyDetail {
+  overflow-wrap: anywhere;
+}
+
+.historyMessages p {
+  white-space: pre-wrap;
+}

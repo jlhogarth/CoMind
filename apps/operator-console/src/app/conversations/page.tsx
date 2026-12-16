@@ -35,6 +35,7 @@ function ConversationView() {
       <a className={styles.brand} href="/">CoMind <span>Operator Console</span></a>
       <a className={styles.back} href="/management-plane">L4A Management</a>
       <h1>Conversations</h1>
+      {process.env.NEXT_PUBLIC_CHIST_CONSOLE_TEST === "enabled" && <a className={styles.back} href="/conversations/history">Certified history</a>}
       <input aria-label="Search conversations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title, model, status" />
       <div className={styles.list}>{visible.map((row) => <button key={row.conversationId} className={row.conversationId === current.conversationId ? styles.selected : ""} onClick={() => setSelected(row.conversationId)}>
         <b>{row.title}</b><span>{row.health} · {row.model}</span><small>{row.branchCount} branches · {row.attachmentCount} attachments</small>

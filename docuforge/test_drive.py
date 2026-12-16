@@ -6,7 +6,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from drive import Drive, NoRedirect, PublicationError
+from drive import Drive, DriveError, NoRedirect, PublicationError
 
 
 class DriveTests(unittest.TestCase):
@@ -49,3 +49,70 @@ class DriveTests(unittest.TestCase):
         first, second = [call.args[0] for call in self.open.call_args_list]
         self.assertIn("name = 'D\\'FG.docx'", parse_qs(urlsplit(first.full_url).query)["q"][0])
         self.assertEqual(parse_qs(urlsplit(second.full_url).query)["pageToken"], ["next"])
+
+    def test_reconciliation_includes_trash_and_rejects_incomplete_later_page(self):
+        self.open.side_effect = [BytesIO(b'{"files":[],"nextPageToken":"next"}'),
+                                 BytesIO(b'{"incompleteSearch":true,"files":[]}')]
+        with self.assertRaisesRegex(PublicationError, "incomplete"):
+            self.drive.files_named("private-folder-id", "fixture.pdf")
+        query = parse_qs(urlsplit(self.open.call_args.args[0].full_url).query)
+        self.assertNotIn("trashed", query["q"][0])
+        self.assertIn("incompleteSearch", query["fields"][0])
+
+    def test_safe_reads_retry_retry_after_once(self):
+        self.open.side_effect = [
+            HTTPError("https://www.googleapis.com", 503, "unavailable",
+                      {"Retry-After": "0.1"}, BytesIO()),
+            BytesIO(b'{"id":"fixture-drive-id"}'),
+        ]
+        with patch("drive.time.sleep") as sleep:
+            self.assertEqual(self.drive.metadata("fixture-drive-id")["id"], "fixture-drive-id")
+        self.assertEqual(self.open.call_count, 2)
+        sleep.assert_called_once_with(0.1)
+
+    def test_preassigned_id_create_retries_same_id_after_transient_error(self):
+        self.open.side_effect = [
+            HTTPError("https://www.googleapis.com", 503, "unavailable", {}, BytesIO()),
+            BytesIO(b'{"id":"fixture-drive-id"}'),
+        ]
+        with patch("drive.time.sleep") as sleep:
+            self.assertTrue(self.drive.create("fixture-drive-id", "fixture.pdf", "application/pdf",
+                                              "fixture-folder-id", b"test"))
+        self.assertEqual(self.open.call_count, 2)
+        sleep.assert_called_once()
+        requests = [call.args[0] for call in self.open.call_args_list]
+        self.assertEqual([request.get_method() for request in requests], ["POST", "POST"])
+        metadata = [json.loads(request.data.split(b"\r\n\r\n")[1].split(b"\r\n")[0])
+                    for request in requests]
+        self.assertEqual([item["id"] for item in metadata],
+                         ["fixture-drive-id", "fixture-drive-id"])
+
+    def test_ambiguous_id_reservation_is_not_retried(self):
+        self.open.side_effect = HTTPError("https://www.googleapis.com", 503,
+                                          "unavailable", {}, BytesIO())
+        with patch("drive.time.sleep") as sleep:
+            with self.assertRaises(DriveError) as raised:
+                self.drive.reserve(3)
+        self.assertEqual(raised.exception.status, 503)
+        self.assertEqual(self.open.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_auth_failure_is_not_retried(self):
+        self.open.side_effect = HTTPError("https://www.googleapis.com", 403,
+                                          "forbidden", {}, BytesIO())
+        with patch("drive.time.sleep") as sleep:
+            with self.assertRaises(DriveError) as raised:
+                self.drive.metadata("fixture-drive-id")
+        self.assertEqual(raised.exception.status, 403)
+        self.assertEqual(self.open.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_retry_after_beyond_bound_fails_without_waiting(self):
+        self.open.side_effect = HTTPError("https://www.googleapis.com", 429,
+                                          "rate limited", {"Retry-After": "30"}, BytesIO())
+        with patch("drive.time.sleep") as sleep:
+            with self.assertRaises(DriveError) as raised:
+                self.drive.metadata("fixture-drive-id")
+        self.assertEqual(raised.exception.status, 429)
+        self.assertEqual(self.open.call_count, 1)
+        sleep.assert_not_called()

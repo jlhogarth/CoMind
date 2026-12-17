@@ -16,6 +16,7 @@ import {
   evaluateDecisionReconsiderationTrigger,
   verifyDecisionReconsiderationRecord,
 } from '../dist/continuity/reconsideration.js';
+import { projectReplayDecisionReview } from '../dist/continuity/replay-decision-review.js';
 import { DurableConversationStreamGateway } from '../dist/conversation-stream-gateway.js';
 import { registerTestConversationReplayRoute } from '../dist/routes/conversation-replay-test.js';
 
@@ -130,7 +131,14 @@ async function startReplayApp(db, identities) {
     });
   }
 
-  return { app, origin, read, tokens: sessions.map(([token]) => token) };
+  function readDecision({ conversationId, generationId }, token, extraQuery = '') {
+    const path = `/api/cfr-002d/conversations/${conversationId}/turns/${generationId}/events`;
+    return fetch(`${origin}${path}?view=decision-review${extraQuery}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  }
+
+  return { app, origin, read, readDecision, tokens: sessions.map(([token]) => token) };
 }
 
 async function ledgerSnapshot(db) {
@@ -200,6 +208,9 @@ test('protected replay recovers a research-backed decision and routes contradict
   assert.equal(verifyDecisionReconsiderationRecord(checkpoint), true);
   assert.equal(evaluateDecisionReconsiderationTrigger(checkpoint, triggerId, [], evaluationTime).status, 'UNRESOLVED');
   assert.equal((await first.read(a, acknowledgement, firstB)).status, 404);
+  const awaiting = await first.readDecision(a, firstA);
+  assert.equal(awaiting.status, 200);
+  assert.equal((await awaiting.json()).state, 'awaiting_evidence');
 
   const consoleOrigin = process.env.CFR_002D_CONSOLE_TEST_ORIGIN;
   let browser;
@@ -260,6 +271,27 @@ test('protected replay recovers a research-backed decision and routes contradict
   assert.ok(review.evidenceRefs.includes(guidance));
   assert.ok(review.evidenceRefs.includes(scheduledRun));
 
+  const decisionResponse = await restarted.readDecision(a, freshA);
+  assert.equal(decisionResponse.status, 200);
+  assert.equal(decisionResponse.headers.get('cache-control'), 'private, no-store');
+  const decision = await decisionResponse.json();
+  assert.equal(decision.state, 'independent_review_required');
+  assert.equal(decision.recordDigest, checkpoint.recordDigest);
+  assert.equal(decision.checkpointId, checkpoint.checkpointId);
+  assert.equal(decision.selectedOptionRef, checkpoint.selectedOptionRef);
+  assert.equal(decision.uncertainty, uncertainty);
+  assert.equal(decision.observedAt, observedAt);
+  assert.ok(decision.evidenceRefs.includes(scheduledRun));
+  assert.equal(decision.review.automaticDecisionChange, false);
+  assert.equal(decision.review.authorityMode, 'requires_independent_review');
+  assert.deepEqual(await (await restarted.readDecision(a, freshA)).json(), decision);
+  assert.equal((await restarted.readDecision(a, freshB)).status, 404);
+  assert.equal((await restarted.readDecision(a, wrongProject)).status, 404);
+  assert.equal((await restarted.readDecision(a, firstA)).status, 401);
+  assert.equal((await restarted.readDecision(a, null)).status, 401);
+  assert.equal((await restarted.readDecision(a, freshA, '&after=1')).status, 400);
+  assert.equal((await restarted.readDecision(b, freshB)).status, 409);
+
   if (browser) {
     browser.useSession(restarted.origin, freshA);
     await browser.read('Replay new events', 'Saved response recovered.', 3);
@@ -273,6 +305,24 @@ test('protected replay recovers a research-backed decision and routes contradict
     await browser.read('Load saved events', 'Saved response recovered.', 3);
     await browser.verify();
   }
+
+  const fullReviewReceipts = (await (await restarted.read(a, 0, freshA)).json()).receipts;
+  const alteredCheckpoint = {
+    ...fullReviewReceipts[0],
+    delta: JSON.stringify({ ...checkpoint, selectedOptionRef: 'alternative:unverified' }),
+  };
+  assert.equal(projectReplayDecisionReview(a.generationId, [alteredCheckpoint, ...fullReviewReceipts.slice(1)]), null);
+  assert.equal(projectReplayDecisionReview(b.generationId, fullReviewReceipts), null);
+  assert.equal(projectReplayDecisionReview(a.generationId, fullReviewReceipts.slice(0, 2)).state, 'awaiting_evidence');
+  assert.equal(projectReplayDecisionReview(a.generationId, [fullReviewReceipts[0], fullReviewReceipts[2]]), null);
+  const belowThreshold = {
+    ...fullReviewReceipts[1],
+    delta: JSON.stringify({ ...recoveredObservation, value: { ...recoveredObservation.value, value: 5 } }),
+  };
+  const unresolved = projectReplayDecisionReview(a.generationId, [fullReviewReceipts[0], belowThreshold, fullReviewReceipts[2]]);
+  assert.equal(unresolved.state, 'trigger_unresolved');
+  assert.equal(unresolved.review, null);
+  assert.equal(projectReplayDecisionReview(a.generationId, [...fullReviewReceipts.slice(0, 2), { ...fullReviewReceipts[2], delta: '{' }]), null);
 
   const bRead = await restarted.read(b, 0, freshB);
   assert.equal(bRead.status, 200);

@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { getPublicSupabaseConfig } from "@/lib/supabase/config";
 import { isReplayId } from "@/lib/conversation-ui/replay-target";
+import { projectReplayDecisionReview } from "@/lib/conversation-ui/replay-decision-review.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,10 @@ export async function GET(request: NextRequest, { params }: {
   if (!bearer) return json({ error: "Authentication required" }, 401);
   const { conversationId, generationId } = await params;
   const cursors = request.nextUrl.searchParams.getAll("after");
+  const views = request.nextUrl.searchParams.getAll("view");
+  if (views.length > 1 || (views.length === 1 && (views[0] !== "decision-review" || cursors.length))) {
+    return json({ error: "Invalid replay request" }, 400);
+  }
   const cursor = cursors[0] ?? "0";
   const after = Number(cursor);
   if (!isReplayId(conversationId) || !isReplayId(generationId) || cursors.length > 1 ||
@@ -42,6 +47,10 @@ export async function GET(request: NextRequest, { params }: {
     if (data.generationId !== generationId || !Array.isArray(data.receipts) ||
         data.receipts.some((item: { localSequence: number; generationId: string }, index: number) => item?.localSequence !== index + 1 || item.generationId !== generationId)) {
       return json({ error: "Durable replay is incomplete" }, 409);
+    }
+    if (views[0] === "decision-review") {
+      const review = projectReplayDecisionReview(generationId, data.receipts);
+      return review ? json(review) : json({ error: "Decision review is unavailable" }, 409);
     }
     const lastLocalSequence = data.receipts.length;
     if (after > lastLocalSequence) {

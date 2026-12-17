@@ -3,34 +3,36 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
-import { CONSOLE_OAUTH_RETURN_KEY, consoleReturnPath, operatorOAuthRedirect, readConsoleReturnPath } from "@/lib/supabase/console-oauth";
+import { CONSOLE_OAUTH_RETURN_KEY, consoleReturnPath, operationalCaseReturnPath, operatorOAuthRedirect, readConsoleReturnPath } from "@/lib/supabase/console-oauth";
 
 export function ConsoleOperatorSignIn() {
   const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const pathname = usePathname();
-  const testProject = pathname !== "/conversations" && !pathname.startsWith("/conversations/test/") &&
-    process.env.NEXT_PUBLIC_SUPABASE_URL === "https://sbgfuanxiqepcoboxzcl.supabase.co";
+  const testProject = process.env.NEXT_PUBLIC_SUPABASE_URL === "https://sbgfuanxiqepcoboxzcl.supabase.co";
+  const showSignIn = testProject && pathname !== "/conversations" && !pathname.startsWith("/conversations/test/");
 
   useEffect(() => {
-    if (!testProject) return;
+    if (!testProject || (!showSignIn && pathname !== "/conversations")) return;
     const { data: { subscription } } = getBrowserSupabaseClient().auth.onAuthStateChange((_event, session) => {
       setSignedIn(Boolean(session));
-      if (!session || window.location.pathname !== "/agent-work") return;
+      if (!session) return;
+      const here = window.location.pathname;
       const path = readConsoleReturnPath(window.sessionStorage.getItem(CONSOLE_OAUTH_RETURN_KEY));
+      if (here !== "/agent-work" && !(here === "/conversations" && path && operationalCaseReturnPath(path))) return;
       window.sessionStorage.removeItem(CONSOLE_OAUTH_RETURN_KEY);
-      if (path && path !== "/agent-work") window.location.replace(path);
+      if (path && path !== here) window.location.replace(path);
     });
     return () => subscription.unsubscribe();
-  }, [testProject]);
+  }, [pathname, showSignIn, testProject]);
 
   async function signIn() {
     setBusy(true);
     setMessage("");
     try {
       if (!testProject) throw new Error("Test project unavailable");
-      const redirectTo = operatorOAuthRedirect(window.location.origin);
+      const redirectTo = operatorOAuthRedirect(window.location.origin, window.location.pathname);
       const path = consoleReturnPath(window.location.pathname);
       if (path) window.sessionStorage.setItem(CONSOLE_OAUTH_RETURN_KEY, JSON.stringify({ path, createdAt: Date.now() }));
       const { error } = await getBrowserSupabaseClient().auth.signInWithOAuth({
@@ -59,7 +61,7 @@ export function ConsoleOperatorSignIn() {
     }
   }
 
-  if (!testProject) return null;
+  if (!showSignIn) return null;
   return <div className="console-operator-auth" aria-label="Console Test sign-in">
     {signedIn ? <><span>Supabase Test session active. Operator access is checked separately.</span>{" "}
       <button type="button" onClick={() => void signOut()} disabled={busy}>Sign out</button></> :

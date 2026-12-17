@@ -1,0 +1,94 @@
+import os
+import tempfile
+import unittest
+from multiprocessing import Process
+from runtime import database
+from persistence import inventory, consolidate, save, restore, pilot_holds, next_inspection, STAGES
+
+
+def interrupt(path):
+    db = database(path)
+    save(db, 'op', {'stage': 'recorded'})
+    os._exit(75)
+
+
+class TestPersistence(unittest.TestCase):
+    def setUp(self):
+        self.origin = '00000000-0000-4000-8000-000000000001'
+        self.chat = dict(project_id='test', conversation_id=self.origin,
+                         private_url='https://chatgpt.com/c/' + self.origin, title='same')
+        self.task = dict(source=self.origin, operation='a', owner='lane', checkpoint='first',
+                         requires=[], next='inspect', paid_api=False, paused=False,
+                         mode='included_ci_read', owner_verified=True)
+        self.events = [dict(operation='op', revision='head', id=str(i), stage=stage)
+                       for i,stage in enumerate(STAGES)]
+        a,b,c,d,e,f = self.events
+        a.update(worker='one', epoch=1, automatic=True, native_activation_receipt='start')
+        b.update(worker='one', epoch=1, exit=75)
+        c.update(worker='two', epoch=2, stale_denied=True, native_continuation_receipt='continuation')
+        d.update(worker='review', qualified=True, verdict='ACCEPT')
+        for item in (c,d,e,f):
+            item.update(digest='a'*64)
+        for item in (e,f):
+            item.update(destination=self.origin, message_id='receipt')
+        f.update(occurrences=1, independent=True, after_replay=True, stop_verified=True)
+
+    def test_killed_after_commit(self):
+        with tempfile.TemporaryDirectory() as path:
+            p = Process(target=interrupt, args=(path,))
+            p.start()
+            p.join(10)
+            self.assertEqual(p.exitcode,75)
+            db = database(path)
+            token = save(db, 'op', {'stage':'recorded'})
+            self.assertEqual(db.execute('select count(*) from persistence_journal').fetchone()[0],1)
+            self.assertEqual(restore(db,'op',token)['stage'],'recorded')
+            with self.assertRaises(ValueError):
+                save(db,'op',{'stage':'second'})
+            newer = save(db,'op',{'stage':'second'},token)
+            db.execute("update persistence_journal set payload='{}' where seq=1")
+            with self.assertRaises(ValueError):
+                restore(db,'op',newer)
+            db.close()
+
+    def test_inventory(self):
+        other = self.origin[:-1]+'2'
+        chats = inventory([self.chat,self.chat,dict(self.chat,conversation_id=other,
+                           private_url='https://chatgpt.com/c/'+other)],'test')
+        self.assertEqual(len(chats),2)
+        tasks = consolidate([self.task,dict(self.task,source=other)],chats)
+        self.assertEqual(len(tasks['a']['sources']),2)
+        for change in [dict(owner='another'),dict(next='changed')]:
+            with self.assertRaises(ValueError):
+                consolidate([self.task,dict(self.task,**change)],chats)
+        with self.assertRaises(ValueError):
+            inventory([self.chat],'other')
+        with self.assertRaises(ValueError):
+            inventory([dict(self.chat,private_url='https://example.org/')],'test')
+
+    def test_selector(self):
+        for deps in [['unknown'],['a']]:
+            with self.assertRaises(ValueError):
+                consolidate([dict(self.task,requires=deps)],{self.origin})
+        tasks = consolidate([dict(self.task,operation='b',requires=['a']),self.task],{self.origin})
+        self.assertEqual(next_inspection(tasks,[],set(),set()),'a')
+        self.assertEqual(next_inspection(tasks,[],{'a'},set()),'b')
+        self.assertIsNone(next_inspection(tasks,['pilot'],set(),set()))
+        self.assertIsNone(next_inspection(tasks,[],set(),{'a'}))
+        for change in (dict(paid_api=True),dict(paused=True),dict(owner_verified=False)):
+            self.assertIsNone(next_inspection(consolidate([dict(self.task,**change)],{self.origin}),[],set(),set()))
+
+    def test_forge_gates(self):
+        check = lambda events: pilot_holds('op','head',self.origin,events)
+        self.assertEqual(check(self.events),[])
+        self.assertEqual(check(self.events+self.events),[])
+        self.assertTrue(check(self.events[:-1]))
+        self.assertTrue(check(self.events+[dict(self.events[-2],id='repeat')]))
+        for index,change in [(0,dict(automatic=False)),(0,dict(native_activation_receipt=None)),
+            (1,dict(exit=0)),(2,dict(epoch=1)),(2,dict(worker='one')),(3,dict(worker='two')),
+            (3,dict(qualified=False)),(3,dict(verdict='HOLD')),(3,dict(digest='b'*64)),
+            (4,dict(destination='wrong')),(5,dict(revision='stale')),(5,dict(occurrences=2)),
+            (5,dict(stop_verified=False)),(5,dict(after_replay=False))]:
+            bad = list(self.events)
+            bad[index] = dict(bad[index],**change)
+            self.assertTrue(check(bad),change)

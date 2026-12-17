@@ -176,6 +176,7 @@ new_envelope() {
 }
 left_id="$(new_envelope)"
 right_id="$(new_envelope)"
+psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -c "UPDATE public.comind_workflow_cost_envelopes SET environment='development' WHERE id=$right_id;"
 (envelope_id="$left_id"; reserve_one 'shared-left' "${race_dir}/left.out") &
 pid_a=$!
 (envelope_id="$right_id"; reserve_one 'shared-right' "${race_dir}/right.out") &

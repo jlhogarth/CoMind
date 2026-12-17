@@ -23,6 +23,9 @@ BEGIN
     first_id := r.reservation_id;
     SELECT * INTO STRICT r FROM public.comind_reserve_paid_provider_cost(b,p,NULL,'review','b',6);
     IF r.approved THEN RAISE EXCEPTION 'cross-envelope overrun'; END IF;
+    UPDATE public.comind_workflow_cost_envelopes SET environment='development' WHERE id=b;
+    SELECT * INTO STRICT r FROM public.comind_reserve_paid_provider_cost(b,p,NULL,'review','b',6);
+    IF r.approved THEN RAISE EXCEPTION 'Development and Test split the cap'; END IF;
     SELECT * INTO STRICT r FROM public.comind_reserve_paid_provider_cost(a,p,NULL,'author','a',6);
     IF NOT r.idempotent OR r.reservation_id<>first_id THEN RAISE EXCEPTION 'replay'; END IF;
     PERFORM public.comind_finalize_paid_provider_cost(first_id,'shared-evt-a','shared-tel-a',NULL,'unknown_cost');

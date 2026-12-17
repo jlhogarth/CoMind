@@ -70,10 +70,10 @@ BEGIN
       AND idempotency_key = p_idempotency_key
     FOR UPDATE;
 
-    -- No new grants here. A single Test-wide row serializes every provider,
+    -- No new grants here. A single Development and Test row serializes every provider,
     -- agent, project and envelope. READ COMMITTED refreshes the snapshot
     -- AFTER the waiter gets the row. Fail closed at other isolation levels.
-    IF v_envelope.environment = 'test' THEN
+    IF v_envelope.environment IN ('development','test') THEN
         IF current_setting('transaction_isolation') <> 'read committed'
            OR pg_catalog.row_security_active('public.comind_cost_reservations'::regclass)
            OR pg_catalog.row_security_active('public.comind_usage_events'::regclass)
@@ -88,6 +88,7 @@ BEGIN
         IF NOT FOUND OR NOT v_policy.active OR v_policy.environment <> 'test'
            OR v_policy.period_type <> 'monthly' OR v_policy.project_id IS NOT NULL
            OR v_policy.agent_id IS NOT NULL OR v_policy.currency <> 'USD'
+           OR v_policy.hard_limit_amount > 10 OR v_policy.soft_limit_amount > 8
            OR v_policy.hard_limit_amount::text IN ('NaN','Infinity')
            OR v_policy.effective_from > v_now OR v_policy.effective_until <= v_now
            OR p_expires_at <= v_now THEN
@@ -115,7 +116,7 @@ BEGIN
                 FROM public.comind_cost_reservations
                 WHERE status IN ('active','reserved','stale','unknown_cost') GROUP BY envelope_id
             ) h ON h.envelope_id=e.id
-            WHERE e.environment='test'
+            WHERE e.environment IN ('development','test')
         )
         SELECT COALESCE(sum(spent+held),0),
                COALESCE(bool_or(currency <> 'USD' OR usage_bad OR holds_bad

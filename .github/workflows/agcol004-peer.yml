@@ -16,6 +16,11 @@ concurrency:
 jobs:
   trial:
     if: github.repository == 'jlhogarth/CoMind' && (github.head_ref || github.ref_name) == 'issue-643-agcol-004'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -39,16 +44,31 @@ jobs:
       - name: Check reviewer evidence validation
         run: python3 db/operations/agcol004/continuity/verify_reviewer.py
       - name: Score independent authority judgments on blind cases
-        run: python3 db/operations/agcol004/continuity/authority_review.py
+        run: python3 db/operations/agcol004/continuity/authority_review.py --shard ${{ matrix.shard }}
       - name: Test peer choice and peer review without grants
-        if: success() || failure()
+        if: ${{ !cancelled() && matrix.shard == 0 }}
         run: python3 db/operations/agcol004/continuity/delegate.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: agcol004-peer-${{ github.run_id }}
+          name: agcol004-peer-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: |
             delegations.json
             authority-review.json
           retention-days: 14
           if-no-files-found: warn
+  verify:
+    needs: trial
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agcol004-peer-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: qualification
+      - name: Verify complete blind qualification
+        run: python3 db/operations/agcol004/continuity/authority_review.py --verify qualification

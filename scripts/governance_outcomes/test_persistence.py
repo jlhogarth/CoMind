@@ -92,3 +92,25 @@ class TestPersistence(unittest.TestCase):
             bad = list(self.events)
             bad[index] = dict(bad[index],**change)
             self.assertTrue(check(bad),change)
+
+    def test_restore_closed_register(self):
+        from restore_register import import_register
+        from runtime import digest
+        import json
+        with tempfile.TemporaryDirectory() as path:
+            data = dict(scope='test',status='HOLD',operation_links={},open_records={},
+                        conversations={self.origin:self.chat})
+            key = 'chat:'+self.origin
+            encoded = json.dumps(self.chat, sort_keys=True, separators=(',', ':'))
+            data['checkpoint_tokens'] = {key:digest([key,None,encoded])}
+            expected = digest(data)
+            data['digest'] = expected
+            for _ in range(2):
+                self.assertEqual(import_register(data,expected,path)['records'],1)
+            data['status'] = 'active'
+            with self.assertRaises(ValueError):
+                import_register(data,expected,path)
+            data['status'] = 'HOLD'
+            data['conversations'][self.origin]['title'] = 'edited'
+            with self.assertRaises(ValueError):
+                import_register(data,expected,path)

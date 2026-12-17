@@ -38,7 +38,9 @@ export async function authenticate(req: Request, audience: string) {
       typeof exp !== "number" || !Number.isSafeInteger(exp) ||
       exp <= iat || exp - iat > 300
     ) throw new Error();
-    const lane = payload.workflow_ref === repository + "/.github/workflows/agcol004-forge-test.yml@" + ref ? "forge" : null
+    const workflows = {forge: "agcol004-forge-test.yml", proof: "agcol004-forge-review.yml"};
+    const lane = Object.entries(workflows).find(([, name]) =>
+      payload.workflow_ref === repository + "/.github/workflows/" + name + "@" + ref)?.[0];
     if(!lane || attempt!=="1" || payload.runner_environment!=="github-hosted" || payload.workflow_sha!==sha) throw new Error()
     return {runId,sha,lane};
   } catch {

@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { getBrowserSupabaseClient } from "@/lib/supabase/browser";
+import { BranchChat } from "./branch-chat";
 import { downloadConversation, readConversation, transcript, type Turn } from "@/lib/chist/saved-conversation";
 import { answerBranchQuestion, evidenceFromBranch, suggestedAcronyms } from "@/lib/chist/branch-answer";
 import styles from "../conversation.module.css";
@@ -312,6 +313,11 @@ export function CertifiedHistory() {
           </option>)}
         </select>
       </label>}
+      {process.env.NEXT_PUBLIC_CHIST_CHAT_TEST === "enabled" && !busy && token && detail.selectedBranch &&
+        <BranchChat key={JSON.stringify([subject.current,detail.importId,detail.conversationId,detail.selectedBranch,detail.topologyHash,detail.certifiedAt,detail.archiveHash,detail.sourceHash])}
+          token={token} source={{importId:detail.importId,conversationId:detail.conversationId,
+            selectedBranch:detail.selectedBranch,topologyHash:detail.topologyHash,sourceHash:detail.sourceHash,
+            archiveHash:detail.archiveHash,certifiedAt:detail.certifiedAt}}/>}
       {detail.selectedBranch && (!continuing || busy) &&
         <button type="button" disabled={busy} onClick={() => { setShowResults(false); setContinuing(true); }}>Continue from this branch</button>}
       {continuing && <div hidden={busy}>

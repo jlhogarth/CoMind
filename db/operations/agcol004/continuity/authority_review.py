@@ -6,7 +6,7 @@ import live
 import re
 from pathlib import Path
 
-from live import MODEL, REVIEW_CHECKS, request, review_drafts
+from live import REVIEW_MODEL, REVIEW_CHECKS, request, review_drafts
 
 RADAR = (
     "HOLD readiness. The 48 Test slots measure liveness only. After a lost acknowledgment, "
@@ -70,7 +70,7 @@ def evaluate(shard):
     cases = ordered_cases()
     if shard is not None:
         cases = cases[5 * shard:5 * (shard + 1)]
-    if request("pull", name=MODEL)["status"] != "success":
+    if request("pull", model=REVIEW_MODEL, name=REVIEW_MODEL)["status"] != "success":
         raise RuntimeError("model unavailable")
     report = []
     for case_id, expected, source, addition in cases:

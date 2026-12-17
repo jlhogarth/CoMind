@@ -15,7 +15,7 @@ jobs:
   pickup:
     if: (github.event.action != 'labeled' || github.event.label.name == 'foundry-test-forge-admission') && github.repository == 'jlhogarth/CoMind' && github.event.number == 645 && github.head_ref == 'issue-643-agcol-004' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
         with:

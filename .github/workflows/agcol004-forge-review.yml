@@ -14,7 +14,7 @@ jobs:
   qualify:
     if: (github.event.action != 'labeled' || github.event.label.name == 'foundry-test-forge-admission') && github.repository == 'jlhogarth/CoMind' && github.event.number == 645 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'issue-643-agcol-004'
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 22
     services:
       ollama:
         image: ollama/ollama:0.40.8
@@ -33,7 +33,9 @@ jobs:
         if: always()
         with:
           name: forge-qualification-${{ github.run_id }}-${{ github.run_attempt }}
-          path: forge-qualification.json
+          path: |
+            forge-qualification.json
+            forge-model.sha256
           if-no-files-found: error
           retention-days: 14
   review:
@@ -56,5 +58,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: forge-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: qualified
       - name: Independently review the exact recovered output
         run: python3 db/operations/agcol004/continuity/forge/review_private.py

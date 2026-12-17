@@ -43,7 +43,7 @@ def run(mode):
         return
     model_ready = False
     start = time.monotonic()
-    while time.monotonic() - start < (720 if mode == "recover" else 300):
+    while time.monotonic() - start < (720 if mode == "recover" else 1530):
         state = invoke("status")
         if state.get("done"):
             print("Existing output independently readable. No resubmission.")

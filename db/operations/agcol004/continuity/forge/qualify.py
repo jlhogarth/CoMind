@@ -3,8 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from review import CHECKS, review
-from live import MODEL, request
+from review import CHECKS, installed_digest, review
+from live import REVIEW_MODEL, request
 
 
 def evaluate(cases):
@@ -31,8 +31,9 @@ def evaluate(cases):
 
 
 if __name__ == "__main__":
-    if request("pull", name=MODEL)["status"] != "success":
+    if request("pull", model=REVIEW_MODEL, name=REVIEW_MODEL)["status"] != "success":
         raise RuntimeError("model unavailable")
+    Path("forge-model.sha256").write_text(installed_digest() + "\n")
     packet = Path(__file__).with_name("qualification_cases.json").read_bytes()
     if hashlib.sha256(packet).hexdigest() != "c782b57bbcf7ca1165cf42d716baa892cf9bacd3edaae8fe86758f662015f843":
         raise ValueError("independent qualification packet changed")

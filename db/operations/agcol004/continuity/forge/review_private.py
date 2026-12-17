@@ -3,14 +3,18 @@ import hashlib
 import time
 from urllib.error import HTTPError
 
-from review import review
-from live import MODEL, request
+from pathlib import Path
+
+from review import installed_digest, review
+from live import REVIEW_MODEL, request
 from worker import invoke
 
 
 def main():
-    if request("pull", name=MODEL)["status"] != "success":
+    if request("pull", model=REVIEW_MODEL, name=REVIEW_MODEL)["status"] != "success":
         raise RuntimeError("model unavailable")
+    if installed_digest() != Path("qualified/forge-model.sha256").read_text().strip():
+        raise ValueError("live reviewer differs from qualified reviewer")
     deadline = time.monotonic() + 20 * 60
     while time.monotonic() < deadline:
         try:

@@ -16,8 +16,6 @@ type Detail = Match & {
   certifiedAt: string;
   attachmentCount: number;
   topologyHash: string;
-  sourceHash: string;
-  archiveHash: string;
   branches: { id: string; active: boolean }[];
   selectedBranch: string | null;
   nodes: { nodeId: string; parentId: string | null; role: string | null; messageId: string | null; createdAt?: string | null; text: string }[];

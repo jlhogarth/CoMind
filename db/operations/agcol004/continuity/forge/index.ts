@@ -21,7 +21,7 @@ Deno.serve(async req => {
     if (identity.lane === "proof") {
       if (!["review_status","inspect","review"].includes(action)) return reply({},403);
       return await db.begin(async tx => {
-        const [grant] = await tx`select run_id from agcol004.forge_host_admission
+        const [grant] = await tx`select run_id,signed_ballot from agcol004.forge_host_admission
           where reviewer_run_id=${identity.runId} and revision=${identity.sha} and task_id=${task}
           and target=${target} and expires_at>clock_timestamp() and revoked_at is null for share`;
         if (action === "review_status") return reply({identity:"verified",task,admitted:!!grant});
@@ -39,7 +39,7 @@ Deno.serve(async req => {
         if (!input) return reply({wait:true});
         const [prior] = await tx`select digest,verdict,findings from agcol004.forge_review_receipt
           where task_id=${task} and reviewer_run=${identity.runId}`;
-        if (action === "inspect") return prior ? reply({recorded:true,digest:prior.digest,verdict:prior.verdict}) : reply(input);
+        if (action === "inspect") return prior ? reply({recorded:true,digest:prior.digest,verdict:prior.verdict}) : reply({...input,author:String(grant.run_id),ballot:grant.signed_ballot});
         const keys = ["authority","evidence","action","status"];
         const findings = payload.findings;
         if (payload.digest !== input.digest || !findings || typeof findings !== "object" ||

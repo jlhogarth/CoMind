@@ -14,53 +14,18 @@ jobs:
   qualify:
     if: (github.event.action != 'labeled' || github.event.label.name == 'foundry-test-forge-admission') && github.repository == 'jlhogarth/CoMind' && github.event.number == 645 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'issue-643-agcol-004'
     runs-on: ubuntu-latest
-    timeout-minutes: 22
-    services:
-      ollama:
-        image: ollama/ollama:0.40.8
-        env:
-          OLLAMA_NO_CLOUD: '1'
-        ports:
-          - 11434:11434
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Score all task-specific blind cases
-        run: python3 db/operations/agcol004/continuity/forge/qualify.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: forge-qualification-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            forge-qualification.json
-            forge-model.sha256
-          if-no-files-found: error
-          retention-days: 14
-  review:
-    if: contains(github.event.pull_request.labels.*.name, 'foundry-test-forge-admission')
-    needs: qualify
-    runs-on: ubuntu-latest
-    timeout-minutes: 26
+    timeout-minutes: 27
     permissions:
       contents: read
       id-token: write
-    services:
-      ollama:
-        image: ollama/ollama:0.40.8
-        env:
-          OLLAMA_NO_CLOUD: '1'
-        ports:
-          - 11434:11434
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: forge-qualification-${{ github.run_id }}-${{ github.run_attempt }}
-          path: qualified
-      - name: Independently review the exact recovered output
-        run: python3 db/operations/agcol004/continuity/forge/review_private.py
+      - name: Deny altered, stale and cross-run reviews
+        run: python3 db/operations/agcol004/continuity/forge/test_proof_signature.py
+      - name: Verify both frozen suites and authenticate PROOF
+        env:
+          LIVE_REVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'foundry-test-forge-admission') }}
+        run: python3 db/operations/agcol004/continuity/forge/proof_host.py

@@ -7,7 +7,8 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from http.client import RemoteDisconnected
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from live import Direct, MODEL, request
@@ -34,6 +35,19 @@ def invoke(action, **fields):
         return json.load(response)
 
 
+def recover_claim():
+    for attempt in range(3):
+        try:
+            return invoke("recover")
+        except HTTPError as error:
+            if error.code not in (502, 503, 504) or attempt == 2:
+                raise
+        except (TimeoutError, ConnectionError, RemoteDisconnected, URLError):
+            if attempt == 2:
+                raise
+        time.sleep(2 ** attempt)
+
+
 def run(mode):
     if mode == "standby":
         result = invoke("status")
@@ -53,7 +67,7 @@ def run(mode):
                 if request("pull", name=MODEL)["status"] != "success":
                     raise RuntimeError("model unavailable")
                 model_ready = True
-            row = invoke(mode)
+            row = recover_claim() if mode == "recover" else invoke(mode)
             if row.get("epoch"):
                 break
         time.sleep(15)

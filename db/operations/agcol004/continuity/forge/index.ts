@@ -80,6 +80,20 @@ Deno.serve(async req => {
       if (!scope) return reply({},403);
       const claiming = action === "interrupt" || action === "recover";
       if (claiming) {
+        // A lost response can follow a committed claim. Only this admitted run may resume its snapshot.
+        if (action === "recover") {
+          const [existing] = await tx`select l.fencing_epoch as epoch,l.lease_token as token,
+            snapshot.brief,snapshot.evidence as inbox
+            from agcol004.forge_recovery_input snapshot
+            join comind.cm_foundry_work_lease l using(task_id)
+            where snapshot.task_id=${task} and snapshot.author_run=${identity.runId}
+              and snapshot.epoch=2 and snapshot.output_digest is null
+              and l.state='leased' and l.fencing_epoch=snapshot.epoch and l.attempt_count=2
+              and l.worker_instance_id='agcol004_6bd538e50ff84a6ab7d31c4d1472b61b'
+              and l.lease_token is not null and l.lease_expires_at>clock_timestamp()
+            for share of l`;
+          if (existing) return reply({...existing,epoch:Number(existing.epoch)});
+        }
         const priorEpoch = action === "interrupt" ? 0 : 1;
         const [eligible] = await tx`select 1 from comind.cm_foundry_work_lease
           where task_id=${task} and fencing_epoch=${priorEpoch} and attempt_count=${priorEpoch}

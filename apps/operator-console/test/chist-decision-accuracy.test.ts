@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answerFromBranch } from "../src/lib/chist/branch-answer";
+import { answerBranchQuestion, answerFromBranch } from "../src/lib/chist/branch-answer";
 
 const owner = (nodeId: string, text: string, role = "user") => ({
   nodeId, messageId: "m-" + nodeId, role, text,
@@ -70,3 +70,69 @@ check("withdrawn old choice cannot reappear after replacement", [older, replacem
   owner("stop", "I revoke approval for a pilot.")], rollout, null);
 check("unresolved decision label", [owner("pending", "Decision: Undecided.")], ask, null);
 check("no longer approved", [older, owner("stop", "I no longer approve the staged rollout plan.")], rollout, null);
+
+const approvedRollout = owner("approved-rollout", "We approved the rollout.");
+const rolloutQuestion = "What did we decide about rollout?";
+for (const text of [
+  "I withdraw approval for the rollout because we do not know whether support is ready.",
+  "We revoke our approval of the rollout because support might be unavailable.",
+  "I no longer approve the rollout because we are unsure if support is ready.",
+]) {
+  check(text, [approvedRollout, owner("withdrawal", text)], rolloutQuestion, null);
+}
+for (const text of [
+  "If support is unavailable, I withdraw approval for the rollout.",
+  "I withdraw approval for the rollout unless support is ready because capacity might change.",
+  "I might withdraw approval for the rollout because support is unavailable.",
+  "I withdraw approval for the rollout because support might be unavailable?",
+]) {
+  check(text, [approvedRollout, owner("conditional", text)], rolloutQuestion, approvedRollout);
+}
+const us = owner("us", "We approved US deployment.");
+for (const id of ["EU", "UK", "AI", "S3"]) {
+  const selected = owner(id, `We rejected ${id} deployment.`);
+  check(`specific ${id}`, [selected, us], `What did we decide about ${id}?`, selected);
+  check(`mixed-case ${id} with shared noun`, [selected, us],
+    `What did we decide about ${id.toLowerCase()} deployment?`, selected);
+  check(`absent ${id}`, [us], `What did we decide about ${id} deployment?`, null);
+}
+check("generic short question words", [older, billing], "Do we have a decision on this?", billing);
+check("topic in rationale alone", [owner("us", "We approved US deployment because EU is pending.")],
+  "What did we decide about EU?", null);
+check("us as the audience of a generic question", [older, billing], "Tell us what we decided.", billing);
+check("US as the subject of a question", [us, billing], "Tell us what we decided about US.", us);
+
+const merge = owner("merge", "I approve the T3 merge of PR #134.");
+const laterMerge = owner("later-merge", "I approve the T3 merge of PR #135.");
+check("shared merge wording cannot substitute a different PR", [merge], "T3 merge of PR #135?", null);
+check("unseen long PR number abstains", [merge], "T3 merge of PR #99999?", null);
+check("exact PR survives a newer similar merge", [merge, laterMerge], "T3 merge of PR #134?", merge);
+check("number alone selects the exact decision", [merge, laterMerge], "#134?", merge);
+check("unrelated issue number cannot satisfy PR reference",
+  [owner("linked", "I approve the T3 merge of PR #134 for issue #135.")], "T3 merge of PR #135?", null);
+
+test("acronym questions use only this branch and never turn assistant definitions into decisions", () => {
+  const source = owner("definition", "**AIMS means Artificial Intelligence Management System.** More context.", "assistant");
+  const question = "In very brief- what does AIMS stand for?";
+  assert.deepEqual(answerBranchQuestion(question, [source]).definition?.sources, [
+    { nodeId: "definition", role: "assistant", excerpt: "Artificial Intelligence Management System" },
+  ]);
+  assert.deepEqual(answerBranchQuestion(question, [owner("other", "I approve the AIMS policy.")]).definition?.sources, []);
+  assert.equal(answerBranchQuestion("What did we approve about AIMS?", [source]).answer, null);
+});
+
+test("different explicit expansions retain both sources", () => {
+  const result = answerBranchQuestion("What does ABC mean?", [
+    owner("one", "Alpha Beta Charlie (ABC)"),
+    owner("two", "ABC stands for Another Branch Choice.", "assistant"),
+  ]);
+  assert.deepEqual(result.definition?.sources.map(source => source.nodeId), ["one", "two"]);
+});
+
+test("brief definition questions resolve the same source without displacing short decision topics", () => {
+  const source = owner("definition", "AIMS means Artificial Intelligence Management System.", "assistant");
+  for (const query of ["What is AIMS?", "AIMS?", "What’s AIMS?", "What does the acronym AIMS stand for in this policy?"]) {
+    assert.equal(answerBranchQuestion(query, [source]).definition?.sources[0].nodeId, source.nodeId);
+  }
+  assert.equal(answerBranchQuestion("EU?", [owner("eu", "We approved EU deployment.")]).answer?.decision.nodeId, "eu");
+});

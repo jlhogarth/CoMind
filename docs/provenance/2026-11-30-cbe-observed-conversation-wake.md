@@ -1,0 +1,24 @@
+# Observed exact-conversation wake approval
+
+Owners: #489 owns exact consumer ChatGPT proof. #491 and draft PR #577 own governed dispatch. #569 and PR #606 own the independent one-hour Temporal liveness trial. No change to that trial, production, existing hosted credentials, or live execution settings.
+
+Requested by Joseph November 29, 2026 Indiana time. T1 reversible implementation and isolated tests under L4A. Binding authenticated human decisions and enabling the live browser route are separate provider-side operations. Existing CLEAR and fencing remain required.
+
+## Detect, observe and approve
+
+1. Use existing AED semantic liveness. An exact active Work conversation binding and an unfinished, dependency-valid lane are required. Identify the last verified work-progress event, expected progress deadline, and the observation time. A thread's age, a heartbeat, an intentional wait, a named dependency block, or silence alone cannot establish a verified stall. Verify that the expected progress was not delivered and the lane lacks an active owner lease before presenting a candidate. Use a harmless isolated Test task for first acceptance and label an intentionally introduced interruption before the run.
+2. Present the exact authorized Test thread link privately, the stall evidence, the precise proposed bounded handoff, and a stable recovery operation ID. Wait for Joseph's affirmative decision in the observer conversation. An earlier general approval, chat inactivity, or an automatic CLEAR check is insufficient.
+3. Preserve the exact offered message digest and verified decision reference in the private RunBook authority. Use the current project/work binding and recovery event. Agree a send time that gives Joseph time to open the destination, and encode that as the approval effective time. Expiry must leave enough time for the attempt; past expiry, decline, or changed binding or payload requires a fresh decision. The dispatch controller must check fresh stall evidence and current CLEAR before obtaining the fenced lease. If the source progresses on its own, close the candidate without dispatch.
+4. Use the existing exact-origin worker and verify authority immediately before submit. Read back the posted marker on the current path, observe response start, and independently read back the exact response. A wake is confirmed by its response start; sustained semantic continuation requires a distinct evidence-linked work event. The controller releases ownership after its bounded handoff. Never infer that a browser post was delivered from a generic provider success.
+
+## Implemented guard
+
+The dispatch worker independently reads a current `approval` scoped to `cbe_observed_chatgpt_wake` from the existing RunBook authority view before claim, before browser construction, and immediately before submit. Approval is separate from the `cbe_chatgpt_return` CLEAR record. The approved row must have a recorded human Founder attribution, a source reference, the exact recovery event, effective and expiry times, and conditions `bindingEventId`, `externalConversationId`, `messageSha256`, and `clearanceId`. The digest is over the exact formatted message. Later denial/revocation, expiry, missing or mismatched approval, or changed binding fails closed. The existing event receipt and one-attempt claim protect against blind replay. An ambiguous send requires independent destination readback before any retry.
+
+The human-attribution fields are records, not cryptographic proof of a ChatGPT reply. The operator must independently verify the actual approval in this conversation and use an approved, isolated authority writer. This branch does not provision that writer or make a chat reply a database decision. A browser dry run cannot stand in for independent stall and recovery evidence.
+
+## Test and limits
+
+At the branch baseline `e1edcb3a38f28fb5b5dc3e4576c6f2e757a179b7`, TypeScript build and 23 focused CBE tests passed on the locally edited tree. The added tests prove missing observer approval causes zero claims and browser construction, and withdrawal after claim causes zero browser construction and records a blocked receipt with the lease finalized. These are dispatch guard tests using Test fixtures. No live founder approval, authenticated worker dispatch, or stalled conversation has been claimed. Earlier browser handoff evidence proves a reply in an isolated thread, which does not establish AED found a genuinely stalled task.
+
+Current dependencies: a fresh canonical stall observation and exact Test binding, authorized observer decision recording, current CLEAR and fenced claim, an authenticated invokable Test browser actuator, and independent receipt. Preserve full private thread data only in authorized stores. Rollback via branch revert. The extra cost is up to three indexed RunBook authority reads per authorized dispatch, without model activity as part of the check.

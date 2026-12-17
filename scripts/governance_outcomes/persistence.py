@@ -102,7 +102,7 @@ def pilot_holds(operation, revision, origin, events):
     first, stop, resume, review, delivery, read = rows
     holds = []
     if (not first.get('worker') or first.get('automatic') is not True
-            or first.get('epoch') != 1 or stop.get('epoch') != 1
+            or type(first.get('epoch')) is not int or first.get('epoch') != 1 or type(stop.get('epoch')) is not int or stop.get('epoch') != 1
             or stop.get('worker') != first['worker'] or stop.get('exit') != 75
             or not resume.get('worker') or resume['worker'] == first['worker']
             or resume.get('epoch') != 2 or resume.get('stale_denied') is not True):
@@ -118,7 +118,7 @@ def pilot_holds(operation, revision, origin, events):
         holds.append('independent review')
     if (delivery.get('destination') != origin or read.get('destination') != origin
             or not delivery.get('message_id') or delivery['message_id'] != read.get('message_id')
-            or read.get('occurrences') != 1 or read.get('independent') is not True
+            or type(read.get('occurrences')) is not int or read.get('occurrences') != 1 or read.get('independent') is not True
             or read.get('after_replay') is not True or read.get('stop_verified') is not True):
         holds.append('return and stop')
     return holds

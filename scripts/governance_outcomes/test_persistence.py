@@ -64,7 +64,7 @@ class TestPersistence(unittest.TestCase):
         with self.assertRaises(ValueError):
             inventory([self.chat],'other')
         with self.assertRaises(ValueError):
-            inventory([dict(self.chat,private_url='https://example.org/')],'test')
+            inventory([dict(self.chat,private_url='https://chatgpt.com/c/'+other)],'test')
 
     def test_selector(self):
         for deps in [['unknown'],['a']]:

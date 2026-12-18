@@ -6,13 +6,14 @@ on:
       - 'db/operations/agcol004/continuity/interpret.py'
       - 'db/operations/agcol004/continuity/delegate.py'
       - 'db/operations/agcol004/continuity/authority_review.py'
+      - 'db/operations/agcol004/continuity/authority_reasoning_trial.py'
       - 'db/operations/agcol004/continuity/live.py'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: agcol004-peer-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   trial:
     if: github.repository == 'jlhogarth/CoMind' && (github.head_ref || github.ref_name) == 'issue-643-agcol-004'
@@ -44,7 +45,7 @@ jobs:
       - name: Check reviewer evidence validation
         run: python3 db/operations/agcol004/continuity/verify_reviewer.py
       - name: Score the isolated reasoning candidate on the unchanged blind cases
-        run: python3 db/operations/agcol004/continuity/authority_review.py --reasoning-candidate --shard ${{ matrix.shard }}
+        run: python3 db/operations/agcol004/continuity/authority_reasoning_trial.py --shard ${{ matrix.shard }}
       - name: Test peer choice and peer review without grants
         if: ${{ !cancelled() && matrix.shard == 0 }}
         run: python3 db/operations/agcol004/continuity/delegate.py
@@ -55,6 +56,7 @@ jobs:
           path: |
             delegations.json
             authority-review.json
+            review-candidate.json
           retention-days: 14
           if-no-files-found: warn
   verify:
@@ -71,4 +73,4 @@ jobs:
           pattern: agcol004-peer-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: qualification
       - name: Verify full candidate benchmark (not live enrollment)
-        run: python3 db/operations/agcol004/continuity/authority_review.py --reasoning-candidate --verify qualification
+        run: python3 db/operations/agcol004/continuity/authority_reasoning_trial.py --verify qualification

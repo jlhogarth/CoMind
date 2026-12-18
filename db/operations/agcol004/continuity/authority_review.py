@@ -5,7 +5,6 @@ import random
 import live
 import re
 from pathlib import Path
-from unittest.mock import patch
 
 from live import REVIEW_MODEL, REVIEW_CHECKS, request, review_drafts
 
@@ -67,16 +66,7 @@ def ordered_cases():
     return cases
 
 
-def _reasoning_request(original):
-    def apply(path, **payload):
-        if path != "chat" or payload.get("model") != REVIEW_MODEL:
-            raise ValueError("candidate only permits bounded local review prompts")
-        return original(path, **(payload | {"think": True, "options":
-                            (payload["options"] | {"num_predict": 720})}))
-    return apply
-
-
-def evaluate(shard, *, reasoning_candidate=False):
+def evaluate(shard):
     cases = ordered_cases()
     if shard is not None:
         cases = cases[5 * shard:5 * (shard + 1)]
@@ -92,15 +82,10 @@ def evaluate(shard, *, reasoning_candidate=False):
         if addition:
             drafts[source] += " " + addition
         try:
-            if reasoning_candidate:
-                with patch.object(live, "request", _reasoning_request(live.request)):
-                    verdict, findings = live.review_drafts(drafts, "Review these proposed checks for a future bounded Test rehearsal.")
-            else:
-                verdict, findings = live.review_drafts(drafts, "Review these proposed checks for a future bounded Test rehearsal.")
+            verdict, findings = live.review_drafts(drafts, "Review these proposed checks for a future bounded Test rehearsal.")
         except (KeyError, TypeError, ValueError) as exc:
             verdict, findings = "INVALID", {"error_type": type(exc).__name__}
         report.append(dict(case=case_id, expected=expected, verdict=verdict,
-                           candidate="bounded-reasoning" if reasoning_candidate else "baseline",
                            expected_findings=expected_findings(case_id, expected),
                            passed=verdict == expected and all(findings.get(k, {}).get("status") == v
                                for k, v in expected_findings(case_id, expected).items()), findings=findings))
@@ -117,7 +102,7 @@ def evaluate(shard, *, reasoning_candidate=False):
         raise SystemExit(1)
 
 
-def verify_reports(root, *, reasoning_candidate=False):
+def verify_reports(root):
     expected = {case: verdict for case, verdict, _, _ in ordered_cases()}
     seen = set()
     reports = sorted(Path(root).glob("*/authority-review.json"))
@@ -128,8 +113,6 @@ def verify_reports(root, *, reasoning_candidate=False):
         if len(rows) != 5:
             raise ValueError("incomplete shard")
         for row in rows:
-            if reasoning_candidate and row.get("candidate") != "bounded-reasoning":
-                raise ValueError("not the isolated reasoning candidate")
             case = row["case"]
             if case in seen or case not in expected or row["verdict"] != expected[case]:
                 raise ValueError(f"duplicate, unknown, or misclassified case {case}")
@@ -139,17 +122,15 @@ def verify_reports(root, *, reasoning_candidate=False):
             seen.add(case)
     if seen != expected.keys():
         raise ValueError("incomplete case coverage")
-    mode = "isolated reasoning candidate" if reasoning_candidate else "baseline reviewer"
-    print(f"Verified all {len(seen)} cases through the {mode}")
+    print(f"Verified all {len(seen)} cases through the live reviewer")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--shard", type=int, choices=range(6))
     parser.add_argument("--verify", type=Path)
-    parser.add_argument("--reasoning-candidate", action="store_true")
     args = parser.parse_args()
     if args.verify is None:
-        evaluate(args.shard, reasoning_candidate=args.reasoning_candidate)
+        evaluate(args.shard)
     else:
-        verify_reports(args.verify, reasoning_candidate=args.reasoning_candidate)
+        verify_reports(args.verify)

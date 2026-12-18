@@ -1,0 +1,78 @@
+name: GCB-001 Test keyless Google Cloud probe
+on:
+  push:
+    branches: [issue-657-gcb-test-wif]
+    paths: ['.github/workflows/gcb-657-test-wif.yml']
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'jlhogarth/CoMind' && github.event_name == 'push' && github.ref == 'refs/heads/issue-657-gcb-test-wif'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      id-token: write
+    env:
+      GCB_CONFIG: ${{ vars.GCB_657_TEST_CONFIG }}
+    steps:
+      - name: Verify scoped federation without exposing credentials
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys, urllib.parse, urllib.request, urllib.error
+          def request(stage, url, token=None, body=None, form=False):
+              headers = {}
+              if token: headers['Authorization'] = 'Bearer ' + token
+              data = None
+              if body is not None:
+                  if form:
+                      headers['Content-Type'] = 'application/x-www-form-urlencoded'
+                      data = urllib.parse.urlencode(body).encode()
+                  else:
+                      headers['Content-Type'] = 'application/json'
+                      data = json.dumps(body).encode()
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=data), timeout=20) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as e:
+                  raise SystemExit(f'{stage}: HTTP {e.code}; no credentials logged') from None
+              except (urllib.error.URLError, TimeoutError):
+                  raise SystemExit(f'{stage}: transport failure') from None
+          cfg = json.loads(os.environ['GCB_CONFIG'])
+          pid, num, provider, sa = (cfg[k] for k in ('project_id','project_number','provider','service_account'))
+          if not re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]', pid) or not re.fullmatch(r'[0-9]+', num):
+              raise SystemExit('Invalid project configuration')
+          if provider != f'projects/{num}/locations/global/workloadIdentityPools/comind-gcb-test/providers/github-657' or sa != f'comind-gcb-probe@{pid}.iam.gserviceaccount.com':
+              raise SystemExit('Provider or dedicated probe account mismatch')
+          audience = 'https://iam.googleapis.com/' + provider
+          oidc_url = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+          oidc_url += ('&' if '?' in oidc_url else '?') + urllib.parse.urlencode({'audience': audience})
+          jwt = request('GitHub OIDC', oidc_url, os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN'])['value']
+          print('GITHUB_OIDC_OK', flush=True)
+          federated = request('Google STS', 'https://sts.googleapis.com/v1/token', body={
+              'audience': '//iam.googleapis.com/' + provider,
+              'grant_type': 'urn:ietf:params:oauth:grant-type:token-exchange',
+              'requested_token_type': 'urn:ietf:params:oauth:token-type:access_token',
+              'scope': 'https://www.googleapis.com/auth/cloud-platform',
+              'subject_token_type': 'urn:ietf:params:oauth:token-type:jwt',
+              'subject_token': jwt
+          }, form=True)['access_token']
+          print('GOOGLE_STS_OK', flush=True)
+          access = request('Google service account impersonation', f'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{sa}:generateAccessToken',
+              federated, {'scope':['https://www.googleapis.com/auth/cloud-platform'],'lifetime':'600s'})['accessToken']
+          print('GOOGLE_IMPERSONATION_OK', flush=True)
+          base = f'https://cloudresourcemanager.googleapis.com/v3/projects/{num}'
+          project = request('Google project read', base, access)
+          if project.get('projectId') != pid or project.get('name') != f'projects/{num}':
+              raise SystemExit('Wrong project')
+          print('PROJECT_READ_OK', flush=True)
+          policy = request('Google IAM policy read', base+':getIamPolicy', access, {'options':{'requestedPolicyVersion':3}})
+          if not isinstance(policy.get('etag'), str):
+              raise SystemExit('Invalid IAM policy readback')
+          print('IAM_READ_OK', flush=True)
+          wanted = ['resourcemanager.projects.get','resourcemanager.projects.getIamPolicy','resourcemanager.projects.setIamPolicy','iam.serviceAccounts.create','serviceusage.services.enable']
+          allowed = set(request('Google testIamPermissions', base+':testIamPermissions', access, {'permissions':wanted}).get('permissions',[]))
+          if allowed != set(wanted[:2]):
+              raise SystemExit('Unexpected permission set; fail closed')
+          print('PRIVILEGE_BOUNDARY_OK', flush=True)
+          print('GCB_001_READ_ONLY_BRIDGE_VERIFIED', flush=True)
+          PY

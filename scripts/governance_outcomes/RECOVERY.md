@@ -10,3 +10,9 @@ Scope is #646, private Development and Test. This is an offline projection for t
 6. next_inspection only selects one unpaid CI read for consideration. It cannot delegate or dispatch. An active lease, any unresolved pilot check or a per-operation hold blocks selection. Require fresh cost review with Joseph before any non-Foundry paid API work, even if a ledger or provider reports headroom. Keep the independent Test budget and release controls in effect.
 
 Rollback by discontinuing import and reverting these additions. Preserve prior receipts and active owner holds. Run the Python discovery suite in this directory to exercise interruption, duplicate and tamper handling.
+
+## FORGE to return outbox boundary
+
+`forge_relay.propose` is a read-only eligibility step, not a return transport. Supply the existing lane owners' independently authenticated readbacks for the exact Test authority, recovered output, qualified independent ACCEPT, bound original conversation, and outbox plus consumer state. Do not infer absence from a missing readback. An already confirmed return stays closed even if the grant is renewed. A pending or ambiguous return is held for reconciliation, not replayed.
+
+The proposal contains only task, origin, output digest and a stable task-and-origin return key. A changed digest cannot create a second key for the same task. Before wiring it to #491, verify the live enrollment and enforce the same key atomically at the existing outbox. Recover by re-reading canonical outbox and consumer receipts; never derive a new key for a retry. A real Test activation must use a fresh authorized assignment, separate reviewer and registered return identity, without replaying the completed FORGE pilot.

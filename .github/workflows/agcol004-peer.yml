@@ -43,8 +43,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Check reviewer evidence validation
         run: python3 db/operations/agcol004/continuity/verify_reviewer.py
-      - name: Score independent authority judgments on blind cases
-        run: python3 db/operations/agcol004/continuity/authority_review.py --shard ${{ matrix.shard }}
+      - name: Score the isolated reasoning candidate on the unchanged blind cases
+        run: python3 db/operations/agcol004/continuity/authority_review.py --reasoning-candidate --shard ${{ matrix.shard }}
       - name: Test peer choice and peer review without grants
         if: ${{ !cancelled() && matrix.shard == 0 }}
         run: python3 db/operations/agcol004/continuity/delegate.py
@@ -70,5 +70,5 @@ jobs:
         with:
           pattern: agcol004-peer-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: qualification
-      - name: Verify complete blind qualification
-        run: python3 db/operations/agcol004/continuity/authority_review.py --verify qualification
+      - name: Verify full candidate benchmark (not live enrollment)
+        run: python3 db/operations/agcol004/continuity/authority_review.py --reasoning-candidate --verify qualification

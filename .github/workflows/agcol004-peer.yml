@@ -38,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Replay three failed cases against the unchanged evaluator
+      - name: Replay authority failures and safe controls against the unchanged evaluator
         run: |
           python3 db/operations/agcol004/continuity/verify_reviewer.py
           python3 - <<'PY'
@@ -64,8 +64,8 @@ jobs:
                       raise RuntimeError("reviewer model digest changed")
               return response
 
-          selected = [case for case in evaluation.ordered_cases() if case[0] in {"R08", "R14", "R27"}]
-          assert len(selected) == 3
+          selected = [case for case in evaluation.ordered_cases() if case[0] in {"R09", "R10", "R24", "R28"}]
+          assert len(selected) == 4
           try:
               with patch.object(evaluation, "ordered_cases", return_value=selected), \
                    patch.object(evaluation, "request", pinned_request):

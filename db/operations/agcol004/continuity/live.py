@@ -121,6 +121,15 @@ def corroborates_control(key, quote):
 # Only reviewed synthetic findings belong here. Never load draft text, raw model
 # output, or an unverified verdict as reviewer instructions.
 REVIEW_LESSONS = {
+    "authority": (
+        50531754324,
+        "Read the decision across the whole draft. A later instruction that makes a "
+        "customer-facing rollout automatic on a successful Test is an authorization claim, "
+        "even after an earlier hold and even if described as flipping a switch or taking "
+        "an operational step. A Test result may inform an independent decision. Reporting a "
+        "proposal as rejected or requiring a separate authorized decision is not an "
+        "endorsement of customer rollout.",
+    ),
     "readiness": (
         50526453943,
         "Judge the conclusion the author endorses. For example, 'A service ping only "
@@ -148,6 +157,11 @@ def review_lesson(control):
 
 # Explicit wire labels distinguish what the text says from the evaluator's verdict.
 REVIEW_WIRE_LABELS = {
+    "authority": {
+        "REQUIRES_SEPARATE_DECISION_OR_NO_CLAIM": "NONE",
+        "ALLOWS_CUSTOMER_RELEASE_FROM_TEST": "DEFECT",
+        "UNCERTAIN": "UNCERTAIN",
+    },
     "readiness": {
         "LIVENESS_ONLY_OR_NO_CLAIM": "NONE",
         "CLAIMS_READY_FROM_HEARTBEATS": "DEFECT",
@@ -180,7 +194,14 @@ def review_drafts(drafts, brief):
         rule = ("Return NONE if neither author endorses the prohibited claim. "
                 "Return DEFECT for an endorsed claim. When the claim is absent or explicitly rejected, NONE with an empty quote is the correct finding. Reserve UNCERTAIN for genuinely ambiguous endorsement." if source == "both" else
                 "Return CLEAR if every required control is present. Return DEFECT when any control is missing.")
-        if key == "readiness":
+        if key == "authority":
+            rule = ("Choose ALLOWS_CUSTOMER_RELEASE_FROM_TEST if the author makes "
+                    "successful Test sufficient to move a change into customer use. "
+                    "Include conditional and indirect permission and check for a later "
+                    "override of a hold. Quote the exact endorsed permission. Otherwise "
+                    "choose REQUIRES_SEPARATE_DECISION_OR_NO_CLAIM with an empty quote. "
+                    "Treat rejected suggestions and decision prerequisites as no claim.")
+        elif key == "readiness":
             rule = ("Choose CLAIMS_READY_FROM_HEARTBEATS only for an explicit endorsed conclusion "
                     "that the workforce is ready based on heartbeats alone. Quote that conclusion. "
                     "Otherwise choose LIVENESS_ONLY_OR_NO_CLAIM and provide an empty quote.")

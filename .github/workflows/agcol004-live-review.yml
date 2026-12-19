@@ -1,0 +1,35 @@
+name: Foundry live review
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/agcol004-live-review.yml'
+      - 'db/operations/agcol004/continuity/live.py'
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  review:
+    if: github.repository == 'jlhogarth/CoMind' && github.head_ref == 'issue-643-agcol-004' && github.event.number == 645 && contains(github.event.pull_request.labels.*.name, 'foundry-test-live-admission')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      ollama:
+        image: ollama/ollama:0.40.8
+        env:
+          OLLAMA_NO_CLOUD: '1'
+          OLLAMA_NUM_PARALLEL: '1'
+        ports:
+          - 11434:11434
+        options: >-
+          --health-cmd "ollama list >/dev/null 2>&1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Private Test review
+        run: |
+          python3 db/operations/agcol004/continuity/live.py review

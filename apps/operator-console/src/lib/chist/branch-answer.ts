@@ -15,7 +15,7 @@ export type BranchAnswer = {
 // read_history delivers one authorized path in ancestor-to-leaf order.
 // These excerpts are conversational evidence. They cannot create or verify
 // a comind_pm.pm_decision_records entry or establish signing authority.
-const commitment = /^(?:(?:i|we) (?:approved?|decided|agreed|chose|selected|rejected|declined|settled on)|the (?:decision|choice) (?:is|was)|(?:final )?decision\s*:)\s+(.+)/i;
+const commitment = /^(?:(?:i|we) (?:approved?|decided|agreed|chose|selected|reject(?:ed)?|decline(?:d)?|settled on)|the (?:decision|choice) (?:is|was)|(?:final )?decision\s*:)\s+(.+)/i;
 const replacement = /^(?:i|we) replace (.+?) with (.+)/i;
 const withdrawal = /^(?:i|we) (?:(?:withdraw|revoke|rescind) (?:the |my |our )?(?:approval|decision)(?: for| of| to)?|no longer approve) (.+)/i;
 const unresolved = /^(?:(?:that )?(?:we |i )?(?:would|could|should consider|may)|tbd|undecided|unknown|pending|to be (?:decided|determined))\b/i;

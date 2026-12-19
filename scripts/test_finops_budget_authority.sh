@@ -165,9 +165,16 @@ psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -c "
 shared="${repository_root}/db/migrations/20261217_001_shared_test_monthly_admission.sql"
 psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -f "$shared" -f "$shared" \
   -f "${repository_root}/db/migrations/verify_20261217_001_shared_test_monthly_admission.sql"
+guard="${repository_root}/db/migrations/20261219_001_shared_monthly_admission_guards.sql"
+psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -f "$guard" -f "$guard" \
+  -f "${repository_root}/db/migrations/verify_20261219_001_shared_monthly_admission_guards.sql"
 psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -c "
-  INSERT INTO public.comind_budget_policies(policy_name,environment,period_type,soft_limit_amount,hard_limit_amount)
-  VALUES ('comind-shared-test-monthly-usd','test','monthly',8,10);"
+  INSERT INTO public.comind_budget_policies(
+    policy_name,environment,period_type,soft_limit_amount,hard_limit_amount,effective_from,effective_until)
+  VALUES ('comind-shared-test-monthly-usd','test','monthly',8,10,
+    date_trunc('month',now(),'America/Indiana/Indianapolis'),
+    (date_trunc('month',now() AT TIME ZONE 'America/Indiana/Indianapolis') + interval '1 month')
+      AT TIME ZONE 'America/Indiana/Indianapolis');"
 new_envelope() {
   psql "${DATABASE_URL}" -X -Atq -v ON_ERROR_STOP=1 -c "
     INSERT INTO public.comind_workflow_cost_envelopes(owner_agent_id,objective,environment,

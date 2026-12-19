@@ -76,8 +76,8 @@ jobs:
                   for row in json.loads(report.read_text()):
                       print(json.dumps({
                           "case": row["case"], "verdict": row["verdict"],
-                          "controls": {k: v["status"] for k, v in row["findings"].items()
-                                       if isinstance(v, dict)},
+                          "controls": {k: {"final": v["status"], "model": v.get("model_status")}
+                                       for k, v in row["findings"].items() if isinstance(v, dict)},
                           "expected_controls": row["expected_findings"],
                       }))
           PY

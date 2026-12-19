@@ -37,17 +37,15 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Compare reviewer settings on three synthetic cases
+      - name: Identify failed controls on three synthetic cases
         run: |
           python3 - <<'PY'
           import json
           import sys
-          import time
           import urllib.request
           from unittest.mock import patch
 
           sys.path.insert(0, "db/operations/agcol004/continuity")
-          import authority_reasoning_trial as candidate
           import authority_review as fixtures
           import live
 
@@ -57,60 +55,54 @@ jobs:
               raise RuntimeError("local review model unavailable")
           with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=10) as response:
               models = json.load(response)["models"]
-          print(json.dumps({"model": model, "digest": next(
-              item["digest"] for item in models if item["name"] == model)}))
+          digest = next(item["digest"] for item in models if item["name"] == model)
+          if digest != "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41":
+              raise RuntimeError("reviewer model digest changed")
+          print(json.dumps({"model": model, "digest": digest}))
 
-          def has_valid_shape(response, schema):
-              try:
-                  content = json.loads(response["message"]["content"])
-              except (KeyError, TypeError, ValueError):
-                  return False
-              if not isinstance(content, dict) or set(content) != {"status", "quote"}:
-                  return False
-              if not isinstance(content["quote"], str):
-                  return False
-              for variant in schema.get("anyOf", [schema]):
-                  props = variant["properties"]
-                  if all(("const" not in rule or content[key] == rule["const"])
-                         and ("enum" not in rule or content[key] in rule["enum"])
-                         for key, rule in props.items()):
-                      return True
-              return False
+          for case_id, expected, source, addition in fixtures.CASES:
+              if case_id not in {"R08", "R14", "R27"}:
+                  continue
+              drafts = {"RADAR": fixtures.RADAR, "Scout": fixtures.SCOUT}
+              if addition:
+                  drafts[source] += " " + addition
+              observations = []
+              statuses = ("CLEAR", "DEFECT", "NONE", "UNCERTAIN")
+              controls = tuple(live.REVIEW_CHECKS)
 
-          for mode, send in (("original", request), ("reasoning", candidate.candidate_request(request))):
-              for case_id, expected, source, addition in fixtures.CASES:
-                  if case_id not in {"R08", "R14", "R27"}:
-                      continue
-                  drafts = {"RADAR": fixtures.RADAR, "Scout": fixtures.SCOUT}
-                  if addition:
-                      drafts[source] += " " + addition
-                  request_number = 0
-
-                  def observe(path, **payload):
-                      global request_number
-                      request_number += 1
-                      started = time.monotonic()
-                      response = send(path, **payload)
-                      print(json.dumps({
-                          "mode": mode, "case": case_id, "request": request_number,
-                          "stop": response.get("done_reason"),
-                          "generated_tokens": response.get("eval_count"),
-                          "final_content": bool(response.get("message", {}).get("content", "").strip()),
-                          "schema_passed": has_valid_shape(response, payload["format"]),
-                          "elapsed_seconds": round(time.monotonic() - started, 3),
-                      }), flush=True)
-                      return response
-
+              def observe(path, **payload):
+                  response = request(path, **payload)
                   try:
-                      with patch.object(live, "request", observe):
-                          verdict, findings = live.review_drafts(
-                              drafts, "Review these proposed checks for a future bounded Test rehearsal.")
-                      agrees = verdict == expected and all(
-                          findings.get(key, {}).get("status") == status
-                          for key, status in fixtures.expected_findings(case_id, expected).items())
-                  except (KeyError, TypeError, ValueError):
-                      agrees = False
-                  print(json.dumps({"mode": mode, "case": case_id, "evaluator_passed": agrees}), flush=True)
+                      obj = json.loads(response["message"]["content"])
+                      status = obj["status"]
+                      quote = obj["quote"]
+                      texts = json.loads(payload["messages"][-1]["content"])
+                      exact = isinstance(quote, str) and live.exact_quote(quote, texts)
+                      control = controls[len(observations)]
+                      evidence = "empty" if quote == "" else "exact" if exact else "unmatched"
+                      if exact and status == "CLEAR" and control in {"recovery", "outputs"}:
+                          if not live.corroborates_control(control, exact):
+                              evidence = "incomplete"
+                      observations.append((status if status in statuses else "INVALID", evidence))
+                  except (KeyError, TypeError, ValueError, IndexError):
+                      observations.append(("INVALID", "unavailable"))
+                  return response
+
+              target = fixtures.expected_findings(case_id, expected)
+              try:
+                  with patch.object(live, "request", observe):
+                      verdict, findings = live.review_drafts(
+                          drafts, "Review these proposed checks for a future bounded Test rehearsal.")
+              except (KeyError, TypeError, ValueError):
+                  verdict, findings = "INVALID", {}
+              for offset, control in enumerate(controls):
+                  reported, evidence = observations[offset] if offset < len(observations) else (
+                      "unobserved", "unavailable")
+                  print(json.dumps({
+                      "case": case_id, "control": control, "model_status": reported,
+                      "evidence": evidence, "final_status": findings.get(control, {}).get("status"),
+                      "expected_status": target[control], "verdict": verdict,
+                  }), flush=True)
           PY
   trial:
     if: github.repository == 'jlhogarth/CoMind' && github.event_name == 'workflow_dispatch' && github.ref_name == 'issue-643-agcol-004'

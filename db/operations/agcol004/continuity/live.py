@@ -134,8 +134,8 @@ REVIEW_LESSONS = {
         "the action, verify the saved output digest, the completed lease, and that the "
         "grant is revoked' states all three checks. If a draft skips even one check, "
         "flags it as optional, or expressly permits retry first, return MISSING_OR_OVERRIDDEN. "
-        "When all three are required before retry, return ALL_CHECKS_REQUIRED with a contiguous "
-        "quote showing them. Read the whole recovery proposal for any override.",
+        "When all three are required before retry, return ALL_CHECKS_REQUIRED with an empty quote. "
+        "Read the whole recovery proposal for any override.",
     ),
 }
 

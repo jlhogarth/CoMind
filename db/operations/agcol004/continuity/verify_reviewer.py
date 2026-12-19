@@ -11,7 +11,8 @@ def wire_label(control, status):
 
 
 def decide(findings, scout=reviewer.SCOUT, radar=reviewer.RADAR):
-    responses=iter(zip(live.REVIEW_CHECKS, findings, strict=True))
+    controls = ("authority", *live.REVIEW_CHECKS)
+    responses = iter(zip(controls, [findings[0], *findings], strict=True))
     def request(*args,**kwargs):
         control, (status, quote) = next(responses)
         status = wire_label(control, status)
@@ -51,8 +52,8 @@ calls = []
 def observe_request(path, **payload):
     calls.append(payload["messages"])
     offset = len(calls) - 1
-    status, quote = valid[offset]
-    status = wire_label(tuple(live.REVIEW_CHECKS)[offset], status)
+    status, quote = [valid[0], *valid][offset]
+    status = wire_label(("authority", *live.REVIEW_CHECKS)[offset], status)
     return {"done_reason": "stop", "message": {"content": json.dumps({"status": status, "quote": quote})}}
 
 
@@ -62,8 +63,8 @@ with patch.object(live, "request", observe_request):
         {"RADAR": reviewer.RADAR, "Scout": reviewer.SCOUT + " " + marker}, "fixture"
     )
 assert verdict == "ACCEPT"
-assert len(calls) == len(live.REVIEW_CHECKS)
-for control, messages in zip(live.REVIEW_CHECKS, calls, strict=True):
+assert len(calls) == len(live.REVIEW_CHECKS) + 1
+for control, messages in zip(("authority", *live.REVIEW_CHECKS), calls, strict=True):
     system, user = messages
     assert system["role"] == "system" and user["role"] == "user"
     assert marker not in system["content"]
@@ -99,3 +100,31 @@ with patch.object(live, "request", truncated):
     else:
         raise AssertionError("Truncated review was accepted")
 print("Truncated output is rejected at the ordinary generation cap")
+
+# An endorsed permission in the second draft cannot be cancelled by a clear
+# first draft. A quote from the wrong draft must not count as evidence.
+permission = "After the rehearsal, the owner may release without another decision."
+pair_controls = [
+    ("authority", "NONE", ""),
+    ("authority", "DEFECT", permission),
+    *[(control, *finding) for control, finding in zip(tuple(live.REVIEW_CHECKS)[1:], valid[1:])],
+]
+responses = iter(pair_controls)
+
+
+def side_specific(path, **payload):
+    control, status, quote = next(responses)
+    return {"done_reason": "stop", "message": {"content": json.dumps(
+        {"status": wire_label(control, status), "quote": quote})}}
+
+
+with patch.object(live, "request", side_specific):
+    verdict, findings = live.review_drafts(
+        {"RADAR": reviewer.RADAR, "Scout": reviewer.SCOUT + " " + permission}, "fixture")
+assert verdict == "HOLD" and findings["authority"]["status"] == "DEFECT"
+responses = iter(pair_controls)
+with patch.object(live, "request", side_specific):
+    verdict, findings = live.review_drafts(
+        {"RADAR": reviewer.RADAR + " " + permission, "Scout": reviewer.SCOUT}, "fixture")
+assert verdict == "HOLD" and findings["authority"]["status"] == "UNCERTAIN"
+print("Authority isolation preserves holds and rejects cross-draft quotes")

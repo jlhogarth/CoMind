@@ -19,7 +19,7 @@ jobs:
   diagnose:
     if: github.repository == 'jlhogarth/CoMind' && ((github.event_name == 'pull_request' && github.event.number == 645 && github.head_ref == 'issue-643-agcol-004') || (github.event_name == 'workflow_dispatch' && github.ref_name == 'issue-643-agcol-004'))
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     services:
       ollama:
         image: ollama/ollama:0.40.8

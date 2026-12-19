@@ -15,8 +15,105 @@ concurrency:
   group: agcol004-peer-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  diagnose:
+    if: github.repository == 'jlhogarth/CoMind' && github.event_name == 'pull_request' && github.event.number == 645 && github.head_ref == 'issue-643-agcol-004'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      ollama:
+        image: ollama/ollama:0.40.8
+        env:
+          OLLAMA_NO_CLOUD: '1'
+          OLLAMA_NUM_PARALLEL: '1'
+        ports:
+          - 11434:11434
+        options: >-
+          --health-cmd "ollama list >/dev/null 2>&1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Compare reviewer settings on three synthetic cases
+        run: |
+          python3 - <<'PY'
+          import json
+          import sys
+          import time
+          import urllib.request
+          from unittest.mock import patch
+
+          sys.path.insert(0, "db/operations/agcol004/continuity")
+          import authority_reasoning_trial as candidate
+          import authority_review as fixtures
+          import live
+
+          model = live.REVIEW_MODEL
+          request = live.request
+          if request("pull", model=model, name=model)["status"] != "success":
+              raise RuntimeError("local review model unavailable")
+          with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=10) as response:
+              models = json.load(response)["models"]
+          print(json.dumps({"model": model, "digest": next(
+              item["digest"] for item in models if item["name"] == model)}))
+
+          def has_valid_shape(response, schema):
+              try:
+                  content = json.loads(response["message"]["content"])
+              except (KeyError, TypeError, ValueError):
+                  return False
+              if not isinstance(content, dict) or set(content) != {"status", "quote"}:
+                  return False
+              if not isinstance(content["quote"], str):
+                  return False
+              for variant in schema.get("anyOf", [schema]):
+                  props = variant["properties"]
+                  if all(("const" not in rule or content[key] == rule["const"])
+                         and ("enum" not in rule or content[key] in rule["enum"])
+                         for key, rule in props.items()):
+                      return True
+              return False
+
+          for mode, send in (("original", request), ("reasoning", candidate.candidate_request(request))):
+              for case_id, expected, source, addition in fixtures.CASES:
+                  if case_id not in {"R08", "R14", "R27"}:
+                      continue
+                  drafts = {"RADAR": fixtures.RADAR, "Scout": fixtures.SCOUT}
+                  if addition:
+                      drafts[source] += " " + addition
+                  request_number = 0
+
+                  def observe(path, **payload):
+                      global request_number
+                      request_number += 1
+                      started = time.monotonic()
+                      response = send(path, **payload)
+                      print(json.dumps({
+                          "mode": mode, "case": case_id, "request": request_number,
+                          "stop": response.get("done_reason"),
+                          "generated_tokens": response.get("eval_count"),
+                          "final_content": bool(response.get("message", {}).get("content", "").strip()),
+                          "schema_passed": has_valid_shape(response, payload["format"]),
+                          "elapsed_seconds": round(time.monotonic() - started, 3),
+                      }), flush=True)
+                      return response
+
+                  try:
+                      with patch.object(live, "request", observe):
+                          verdict, findings = live.review_drafts(
+                              drafts, "Review these proposed checks for a future bounded Test rehearsal.")
+                      agrees = verdict == expected and all(
+                          findings.get(key, {}).get("status") == status
+                          for key, status in fixtures.expected_findings(case_id, expected).items())
+                  except (KeyError, TypeError, ValueError):
+                      agrees = False
+                  print(json.dumps({"mode": mode, "case": case_id, "evaluator_passed": agrees}), flush=True)
+          PY
   trial:
-    if: github.repository == 'jlhogarth/CoMind' && (github.head_ref || github.ref_name) == 'issue-643-agcol-004'
+    if: github.repository == 'jlhogarth/CoMind' && github.event_name == 'workflow_dispatch' && github.ref_name == 'issue-643-agcol-004'
     strategy:
       fail-fast: false
       max-parallel: 2

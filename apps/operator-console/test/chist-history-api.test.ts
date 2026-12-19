@@ -29,3 +29,31 @@ test("certified history rejects different origins, missing authorization and Pro
     });
   }
 });
+
+test("each preview rejects a database login intended for the other branch", async () => {
+  const { readCertifiedHistory } = await import("../src/lib/chist/server");
+  const configuration = {
+    NEXT_PUBLIC_CHIST_CONSOLE_TEST: "enabled",
+    NEXT_PUBLIC_SUPABASE_URL: "https://sbgfuanxiqepcoboxzcl.supabase.co",
+    VERCEL_ENV: "preview",
+    VERCEL_GIT_COMMIT_REF: "issue-627-chist-branch-continuation",
+    CHIST_TEST_DATABASE_URL: "postgresql://comind_chist_console_test_login:fixture@db.sbgfuanxiqepcoboxzcl.supabase.co:5432/postgres",
+    CHIST_TEST_DATABASE_CA: "-----BEGIN CERTIFICATE-----",
+  };
+  const prior = Object.keys(configuration).map(name => [name, process.env[name]] as const);
+  try {
+    Object.assign(process.env, configuration);
+    const intent = { search: "", conversation: null, branch: null };
+    await assert.rejects(readCertifiedHistory("fixture", intent), /Invalid certified history Test binding/);
+    process.env.VERCEL_GIT_COMMIT_REF = "issue-619-chist-certified-history-console";
+    process.env.CHIST_TEST_DATABASE_URL = configuration.CHIST_TEST_DATABASE_URL.replace(
+      "comind_chist_console_test_login", "comind_chist_c02_test_login",
+    );
+    await assert.rejects(readCertifiedHistory("fixture", intent), /Invalid certified history Test binding/);
+  } finally {
+    for (const [name, value] of prior) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});

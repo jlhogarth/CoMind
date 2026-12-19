@@ -54,3 +54,57 @@
 .historyMessages p {
   white-space: pre-wrap;
 }
+
+.historyTitle,
+.branchTurn,
+.historyDetail h3 {
+  scroll-margin-top: 1rem;
+}
+
+.branchTurn {
+  margin-block: 1rem;
+  padding: 1rem;
+  background: #0c2329;
+  border: 1px solid #315064;
+  border-radius: 12px;
+}
+
+.branchTurn h4 {
+  margin: 0.25rem 0 1rem;
+  white-space: pre-wrap;
+}
+
+.branchTurn blockquote {
+  margin-inline: 0;
+  border-inline-start: 3px solid currentColor;
+  padding-inline-start: 0.8rem;
+}
+
+.archiveLabel {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.75rem;
+  margin-top: 1rem;
+  background: #071419;
+  border-bottom: 1px solid #24434a;
+}
+
+.historyMessages li {
+  scroll-margin-top: 6rem;
+}
+
+.historyMessages time {
+  font-size: 0.875rem;
+}
+
+.testTurnComposer input {
+  min-width: 0;
+  font-size: 1rem;
+  min-height: 44px;
+}

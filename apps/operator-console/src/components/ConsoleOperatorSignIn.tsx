@@ -10,7 +10,8 @@ export function ConsoleOperatorSignIn() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const pathname = usePathname();
-  const testProject = pathname !== "/conversations" && !pathname.startsWith("/conversations/test/") &&
+  const testProject = pathname !== "/conversations" && pathname !== "/conversations/history" &&
+    !pathname.startsWith("/conversations/test/") &&
     process.env.NEXT_PUBLIC_SUPABASE_URL === "https://sbgfuanxiqepcoboxzcl.supabase.co";
 
   useEffect(() => {

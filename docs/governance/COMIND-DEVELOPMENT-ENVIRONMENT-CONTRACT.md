@@ -1,7 +1,7 @@
 # CoMind Development Environment Contract
 
-**Version:** 1.6
-**Effective:** November 29, 2026
+**Version:** 1.7
+**Effective:** December 11, 2026 (Indiana)
 **Status:** Standing Founder-Assistant Development Operating Agreement  
 **Canonical source:** `jlhogarth/CoMind/docs/governance/COMIND-DEVELOPMENT-ENVIRONMENT-CONTRACT.md`  
 **Google Drive mirror:** https://docs.google.com/document/d/1L8PkOMdPg2sopn9kx7RLmZlJRxrNLUtI2g57GgH5mKg/edit  
@@ -71,6 +71,12 @@ When a change alters the economic model of an existing workload, the lane must a
 If the required consequence information is unknown and the uncertainty could materially change the decision, the lane must investigate rather than assume. If the information cannot be obtained through available governed sources, the uncertainty itself becomes part of the decision and must be surfaced before the consequential change proceeds.
 
 The Forward Impact Gate is complementary to, not a replacement for, existing Production, financial, security, legal, licensing, privacy, governance, credential, publication, and human-authorization gates. Passing this review does not itself authorize a change that otherwise requires explicit approval.
+
+## GOV-DEV-017: Prerequisite verification and parallel preparation
+
+Before **any** development action, verify every prerequisite that action depends on. This applies to planning inputs, provisioning, implementation, integration, testing, recovery and handoff in all current and future CoMind Development/Test lanes. The [standing Application Development Contract amendment](GOV-DEV-017-PREREQUISITE-READINESS.md) is incorporated here in full.
+
+At intake, work backward from acceptance. Whenever a need appears, immediately locate and reuse the existing object or start authorized creation once its own prerequisites pass. Prepare independent objects concurrently wherever safe. Serialize true dependencies and conflicting writes. Verify the result at the intended entry point before releasing dependent work. Recheck after changes or expiry. Block only affected work and keep every safe independent path moving. This rule grants no new authority.
 
 ## Development Operating Mode
 
@@ -310,6 +316,8 @@ Version 1.5 incorporates Joseph's explicit November 22, 2026 authorization for G
 
 Version 1.6 incorporates Joseph's explicit November 29, 2026 request for durable approval interruption recovery. It preserves existing L4A authority across expired prompts, requires provider readback and duplicate-safe bounded retries, and keeps independent authorized work moving without weakening platform or human stop boundaries. Implementation status and remaining bindings are tracked in issue #596.
 
+Version 1.7 incorporates Joseph's December 11, 2026 directive as GOV-DEV-017. Verify every prerequisite before dependent work and prepare independent objects at discovery.
+
 ---
 
-End of CoMind Development Environment Contract v1.6.
+End of CoMind Development Environment Contract v1.7.

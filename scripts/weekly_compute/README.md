@@ -1,0 +1,9 @@
+# Weekly compute report (Test, #654)
+
+GitHub runs the workflow Friday at 08:17 Indianapolis, on manual main dispatch, and after a main change to these files. PRs run synthetic tests only. The run creation date determines the most recent Friday UTC cutoff even on retry. This preserves an immutable first snapshot per cutoff. A late billing correction needs a separate reconciliation. No new software install, paid inference, or production writes.
+
+The runner requires the existing Test session URL, a pinned CA and PostgreSQL client. It reads the CINT/COMIND paid API register plus Actions metadata. Optional organization access uses a separately authorized COMIND_FINOPS_OPENAI_ADMIN_KEY secret with COMIND_FINOPS_PROJECT_IDS (comma-separated confirmed OpenAI project IDs, no spaces). Leave both unset unless approved. A project inference key is unsuitable. Incomplete buckets, API failures or unmapped rows suppress that source. Only USD organization costs and completions usage are supported. Other usage and untagged projects may be missing. Reconcile via the provider dashboard. The 30% signal is a reporting heuristic, never a spending decision.
+
+The private consumer reads comind.cm_journal_entry by finops-weekly and cutoff tags. No private summary in public Actions. For missing receipts inspect the workflow and Test binding, then rerun the original run. A write followed by lost acknowledgment reuses the same UUID. A missing or unsafe private destination must fail. Disable Weekly compute report to stop. Keep historical records. No independent notification is sent by the Python process.
+
+Run python3 -B -m unittest discover -s scripts/weekly_compute and node --test server/test/live-recovery-registry.test.mjs. Verify one private row after actual unattended pickup, reader acknowledgment, repeat without duplication, and stop before promoting recovery status.

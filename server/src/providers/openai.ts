@@ -499,18 +499,6 @@ export class OpenAIAssistantProvider implements AssistantProvider {
   }
 }
 
-export function createOpenAIAssistantProvider(
-  apiKey: string,
-  options: OpenAIAssistantProviderOptions
-): OpenAIAssistantProvider {
-  const client = new OpenAI(openAIClientOptions(apiKey, options));
-  return new OpenAIAssistantProvider(
-    client.responses as unknown as OpenAIResponsesClient,
-    options,
-    true
-  );
-}
-
 export function createOpenAIInputTokenCounter(
   apiKey: string,
   options: OpenAIAssistantProviderOptions

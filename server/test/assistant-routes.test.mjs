@@ -140,6 +140,42 @@ test('assistant generation returns 503 when no provider is configured', async ()
   });
 });
 
+test('assistant commits settlement intents for atomic root and quality-pass receipts', async () => {
+  const draftId = '10101010-1010-4010-8010-101010101010';
+  const verifierId = '20202020-2020-4020-8020-202020202020';
+  const pass = (role, execution_id) => ({
+    role,
+    governed_execution: { atomic_test_admission: true, paid_execution: { execution_id } },
+  });
+  const root = pass('root', draftId);
+  const qualityGate = {
+    ...root,
+    quality_gate: {
+      passes: [pass('draft', draftId), pass('verifier', verifierId), { role: 'final' }],
+    },
+  };
+  const legacy = { governed_execution: { paid_execution: { execution_id: draftId } } };
+  for (const [metadata, expected] of [[root, [draftId]], [qualityGate, [draftId, verifierId]], [legacy, []]]) {
+    const calls = [];
+    await withApp({
+      query: createFastPathQuery({ calls }),
+      assistantProvider: {
+        name: 'test-provider',
+        async generateResponse() { return { content: 'Synthetic answer', metadata }; },
+      },
+    }, async (app) => {
+      const response = await app.inject({
+        method: 'POST', url: `/api/conversations/${conversationId}/assistant-response`,
+      });
+      assert.equal(response.statusCode, 201);
+    });
+    const completion = calls.find(call => call.text.includes("SET status='completed'"));
+    assert.ok(completion);
+    assert.equal(completion.text.includes('cm_ncap_enqueue_test_settlement('), expected.length > 0);
+    assert.deepEqual(completion.params[6] ?? [], expected);
+  }
+});
+
 test('assistant generation uses a durable claim, preserves metadata, and exposes phase timing', async () => {
   const calls = [];
   const providerCalls = [];

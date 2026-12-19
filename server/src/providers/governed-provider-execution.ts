@@ -55,6 +55,12 @@ export interface GovernedProviderBudgetAuthority {
   ): Promise<GovernedProviderReservation>;
 }
 
+// The funding source must be checked before even the provider token-count API is used.
+// This preflight is not a grant reservation; the later FinOps reservation remains mandatory.
+export interface GovernedProviderFundingPreflight {
+  checkFunding(envelope: ProviderExecutionEnvelope<object>): Promise<void>;
+}
+
 export interface GovernedPaidExecutionAdmission {
   readonly execution_id: string;
   readonly execution_status: string;
@@ -96,6 +102,24 @@ export interface GovernedPaidExecutionLedger {
   ): Promise<GovernedPaidExecutionAdmission>;
 }
 
+// A Test-only implementation must make FinOps reserve + paid admission one
+// database transaction, and fence dispatch against a current scope epoch.
+export interface GovernedProviderAtomicAdmission {
+  admit(request: {
+    envelope: ProviderExecutionEnvelope<object>;
+    operation_name: string;
+    input_token_preflight: ProviderInputTokenPreflight;
+    exposure_quote: ProviderExposureQuote;
+    requested_tool_calls: number;
+  }): Promise<{
+    execution_id: string;
+    reservation_id: string;
+    epoch: number;
+  }>;
+  claimDispatch(executionId: string, epoch: number): Promise<boolean>;
+  markUncertain(executionId: string): Promise<void>;
+}
+
 export interface GovernedProviderExecutionReceipt<
   TQuote extends ProviderExposureQuote = ProviderExposureQuote,
 > {
@@ -106,6 +130,7 @@ export interface GovernedProviderExecutionReceipt<
   readonly envelope_fingerprint: string;
   readonly input_token_preflight: ProviderInputTokenPreflight;
   readonly exposure_quote: TQuote;
+  readonly atomic_test_admission?: true;
   readonly reservation: {
     readonly reservation_id: string;
     readonly idempotency_key: string;
@@ -136,7 +161,9 @@ export interface GovernedProviderExecutionInput<
   readonly rulebook: RequiredRulebookExecutionPreflight;
   readonly inputTokenCounter: ProviderInputTokenCounter<TRequest>;
   readonly exposureQuoter: ProviderExposureQuoter<TRequest, TQuote>;
-  readonly budgetAuthority: GovernedProviderBudgetAuthority;
+  readonly budgetAuthority?: GovernedProviderBudgetAuthority;
+  readonly atomicAdmission?: GovernedProviderAtomicAdmission;
+  readonly fundingPreflight?: GovernedProviderFundingPreflight;
   readonly paidExecutionLedger?: GovernedPaidExecutionLedger;
   readonly requestedToolCalls?: number;
   readonly operationName: string;
@@ -261,7 +288,8 @@ function frozenReceipt<TQuote extends ProviderExposureQuote>(
     reservation_id: string;
     reservation_status: string;
   },
-  paidExecution?: GovernedPaidExecutionAdmission
+  paidExecution: GovernedPaidExecutionAdmission | undefined,
+  atomicTestAdmission: boolean
 ): GovernedProviderExecutionReceipt<TQuote> {
   return Object.freeze({
     schema_version: 1 as const,
@@ -271,6 +299,7 @@ function frozenReceipt<TQuote extends ProviderExposureQuote>(
     envelope_fingerprint: envelope.fingerprint,
     input_token_preflight: preflight,
     exposure_quote: quote,
+    ...(atomicTestAdmission ? { atomic_test_admission: true as const } : {}),
     reservation: Object.freeze({
       reservation_id: reservation.reservation_id,
       idempotency_key: idempotencyKey,
@@ -308,6 +337,12 @@ export async function executeGovernedProviderExecution<
   await runRequiredRulebookExecutionPreflight(input.rulebook);
   assertProviderExecutionEnvelopeIntegrity(envelope);
 
+  if (input.atomicAdmission && !input.fundingPreflight) {
+    throw new Error('Atomic Test admission requires a current funding preflight');
+  }
+  await input.fundingPreflight?.checkFunding(envelope);
+  assertProviderExecutionEnvelopeIntegrity(envelope);
+
   const preflight = await preflightProviderInputTokens(envelope, input.inputTokenCounter);
   assertProviderInputTokenPreflight(envelope, preflight);
 
@@ -325,13 +360,46 @@ export async function executeGovernedProviderExecution<
     currency: quote.currency,
   });
 
-  const reservation = await input.budgetAuthority.reserveProviderExecution(reservationRequest);
+  if (!input.atomicAdmission && !input.budgetAuthority) {
+    throw new Error('Governed execution requires a financial admission authority');
+  }
+  if (input.atomicAdmission && input.paidExecutionLedger) {
+    throw new Error('Atomic admission cannot be combined with a separate paid-execution ledger');
+  }
+  const atomic = input.atomicAdmission
+    ? await input.atomicAdmission.admit({
+        envelope,
+        operation_name: input.operationName,
+        input_token_preflight: preflight,
+        exposure_quote: quote,
+        requested_tool_calls: requestedToolCalls,
+      })
+    : undefined;
+  if (atomic && (!Number.isSafeInteger(atomic.epoch) || atomic.epoch < 0 ||
+      typeof atomic.execution_id !== 'string' || atomic.execution_id.length === 0)) {
+    throw new Error('Atomic Test admission returned malformed execution identity or epoch');
+  }
+  const reservation = atomic
+    ? {
+        reservation_id: atomic.reservation_id,
+        approved: true,
+        reservation_status: 'reserved',
+        decision_reason: 'atomic_test_admission',
+        idempotent: false,
+      }
+    : await input.budgetAuthority!.reserveProviderExecution(reservationRequest);
   assertProviderExecutionEnvelopeIntegrity(envelope);
   assertProviderInputTokenPreflight(envelope, preflight);
   assertReservation(reservation);
 
   let paidExecution: GovernedPaidExecutionAdmission | undefined;
-  if (input.paidExecutionLedger) {
+  if (atomic) {
+    paidExecution = assertPaidExecutionAdmission({
+      execution_id: atomic.execution_id,
+      execution_status: 'running',
+      idempotent: false,
+    });
+  } else if (input.paidExecutionLedger) {
     paidExecution = assertPaidExecutionAdmission(
       await input.paidExecutionLedger.admitProviderExecution({
         envelope,
@@ -355,14 +423,35 @@ export async function executeGovernedProviderExecution<
     quote,
     idempotencyKey,
     reservation,
-    paidExecution
+    paidExecution,
+    atomic !== undefined
   );
 
   assertProviderExecutionEnvelopeIntegrity(envelope);
+  if (atomic) {
+    // Admission can precede dispatch by a provider count, quote and database round trip.
+    // A changed funding source must stop the call even after a durable reservation.
+    await input.fundingPreflight!.checkFunding(envelope);
+    assertProviderExecutionEnvelopeIntegrity(envelope);
+    if (!(await input.atomicAdmission!.claimDispatch(atomic.execution_id, atomic.epoch))) {
+      throw new Error('Test execution dispatch was fenced by pause, expiry, or a stale reservation');
+    }
+  }
   try {
     const response = await input.execute(envelope);
     return Object.freeze({ response, receipt });
   } catch (providerError) {
+    if (atomic) {
+      try {
+        await input.atomicAdmission!.markUncertain(atomic.execution_id);
+      } catch (uncertainError) {
+        throw new AggregateError(
+          [providerError, uncertainError],
+          'Provider outcome is unknown and durable uncertain-exposure recording failed'
+        );
+      }
+      throw providerError;
+    }
     if (paidExecution && input.paidExecutionLedger) {
       try {
         await input.paidExecutionLedger.recordProviderExecutionFailure({

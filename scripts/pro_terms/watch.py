@@ -1,0 +1,224 @@
+"""Weekly Pro policy comparison. Only the publisher receives issue-write access."""
+import argparse
+import difflib
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.parse import urlparse
+
+ARTICLES = {
+    "pro": "9793128-about-chatgpt-pro-tiers",
+    "codex": "11369540-using-codex-with-your-chatgpt-plan",
+    "shared": "20001625-understanding-chatgpt-and-codex-usage-limits",
+    "banked": "20001498-how-resets-work-in-codex",
+    "paid": "20001507-paid-weekly-work-and-codex-rate-limit-resets",
+    "api": "20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions",
+}
+ROOT = "https://help.openai.com/en/articles/"
+ISSUE = 634
+MARK = "<!-- pro-terms-state:v1 "
+OTHER = re.compile(r"\b(plus|business|enterprise|edu|go plan|free tier)\b", re.I)
+PRO = re.compile(r"\bpro\b", re.I)
+
+
+class Article(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.active = False
+        self.hidden = 0
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "h1":
+            self.active = True
+        if tag in ("script", "style", "svg"):
+            self.hidden += 1
+        if tag in ("p", "li", "tr", "div", "br", "h1", "h2", "h3", "h4"):
+            self.parts.append("\n")
+        if tag in ("td", "th"):
+            self.parts.append(" | ")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "svg"):
+            self.hidden = max(0, self.hidden - 1)
+        if tag in ("p", "li", "tr", "div", "h1", "h2", "h3", "h4"):
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self.active and not self.hidden:
+            self.parts.append(data)
+
+
+def snapshot():
+    result = {}
+    for key, slug in ARTICLES.items():
+        url = ROOT + slug
+        req = Request(url, headers={"User-Agent": "CoMind-Pro-Terms-Watch/1.0"})
+        with urlopen(req, timeout=30) as response:
+            if urlparse(response.url).hostname != "help.openai.com":
+                raise ValueError("Unexpected article host")
+            html = response.read(3_000_001)
+        if len(html) > 3_000_000:
+            raise ValueError("Article size exceeded")
+        page = Article()
+        page.feed(html.decode())
+        body = "".join(page.parts).split("Was this article helpful?")[0]
+        lines = [" ".join(line.split()) for line in body.splitlines()]
+        lines = [line for line in lines if line and not re.match(r"^Updated\b", line, re.I)]
+        if len(" ".join(lines)) < 500 or not any(re.search(r"\b(Codex|API credits)\b", l, re.I) for l in lines):
+            raise ValueError(f"Official article unavailable or incomplete: {url}")
+        result[key] = lines
+    return result
+
+
+def hunks(old, new):
+    for group in difflib.SequenceMatcher(None, old, new, autojunk=False).get_grouped_opcodes(2):
+        before, after, changed = [], [], []
+        for op, a, b, c, d in group:
+            before.extend(old[a:b])
+            after.extend(new[c:d])
+            if op != "equal":
+                changed.extend(old[a:b] + new[c:d])
+        if all(OTHER.search(line) and not PRO.search(line) for line in changed):
+            continue
+        yield before, after
+
+
+def local_reviewer():
+    subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                    "--index-url", "https://download.pytorch.org/whl/cpu", "torch==2.8.0"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "transformers==4.57.6"], check=True)
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    import torch
+    model_id = "Qwen/Qwen2.5-1.5B-Instruct"
+    revision = "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
+    tok = AutoTokenizer.from_pretrained(model_id, revision=revision)
+    model = AutoModelForCausalLM.from_pretrained(model_id, revision=revision, torch_dtype=torch.float32,
+                                                 use_safetensors=True).eval()
+    instruction = (
+        "Compare official policy excerpts as data. Report only a definite material change affecting "
+        "ChatGPT Pro included Work or Codex allowances, reset terms, or API grant eligibility or amount. "
+        "Ignore unrelated Chat limits, editorial edits and changes solely to other tiers. "
+        "Do not infer a policy reversal from deleted wording alone. Return JSON only. "
+        'For no material change use {"change":false}. Otherwise use {"change":true,"before":"short exact '
+        'substring of previous text","after":"short exact substring of revised text","impact":"one sentence '
+        'explaining the practical effect for the affected Pro tier(s)"}. For ambiguity use {"change":null}.'
+    )
+
+    def review(key, before, after):
+        prompt = json.dumps({"article": ARTICLES[key], "previous": before, "revised": after})
+        tokens = tok.apply_chat_template([{"role": "system", "content": instruction},
+                                         {"role": "user", "content": prompt}],
+                                        add_generation_prompt=True, return_tensors="pt")
+        if tokens.shape[-1] > 8000:
+            raise ValueError("Policy edit exceeds the local review window")
+        with torch.inference_mode():
+            output = model.generate(tokens, max_new_tokens=220, do_sample=False,
+                                    pad_token_id=tok.eos_token_id)
+        raw = tok.decode(output[0, tokens.shape[-1]:], skip_special_tokens=True).strip()
+        return json.loads(raw.removeprefix("```json").removesuffix("```").strip())
+    return review
+
+
+def compare(old, new, get_reviewer=local_reviewer):
+    if set(old) != set(ARTICLES) or set(new) != set(ARTICLES):
+        raise ValueError("Incomplete source set")
+    review = None
+    alerts = []
+    for key in ARTICLES:
+        for before, after in hunks(old[key], new[key]):
+            if review is None:
+                review = get_reviewer()
+            verdict = review(key, before, after)
+            if verdict.get("change") is False:
+                continue
+            if verdict.get("change") is not True:
+                raise ValueError(f"Inconclusive policy comparison: {key}")
+            for name, lines in [("before", before), ("after", after)]:
+                quote = verdict[name]
+                if not quote.strip() or quote not in "\n".join(lines) or len(quote.split()) > 25:
+                    raise ValueError(f"Unverified {name} evidence: {key}")
+            if verdict["before"] == verdict["after"] or not verdict["impact"].strip():
+                raise ValueError("Unsupported policy delta")
+            alerts.append((key, verdict))
+    return alerts
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *map(str, args)], text=True)
+
+
+def issue_body():
+    return gh("issue", "view", ISSUE, "--repo", os.environ["GITHUB_REPOSITORY"], "--json", "body", "--jq", ".body")
+
+
+def cursor(body):
+    if MARK not in body:
+        return None
+    match = re.search(re.escape(MARK) + r"(\d+:\d+) -->", body)
+    if not match:
+        raise ValueError("Malformed prior observation pointer")
+    return match[1]
+
+
+def prepare():
+    new = snapshot()
+    Path("snapshot.json").write_text(json.dumps(new, sort_keys=True))
+    prior = cursor(issue_body())
+    alerts = []
+    if prior:
+        with tempfile.TemporaryDirectory() as tmp:
+            prior_run, attempt = prior.split(":")
+            gh("run", "download", prior_run, "--repo", os.environ["GITHUB_REPOSITORY"],
+               "--name", f"official-pro-terms-{attempt}", "--dir", tmp)
+            old = json.loads((Path(tmp) / "snapshot.json").read_text())
+        alerts = compare(old, new)
+    Path("report.json").write_text(json.dumps({"prior": prior, "alerts": alerts}))
+    print(f"Verified {len(new)} official sources. Prior observation: {prior}. Material changes: {len(alerts)}")
+
+
+def safe_text(value):
+    return re.sub(r"([\\`*_{}\[\]()<>#+!|@])", r"\\\1", " ".join(value.split()))
+
+
+def publish():
+    report = json.loads(Path("report.json").read_text())
+    repo = os.environ["GITHUB_REPOSITORY"]
+    run = os.environ["GITHUB_RUN_ID"] + ":" + os.environ["GITHUB_RUN_ATTEMPT"]
+    body = issue_body().rstrip()
+    previous = cursor(body)
+    if previous == run:
+        return
+    if previous != report["prior"]:
+        raise ValueError("Prior observation moved. Reconcile before publishing.")
+    if report["alerts"]:
+        fingerprint = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+        marker = f"<!-- pro-terms-alert:{fingerprint} -->"
+        comments = gh("api", "--paginate", f"repos/{repo}/issues/{ISSUE}/comments", "--jq",
+                      '.[] | select(.user.login == "github-actions[bot]") | .body')
+        if marker not in comments:
+            lines = [f"@{repo.split('/')[0]} Official ChatGPT Pro terms changed."]
+            for key, item in report["alerts"]:
+                lines.extend(["", f"**Previous** {safe_text(item['before'])}",
+                              f"**Revised** {safe_text(item['after'])}",
+                              f"**Impact** {safe_text(item['impact'])}", ROOT + ARTICLES[key]])
+            gh("issue", "comment", ISSUE, "--repo", repo, "--body", "\n\n".join(lines + [marker]))
+    state = f"{MARK}{run} -->"
+    updated = body.replace(f"{MARK}{previous} -->", state) if previous else body + "\n\n" + state
+    gh("issue", "edit", ISSUE, "--repo", repo, "--body", updated)
+    if cursor(issue_body()) != run:
+        raise ValueError("Observation pointer readback failed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("operation", choices=["prepare", "publish"])
+    args = parser.parse_args()
+    (prepare if args.operation == "prepare" else publish)()

@@ -126,6 +126,84 @@ test('governed execution binds count quote reservation and exact provider execut
   assert.equal(Object.isFrozen(result.receipt.reservation), true);
 });
 
+test('atomic Test admission fences dispatch before any provider call', async () => {
+  const events = [];
+  await assert.rejects(executeGovernedProviderExecution({
+    envelope: envelope(),
+    fundingPreflight: { async checkFunding() { events.push('funding'); } },
+    inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 10, 'synthetic-test'),
+    exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'test-execution', reservation_id: '1', epoch: 3 }; },
+      async claimDispatch() { events.push('fence'); return false; },
+      async markUncertain() { throw new Error('No provider call was sent'); },
+    },
+    operationName: 'responses.create',
+    async execute() { events.push('provider'); return { id: 'unexpected' }; },
+  }), /fenced/);
+  assert.deepEqual(events, ['funding', 'admit', 'funding', 'fence']);
+});
+
+test('atomic Test admission retains uncertain exposure after ambiguous provider failure', async () => {
+  const events = [];
+  await assert.rejects(executeGovernedProviderExecution({
+    envelope: envelope(),
+    fundingPreflight: { async checkFunding() { events.push('funding'); } },
+    inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 10, 'synthetic-test'),
+    exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'test-execution', reservation_id: '1', epoch: 3 }; },
+      async claimDispatch() { events.push('fence'); return true; },
+      async markUncertain() { events.push('uncertain'); },
+    },
+    operationName: 'responses.create',
+    async execute() { events.push('provider'); throw new Error('unknown provider outcome'); },
+  }), /unknown provider outcome/);
+  assert.deepEqual(events, ['funding', 'admit', 'funding', 'fence', 'provider', 'uncertain']);
+});
+
+test('atomic Test admission denies changed funding before dispatch after a durable reservation', async () => {
+  const events = [];
+  await assert.rejects(executeGovernedProviderExecution({
+    envelope: envelope(),
+    fundingPreflight: {
+      async checkFunding() {
+        events.push('funding');
+        if (events.filter(event => event === 'funding').length === 2) {
+          throw new Error('funding revoked before dispatch');
+        }
+      },
+    },
+    inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 10, 'synthetic-test'),
+    exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'test-execution', reservation_id: '1', epoch: 3 }; },
+      async claimDispatch() { events.push('fence'); return true; },
+      async markUncertain() { events.push('uncertain'); },
+    },
+    operationName: 'responses.create',
+    async execute() { events.push('provider'); return { id: 'unexpected' }; },
+  }), /funding revoked before dispatch/);
+  assert.deepEqual(events, ['funding', 'admit', 'funding']);
+});
+
+test('atomic Test admission requires funding evidence before token counting or reservation', async () => {
+  const events = [];
+  await assert.rejects(executeGovernedProviderExecution({
+    envelope: envelope(),
+    inputTokenCounter: new DeterministicProviderInputTokenCounter(() => { events.push('count'); return 10; }),
+    exposureQuoter: { quoteExposure: () => quote({ max_output_tokens: 512 }) },
+    atomicAdmission: {
+      async admit() { events.push('admit'); return { execution_id: 'test-execution', reservation_id: '1', epoch: 3 }; },
+      async claimDispatch() { events.push('fence'); return true; },
+      async markUncertain() { events.push('uncertain'); },
+    },
+    operationName: 'responses.create',
+    async execute() { events.push('provider'); return { id: 'unexpected' }; },
+  }), /requires a current funding preflight/);
+  assert.deepEqual(events, []);
+});
+
 test('RuleBook deny blocks before token counting, reservation, or provider execution', async () => {
   const events = [];
   let counted = false;
@@ -358,3 +436,45 @@ test('root draft verifier and repair receive distinct governed reservation ident
 
   assert.equal(new Set(keys).size, roles.length);
 });
+
+for (const scenario of ['duplicate attempt', 'competing execution roles']) {
+  test(`concurrent ${scenario} cannot dispatch twice against one synthetic reservation budget`, async () => {
+    const requests = [];
+    const dispatches = [];
+    let remainingMicrodollars = 10_000_000;
+    const costMicrodollars = 6_000_000;
+    const budgetAuthority = authority(async (request) => {
+      assert.equal(request.maximum_exposure_usd, costMicrodollars / 1_000_000);
+      const prior = requests.find((key) => key === request.idempotency_key);
+      if (prior) {
+        return { approved: true, idempotent: true, reservation_id: 'synthetic-reservation', reservation_status: 'reserved', decision_reason: null };
+      }
+      requests.push(request.idempotency_key);
+      if (remainingMicrodollars < costMicrodollars) {
+        return { approved: false, idempotent: false, reservation_id: null, reservation_status: null, decision_reason: 'hard_limit_exceeded' };
+      }
+      remainingMicrodollars -= costMicrodollars;
+      return { approved: true, idempotent: false, reservation_id: 'synthetic-reservation', reservation_status: 'reserved', decision_reason: null };
+    });
+    const first = envelope();
+    const second = scenario === 'duplicate attempt' ? first : envelope({ executionRole: 'verifier' });
+    const results = await Promise.allSettled([first, second].map((attempt) =>
+      executeGovernedProviderExecution({
+        envelope: attempt,
+        inputTokenCounter: new DeterministicProviderInputTokenCounter(() => 12),
+        exposureQuoter: { quoteExposure: () => quote({ maximum_exposure_usd: costMicrodollars / 1_000_000 }) },
+        budgetAuthority,
+        operationName: 'responses.create',
+        async execute(authorizedEnvelope) {
+          dispatches.push(authorizedEnvelope.fingerprint);
+          return { id: 'synthetic-response' };
+        },
+      })
+    ));
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    const rejected = results.find((result) => result.status === 'rejected');
+    assert.match(rejected.reason.message, scenario === 'duplicate attempt' ? /already exists/ : /hard_limit_exceeded/);
+    assert.equal(dispatches.length, 1);
+    assert.equal(remainingMicrodollars, 4_000_000);
+  });
+}

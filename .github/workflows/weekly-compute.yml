@@ -1,0 +1,46 @@
+name: Weekly compute report
+on:
+  schedule:
+    - cron: '17 8 * * 5'
+      timezone: America/Indiana/Indianapolis
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/weekly-compute.yml', 'scripts/weekly_compute/**']
+  pull_request:
+    paths: ['.github/workflows/weekly-compute.yml', 'scripts/weekly_compute/**']
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: weekly-compute-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'jlhogarth/CoMind'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise reporting and recovery with synthetic inputs
+        run: python3 -B -m unittest discover -s scripts/weekly_compute -v
+      - name: Prepare verified database trust anchor
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null
+          ca="$RUNNER_TEMP/report-ca.crt"
+          curl -fsS --max-time 25 --proto '=https' https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$ca"
+          test "$(openssl x509 -in "$ca" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':')" = 807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA
+      - name: Prepare and reconcile private Test journal entry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_DB: ${{ secrets.SUPABASE_SESSION_DATABASE_URL }}
+          BILLING_KEY: ${{ secrets.COMIND_FINOPS_OPENAI_ADMIN_KEY }}
+          PROJECT_IDS: ${{ vars.COMIND_FINOPS_PROJECT_IDS }}
+        run: python3 -IB scripts/weekly_compute/report.py

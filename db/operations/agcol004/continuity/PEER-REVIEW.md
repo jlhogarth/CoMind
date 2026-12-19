@@ -31,7 +31,7 @@ independent review and consumer receipt to establish completion.
 
 ### Local generation limits
 
-The ordinary structured reviewer may generate up to 384 tokens per check.
+The ordinary structured reviewer remains capped at 220 tokens per check.
 The isolated, forced-reasoning comparison may generate up to 1536 tokens per
 check, including the reasoning the model produces before the final JSON.
 The existing request and job timeouts still apply. A length stop fails review

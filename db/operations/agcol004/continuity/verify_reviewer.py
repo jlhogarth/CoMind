@@ -84,10 +84,10 @@ code_evidence[2] = ("DEFECT", reviewer.RADAR)
 assert decide(code_evidence) == "HOLD"
 print("5 recovery evidence checks passed, including model holds and missing controls")
 
-# Higher limits give the reviewer room to finish; a truncated response still
-# fails before the verdict can be accepted even if it contains parseable JSON.
+# The structured reviewer must reject a truncated response even
+# if it contains parseable JSON.
 def truncated(*args, **kwargs):
-    assert kwargs["options"]["num_predict"] == 384
+    assert kwargs["options"]["num_predict"] == 220
     return {"done_reason": "length", "message": {"content": '{"status":"NONE","quote":""}'}}
 
 
@@ -98,4 +98,4 @@ with patch.object(live, "request", truncated):
         assert str(exc) == "incomplete review"
     else:
         raise AssertionError("Truncated review was accepted")
-print("Truncated output is rejected at the higher generation cap")
+print("Truncated output is rejected at the ordinary generation cap")

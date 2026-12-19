@@ -43,13 +43,16 @@ export type ChatgptHandoffObservation = {
   persistentReadbackObserved: boolean;
 };
 
+type ChatgptHandoffInput = {
+  targetUrl: string;
+  message: string;
+  recoveryId: string;
+  timeoutMs: number;
+};
+
 export interface ChatgptHandoffDriver {
-  deliver(input: {
-    targetUrl: string;
-    message: string;
-    recoveryId: string;
-    timeoutMs: number;
-  }): Promise<ChatgptHandoffObservation>;
+  deliver(input: ChatgptHandoffInput): Promise<ChatgptHandoffObservation>;
+  reconcile?(input: ChatgptHandoffInput): Promise<ChatgptHandoffObservation>;
   close(): Promise<void>;
 }
 
@@ -238,6 +241,31 @@ export function createPlaywrightChatgptHandoffDriver(options: PlaywrightChatgptD
   }
 
   return {
+    async reconcile(input) {
+      const expectedUrl = normalizeChatgptConversationUrl(input.targetUrl);
+      if (!expectedUrl) throw new ChatgptHandoffError('invalid_target_conversation', false);
+      const activeContext = await ensureContext();
+      const page = await activeContext.newPage();
+      try {
+        const timeout = Math.min(input.timeoutMs, 15_000);
+        const response = await page.goto(expectedUrl, { waitUntil: 'domcontentloaded', timeout });
+        if (!response?.ok() || normalizeChatgptConversationUrl(page.url()) !== expectedUrl) {
+          throw new ChatgptHandoffError('handoff_readback_unverified', false);
+        }
+        await page.waitForFunction(handoffResponseObserved, {
+          recoveryMarker: `Recovery ID: ${normalizeText(input.recoveryId)}`, message: input.message,
+        }, { timeout });
+        if (normalizeChatgptConversationUrl(page.url()) !== expectedUrl) {
+          throw new ChatgptHandoffError('conversation_identity_mismatch', false);
+        }
+        return {
+          finalUrl: expectedUrl, posted: false, alreadyPresent: true,
+          responseStarted: true, persistentReadbackObserved: true,
+        };
+      } finally {
+        await page.close().catch(() => undefined);
+      }
+    },
     async deliver(input) {
       const activeContext = await ensureContext();
       const page = await activeContext.newPage();

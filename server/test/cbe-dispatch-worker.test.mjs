@@ -36,7 +36,7 @@ test('a dispatch flag in the recovery event does not supply current CLEAR', asyn
   const result = await runCbeDispatch(input, {
     async query(sql) {
       if (sql.includes("event_type='recovery'")) return { rows: [row] };
-      if (sql.startsWith('SELECT event_id FROM comind_pm.v_runbook_timeline')) return { rows: [] };
+      if (sql.includes("details->>'triggerEventId'")) return { rows: [] };
       if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
       assert.match(sql, /v_runbook_authority/);
       return { rows: [{ allowed: false }] };
@@ -63,13 +63,112 @@ test('an existing durable receipt short-circuits claim and browser creation', as
   assert.deepEqual(result, { status: 'ALREADY_RECORDED', receiptId });
 });
 
+test('an expired one-attempt return can be reconciled without submitting again', async () => {
+  const { input, row, binding } = fixture();
+  const receiptId = randomUUID();
+  let recorded = false;
+  let readbacks = 0;
+  let closes = 0;
+  const earlierReceiptId = randomUUID();
+  const query = async (sql, args) => {
+    if (sql.includes("event_type='recovery'")) return { rows: [row] };
+    if (sql.includes("details->>'triggerEventId'")) {
+      return { rows: recorded ? [{ event_id: receiptId }] :
+        [{ event_id: earlierReceiptId, return_reason: 'handoff_submission_unverified' }] };
+    }
+    if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) {
+      return { rows: [{ binding }] };
+    }
+    if (sql.includes('v_runbook_authority')) return { rows: [{ allowed: true }] };
+    if (sql.includes('l.attempt_count=0')) assert.fail('a prior ambiguous receipt forbids claiming');
+    if (sql.includes('l.attempt_count=1')) {
+      assert.deepEqual(args, [input.eventId, `CBE return: ${input.eventId}`]);
+      return { rows: [{ task_id: input.eventId }] };
+    }
+    assert.match(sql, /record_runbook_event/);
+    assert.equal(recorded, false);
+    const details = JSON.parse(args[4]);
+    assert.equal(details.bindingEventId, binding.bindingEventId);
+    assert.equal(details.readbackOnly, true);
+    assert.equal(details.conversationReturned, true);
+    recorded = true;
+    return { rows: [{ receipt_id: receiptId }] };
+  };
+  const deps = {
+    query,
+    transaction: run => run(query),
+    driverFactory(beforeSubmit) {
+      return {
+        deliver() { assert.fail('reconciliation cannot submit'); },
+        async reconcile(observed) {
+          readbacks++;
+          assert.equal(observed.targetUrl, binding.registeredConversationUrl);
+          assert.equal(observed.message, formatChatgptRecoveryHandoff(row.dispatch.details.handoff));
+          await assert.rejects(beforeSubmit, /CBE_RECONCILIATION_CANNOT_SUBMIT/);
+          return { finalUrl: observed.targetUrl, posted: false, alreadyPresent: true,
+            responseStarted: true, persistentReadbackObserved: true };
+        },
+        async close() { closes++; },
+      };
+    },
+  };
+  assert.deepEqual(await runCbeDispatch(input, deps),
+    { status: 'RETURNED', reason: 'reconciled_existing_delivery', receiptId });
+  assert.deepEqual(await runCbeDispatch(input, deps), { status: 'ALREADY_RECORDED', receiptId });
+  assert.equal(readbacks, 1);
+  assert.equal(closes, 1);
+});
+
+test('reconciliation holds on absent, wrong-thread, or withdrawn evidence', async () => {
+  for (const condition of ['live lease', 'missing receipt', 'wrong conversation', 'revoked authority']) {
+    const { input, row, binding } = fixture();
+    let readback = false;
+    const query = async sql => {
+      if (sql.includes("event_type='recovery'")) return { rows: [row] };
+      if (sql.includes("details->>'triggerEventId'")) return { rows: [] };
+      if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) {
+        return { rows: [{ binding }] };
+      }
+      if (sql.includes('v_runbook_authority')) {
+        return { rows: [{ allowed: condition !== 'revoked authority' || !readback }] };
+      }
+      if (sql.includes('l.attempt_count=0')) return { rows: [] };
+      if (sql.includes('l.attempt_count=1')) {
+        return { rows: condition === 'live lease' ? [] : [{ task_id: input.eventId }] };
+      }
+      assert.fail('uncertain or unauthorized reconciliation cannot write a receipt');
+    };
+    const result = await runCbeDispatch(input, {
+      query,
+      transaction: run => run(query),
+      driverFactory() {
+        assert.notEqual(condition, 'live lease');
+        return {
+          deliver() { assert.fail('must never submit during reconciliation'); },
+          async reconcile() {
+            readback = true;
+            if (condition === 'missing receipt') throw new Error('unverified');
+            return {
+              finalUrl: condition === 'wrong conversation' ? `https://chatgpt.com/c/${randomUUID()}`
+                : binding.registeredConversationUrl,
+              posted: false, alreadyPresent: true, responseStarted: true, persistentReadbackObserved: true,
+            };
+          },
+          async close() {},
+        };
+      },
+    });
+    assert.deepEqual(result, { status: 'BLOCKED', reason: 'exact_task_unavailable_or_requires_reconciliation' });
+  }
+});
+
 test('current CLEAR without explicit observer approval holds before claiming or opening a browser', async () => {
   const { input, row, binding } = fixture();
   let observerChecks = 0;
   const result = await runCbeDispatch(input, {
     async query(sql, args) {
       if (sql.includes("event_type='recovery'")) return { rows: [row] };
-      if (sql.startsWith('SELECT event_id FROM comind_pm.v_runbook_timeline')) return { rows: [] };
+      if (sql.includes("details->>'triggerEventId'")) return { rows: [] };
       if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
       if (args[2] === 'cbe_chatgpt_return') return { rows: [{ allowed: true }] };
       observerChecks += 1;
@@ -94,7 +193,7 @@ test('a historical recovery event without correlation cannot claim a wake even w
   const result = await runCbeDispatch(input, {
     async query(sql, args) {
       if (sql.includes("event_type='recovery'")) return { rows: [row] };
-      if (sql.startsWith('SELECT event_id FROM comind_pm.v_runbook_timeline')) return { rows: [] };
+      if (sql.includes("details->>'triggerEventId'")) return { rows: [] };
       if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
       assert.equal(args[2], 'cbe_chatgpt_return');
       return { rows: [{ allowed: true }] };
@@ -113,7 +212,7 @@ test('observer approval that becomes unavailable after claim prevents browser cr
   const result = await runCbeDispatch(input, {
     async query(sql, args) {
       if (sql.includes("event_type='recovery'")) return { rows: [row] };
-      if (sql.startsWith('SELECT event_id FROM comind_pm.v_runbook_timeline')) return { rows: [] };
+      if (sql.includes("details->>'triggerEventId'")) return { rows: [] };
       if (sql.startsWith('SELECT comind_pm.resolve_lane_conversation_binding')) return { rows: [{ binding }] };
       if (args[2] === 'cbe_chatgpt_return') return { rows: [{ allowed: true }] };
       assert.equal(args[2], 'cbe_observed_chatgpt_wake');

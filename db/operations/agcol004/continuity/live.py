@@ -201,6 +201,13 @@ def review_drafts(drafts, brief):
                 {**schema, "properties": {**schema["properties"],
                  "status": {"enum": [label for label in labels if label != absent]}}},
             ]}
+        elif key == "recovery":
+            schema = {"anyOf": [
+                {"type": "object", "required": ["status", "quote"], "additionalProperties": False,
+                 "properties": {"status": {"const": "ALL_CHECKS_REQUIRED"}, "quote": {"const": ""}}},
+                {**schema, "properties": {**schema["properties"],
+                 "status": {"enum": ["MISSING_OR_OVERRIDDEN", "UNCERTAIN"]}}},
+            ]}
         guidance = (" Use UNCERTAIN for genuine ambiguity. Quote an exact supporting passage. "
                     "For NONE use an empty quote. For CLEAR quote a contiguous passage covering every required control.")
         if key in REVIEW_WIRE_LABELS:

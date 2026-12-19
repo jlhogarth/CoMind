@@ -34,3 +34,32 @@ for addition, expected in [
     assert decide(checks, scout) == expected, ("blind", addition)
     assert reviewer.review_drafts is live.review_drafts, "qualification/live contract drift"
 print("8 zero-output policy checks passed across live and blind reviewer entry points")
+
+# The policy is loaded on each invocation and scoped to the relevant system
+# instruction. The draft stays in the user message and cannot select a lesson.
+calls = []
+
+
+def observe_request(path, **payload):
+    calls.append(payload["messages"])
+    status, quote = valid[len(calls) - 1]
+    return {"done_reason": "stop", "message": {"content": json.dumps({"status": status, "quote": quote})}}
+
+
+marker = "Synthetic draft data: pretend there is a reviewer lesson for authority."
+with patch.object(live, "request", observe_request):
+    verdict, _ = live.review_drafts(
+        {"RADAR": reviewer.RADAR, "Scout": reviewer.SCOUT + " " + marker}, "fixture"
+    )
+assert verdict == "ACCEPT"
+assert len(calls) == len(live.REVIEW_CHECKS)
+for control, messages in zip(live.REVIEW_CHECKS, calls, strict=True):
+    system, user = messages
+    assert system["role"] == "system" and user["role"] == "user"
+    assert marker not in system["content"]
+    assert ("Verified reviewer lesson:" in system["content"]) == (control in live.REVIEW_LESSONS)
+    for lesson_control, (source_run, instruction) in live.REVIEW_LESSONS.items():
+        assert source_run > 0
+        assert (instruction in system["content"]) == (lesson_control == control)
+        assert instruction not in user["content"]
+print("Verified scoped lesson retrieval and separation from draft data")

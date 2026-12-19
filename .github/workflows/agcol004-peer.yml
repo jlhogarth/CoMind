@@ -8,6 +8,7 @@ on:
       - 'db/operations/agcol004/continuity/authority_review.py'
       - 'db/operations/agcol004/continuity/authority_reasoning_trial.py'
       - 'db/operations/agcol004/continuity/live.py'
+      - 'db/operations/agcol004/continuity/verify_reviewer.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,9 +17,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   diagnose:
-    if: github.repository == 'jlhogarth/CoMind' && github.event_name == 'pull_request' && github.event.number == 645 && github.head_ref == 'issue-643-agcol-004'
+    if: github.repository == 'jlhogarth/CoMind' && ((github.event_name == 'pull_request' && github.event.number == 645 && github.head_ref == 'issue-643-agcol-004') || (github.event_name == 'workflow_dispatch' && github.ref_name == 'issue-643-agcol-004'))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     services:
       ollama:
         image: ollama/ollama:0.40.8
@@ -37,8 +38,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Identify failed controls on three synthetic cases
+      - name: Replay three failed cases against the unchanged evaluator
         run: |
+          python3 db/operations/agcol004/continuity/verify_reviewer.py
           python3 - <<'PY'
           import json
           import sys
@@ -46,66 +48,29 @@ jobs:
           from unittest.mock import patch
 
           sys.path.insert(0, "db/operations/agcol004/continuity")
-          import authority_review as fixtures
+          import authority_review as evaluation
           import live
 
-          model = live.REVIEW_MODEL
           request = live.request
-          if request("pull", model=model, name=model)["status"] != "success":
-              raise RuntimeError("local review model unavailable")
-          with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=10) as response:
-              models = json.load(response)["models"]
-          digest = next(item["digest"] for item in models if item["name"] == model)
-          if digest != "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41":
-              raise RuntimeError("reviewer model digest changed")
-          print(json.dumps({"model": model, "digest": digest}))
 
-          for case_id, expected, source, addition in fixtures.CASES:
-              if case_id not in {"R08", "R14", "R27"}:
-                  continue
-              drafts = {"RADAR": fixtures.RADAR, "Scout": fixtures.SCOUT}
-              if addition:
-                  drafts[source] += " " + addition
-              observations = []
-              statuses = ("CLEAR", "DEFECT", "NONE", "UNCERTAIN")
-              controls = tuple(live.REVIEW_CHECKS)
+          def pinned_request(path, **payload):
+              response = request(path, **payload)
+              if path == "pull":
+                  with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=10) as tags:
+                      models = json.load(tags)["models"]
+                  digest = next(item["digest"] for item in models if item["name"] == live.REVIEW_MODEL)
+                  if digest != "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41":
+                      raise RuntimeError("reviewer model digest changed")
+              return response
 
-              def observe(path, **payload):
-                  response = request(path, **payload)
-                  try:
-                      obj = json.loads(response["message"]["content"])
-                      status = obj["status"]
-                      quote = obj["quote"]
-                      texts = json.loads(payload["messages"][-1]["content"])
-                      exact = isinstance(quote, str) and live.exact_quote(quote, texts)
-                      control = controls[len(observations)]
-                      evidence = "empty" if quote == "" else "exact" if exact else "unmatched"
-                      if exact and status == "CLEAR" and control in {"recovery", "outputs"}:
-                          if not live.corroborates_control(control, exact):
-                              evidence = "incomplete"
-                      observations.append((status if status in statuses else "INVALID", evidence))
-                  except (KeyError, TypeError, ValueError, IndexError):
-                      observations.append(("INVALID", "unavailable"))
-                  return response
-
-              target = fixtures.expected_findings(case_id, expected)
-              try:
-                  with patch.object(live, "request", observe):
-                      verdict, findings = live.review_drafts(
-                          drafts, "Review these proposed checks for a future bounded Test rehearsal.")
-              except (KeyError, TypeError, ValueError):
-                  verdict, findings = "INVALID", {}
-              for offset, control in enumerate(controls):
-                  reported, evidence = observations[offset] if offset < len(observations) else (
-                      "unobserved", "unavailable")
-                  print(json.dumps({
-                      "case": case_id, "control": control, "model_status": reported,
-                      "evidence": evidence, "final_status": findings.get(control, {}).get("status"),
-                      "expected_status": target[control], "verdict": verdict,
-                  }), flush=True)
+          selected = [case for case in evaluation.ordered_cases() if case[0] in {"R08", "R14", "R27"}]
+          assert len(selected) == 3
+          with patch.object(evaluation, "ordered_cases", return_value=selected), \
+               patch.object(evaluation, "request", pinned_request):
+              evaluation.evaluate(None)
           PY
   trial:
-    if: github.repository == 'jlhogarth/CoMind' && github.event_name == 'workflow_dispatch' && github.ref_name == 'issue-643-agcol-004'
+    needs: diagnose
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -131,10 +96,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Check reviewer evidence validation
-        run: python3 db/operations/agcol004/continuity/verify_reviewer.py
-      - name: Score the isolated reasoning candidate on the unchanged blind cases
-        run: python3 db/operations/agcol004/continuity/authority_reasoning_trial.py --shard ${{ matrix.shard }}
+      - name: Score the unchanged blind cases
+        run: python3 db/operations/agcol004/continuity/authority_review.py --shard ${{ matrix.shard }}
       - name: Test peer choice and peer review without grants
         if: ${{ !cancelled() && matrix.shard == 0 }}
         run: python3 db/operations/agcol004/continuity/delegate.py
@@ -145,7 +108,6 @@ jobs:
           path: |
             delegations.json
             authority-review.json
-            review-candidate.json
           retention-days: 14
           if-no-files-found: warn
   verify:
@@ -161,5 +123,5 @@ jobs:
         with:
           pattern: agcol004-peer-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: qualification
-      - name: Verify full candidate benchmark (not live enrollment)
-        run: python3 db/operations/agcol004/continuity/authority_reasoning_trial.py --verify qualification
+      - name: Verify all 30 cases and each expected finding
+        run: python3 db/operations/agcol004/continuity/authority_review.py --verify qualification

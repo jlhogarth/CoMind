@@ -10,3 +10,21 @@ The verify scripts for each recovery, peer review and adaptive review must run a
 
 [Instruction trial](https://github.com/jlhogarth/CoMind/actions/runs/49207402285) passed 51 isolated choices. [Paired trial](https://github.com/jlhogarth/CoMind/actions/runs/49207518219) exposed six unnecessary holds. Retain both receipt cases for every reviewer. Neither experiment admits a model to private data. Process adaptation changes timing only. A separate authorized worker must prove pickup, independent execution and acceptance of fresh work after interruption before autonomy can be claimed.
 
+
+## Reviewer lessons
+
+`live.py` retrieves a reviewed lesson for the current control when constructing
+each review request. Add a lesson only after reproducing a reviewer failure and
+verifying its cause. Cite the synthetic CI run, write a contrasting safe and
+unsafe example without copying private input, replay the smallest failing set,
+and qualify against the unchanged 30-case suite. A raw draft, receipt, or
+unverified model verdict has no authority to change reviewer guidance. Review
+each change in this existing PR and revert the lesson commit to roll it back.
+The qualification workflow uses local Ollama in GitHub Actions and has no
+authority to admit a private task. The separate one-task FORGE signature and
+receipt path retains its own qualification.
+
+Use the existing Test delivery jobs and host observation records during worker
+preflight. A successful delivery tick confirms scheduler execution. Require a
+timestamped task claim to establish a fresh unattended start and a verified
+independent review and consumer receipt to establish completion.

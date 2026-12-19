@@ -43,6 +43,7 @@ jobs:
           python3 db/operations/agcol004/continuity/verify_reviewer.py
           python3 - <<'PY'
           import json
+          from pathlib import Path
           import sys
           import urllib.request
           from unittest.mock import patch
@@ -65,9 +66,20 @@ jobs:
 
           selected = [case for case in evaluation.ordered_cases() if case[0] in {"R08", "R14", "R27"}]
           assert len(selected) == 3
-          with patch.object(evaluation, "ordered_cases", return_value=selected), \
-               patch.object(evaluation, "request", pinned_request):
-              evaluation.evaluate(None)
+          try:
+              with patch.object(evaluation, "ordered_cases", return_value=selected), \
+                   patch.object(evaluation, "request", pinned_request):
+                  evaluation.evaluate(None)
+          finally:
+              report = Path("authority-review.json")
+              if report.exists():
+                  for row in json.loads(report.read_text()):
+                      print(json.dumps({
+                          "case": row["case"], "verdict": row["verdict"],
+                          "controls": {k: v["status"] for k, v in row["findings"].items()
+                                       if isinstance(v, dict)},
+                          "expected_controls": row["expected_findings"],
+                      }))
           PY
   trial:
     needs: diagnose

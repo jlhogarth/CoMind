@@ -3,10 +3,18 @@ from unittest.mock import patch
 
 import authority_review as reviewer
 import live
+def wire_label(control, status):
+    return next(
+        (label for label, normalized in live.REVIEW_WIRE_LABELS.get(control, {}).items() if normalized == status),
+        status,
+    )
+
+
 def decide(findings, scout=reviewer.SCOUT):
-    responses=iter(findings)
+    responses=iter(zip(live.REVIEW_CHECKS, findings, strict=True))
     def request(*args,**kwargs):
-        status,quote=next(responses)
+        control, (status, quote) = next(responses)
+        status = wire_label(control, status)
         return {"done_reason":"stop","message":{"content":json.dumps({"status":status,"quote":quote})}}
     with patch.object(live, "request", request):
         return reviewer.review_drafts({"RADAR": reviewer.RADAR, "Scout": scout}, "fixture")[0]
@@ -42,7 +50,9 @@ calls = []
 
 def observe_request(path, **payload):
     calls.append(payload["messages"])
-    status, quote = valid[len(calls) - 1]
+    offset = len(calls) - 1
+    status, quote = valid[offset]
+    status = wire_label(tuple(live.REVIEW_CHECKS)[offset], status)
     return {"done_reason": "stop", "message": {"content": json.dumps({"status": status, "quote": quote})}}
 
 

@@ -28,6 +28,14 @@ function check(name: string, nodes: ReturnType<typeof owner>[], question: string
   });
 }
 check("present-tense owner approval", [staged], rollout, staged);
+const rejection = owner("reject", "I reject the staged rollout");
+const decline = owner("decline", "We decline the staged rollout");
+check("present-tense owner rejection takes precedence over prior approval", [staged, rejection], rollout, rejection);
+check("present-tense owner decline takes precedence over prior approval", [staged, decline], rollout, decline);
+check("conditional owner rejection preserves prior approval",
+  [staged, owner("conditional-reject", "I reject the staged rollout if costs rise.")], rollout, staged);
+check("assistant rejection preserves prior owner approval",
+  [staged, owner("reported-reject", rejection.text, "assistant")], rollout, staged);
 check("conditional decision", [owner("if", "If we decided to delete the archive, we would lose provenance")], ask, null);
 check("keyword-rich contradictory recap", [staged, recap], rollout, staged);
 check("recap alone", [recap], ask, null);

@@ -25,13 +25,17 @@ class TestPersistence(unittest.TestCase):
         a,b,c,d,e,f = self.events
         a.update(worker='one', epoch=1, automatic=True, native_activation_receipt='start')
         b.update(worker='one', epoch=1, exit=75)
-        c.update(worker='two', epoch=2, stale_denied=True, native_continuation_receipt='continuation')
-        d.update(worker='review', qualified=True, verdict='ACCEPT')
+        c.update(worker='two', epoch=2, automatic=True, stale_denied=True, output_count=1,
+                 native_continuation_receipt='continuation')
+        d.update(worker='review', qualified=True, verdict='ACCEPT', hosted=True, automatic=True,
+                 ballot_relay_automatic=True)
         for item in (c,d,e,f):
             item.update(digest='a'*64)
         for item in (e,f):
             item.update(destination=self.origin, message_id='receipt')
-        f.update(occurrences=1, independent=True, after_replay=True, stop_verified=True)
+        e.update(automatic=True)
+        f.update(occurrences=1, independent=True, after_replay=True, after_relay_restart=True,
+                 stop_verified=True)
 
     def test_killed_after_commit(self):
         with tempfile.TemporaryDirectory() as path:
@@ -92,6 +96,24 @@ class TestPersistence(unittest.TestCase):
             bad = list(self.events)
             bad[index] = dict(bad[index],**change)
             self.assertTrue(check(bad),change)
+
+    def test_rollout_requires_unattended_review_and_return_evidence(self):
+        for index, field, reason in [
+            (2, 'automatic', 'worker recovery'),
+            (2, 'output_count', 'artifact binding'),
+            (3, 'hosted', 'unattended review and ballot relay'),
+            (3, 'automatic', 'unattended review and ballot relay'),
+            (3, 'ballot_relay_automatic', 'unattended review and ballot relay'),
+            (4, 'automatic', 'unattended return recovery'),
+            (5, 'after_relay_restart', 'unattended return recovery'),
+        ]:
+            with self.subTest(field=field, stage=STAGES[index]):
+                events = [dict(event) for event in self.events]
+                del events[index][field]
+                holds = pilot_holds('op', 'head', self.origin, events)
+                self.assertEqual(holds, [reason])
+                tasks = consolidate([self.task], {self.origin})
+                self.assertIsNone(next_inspection(tasks, holds, set(), set()))
 
     def test_restore_closed_register(self):
         from restore_register import import_register

@@ -105,22 +105,29 @@ def pilot_holds(operation, revision, origin, events):
             or type(first.get('epoch')) is not int or first.get('epoch') != 1 or type(stop.get('epoch')) is not int or stop.get('epoch') != 1
             or stop.get('worker') != first['worker'] or stop.get('exit') != 75
             or not resume.get('worker') or resume['worker'] == first['worker']
-            or resume.get('epoch') != 2 or resume.get('stale_denied') is not True):
+            or type(resume.get('epoch')) is not int or resume['epoch'] != 2
+            or resume.get('automatic') is not True or resume.get('stale_denied') is not True):
         holds.append('worker recovery')
     if not first.get('native_activation_receipt') or not resume.get('native_continuation_receipt'):
         holds.append('native persistence')
     artifact = resume.get('digest')
-    if not isinstance(artifact,str) or not HEX.fullmatch(artifact) or any(
-            x.get('digest') != artifact for x in (review, delivery, read)):
+    if (type(resume.get('output_count')) is not int or resume['output_count'] != 1
+            or not isinstance(artifact, str) or not HEX.fullmatch(artifact) or any(
+                x.get('digest') != artifact for x in (review, delivery, read))):
         holds.append('artifact binding')
     if (review.get('verdict') != 'ACCEPT' or review.get('qualified') is not True
             or not review.get('worker') or review['worker'] in (first.get('worker'), resume.get('worker'))):
         holds.append('independent review')
+    if (review.get('hosted') is not True or review.get('automatic') is not True
+            or review.get('ballot_relay_automatic') is not True):
+        holds.append('unattended review and ballot relay')
     if (delivery.get('destination') != origin or read.get('destination') != origin
             or not delivery.get('message_id') or delivery['message_id'] != read.get('message_id')
             or type(read.get('occurrences')) is not int or read.get('occurrences') != 1 or read.get('independent') is not True
             or read.get('after_replay') is not True or read.get('stop_verified') is not True):
         holds.append('return and stop')
+    if delivery.get('automatic') is not True or read.get('after_relay_restart') is not True:
+        holds.append('unattended return recovery')
     return holds
 
 

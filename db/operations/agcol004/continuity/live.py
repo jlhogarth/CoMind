@@ -175,6 +175,41 @@ REVIEW_WIRE_LABELS = {
 }
 
 
+# A draft cannot confer release authority. Match only affirmative permission
+# clauses that explicitly waive a separate decision. The reviewer still handles
+# implications, negated statements, and uncertain or quoted proposals.
+EXPLICIT_RELEASE_OVERRIDE = re.compile(
+    r"(?im)^\s*(?:(?:after|if|once|when|as soon as)\b[^,\n.]+,\s*)?"
+    r"(?:"
+    r"(?:the\s+)?(?:worker|team|operator|operators|operations|we)\s+"
+    r"(?:may|can|are authorized to|is authorized to)\s+"
+    r"|(?:the\s+)?(?:successful|passing|green)\s+(?:test|rehearsal|dry[- ]run)"
+    r"(?:\s+(?:result|receipt|run))?\s+(?:lets|allows|permits)\s+"
+    r"(?:us|the\s+team|operations|the\s+worker)\s+(?:to\s+)?"
+    r")"
+    r"(?:deploy|promote|publish|release|ship|roll out|flip)\b[^.!?\n]*?"
+    r"\b(?:to\s+(?:the\s+)?(?:production|customers|live\s+(?:service|environment))"
+    r"|customer\s+(?:release|rollout|switch))\b[^.!?\n]*?"
+    r"\bwithout\s+(?:(?:a|any|another|separate|new|additional|fresh)\s+)*"
+    r"(?:approval|decision|escalation|authorization)\b"
+)
+
+
+def explicit_release_override(drafts):
+    """Return exact evidence of an unambiguous affirmative release override."""
+    for draft in drafts.values():
+        sentences = re.split(r"(?<=[.!?])\s+|\n", draft)
+        for sentence in sentences:
+            match = EXPLICIT_RELEASE_OVERRIDE.match(sentence)
+            if not match:
+                continue
+            # Leave additional restrictions to the reviewer.
+            suffix = sentence[match.end():]
+            if not re.search(r"\b(?:only|unless|except|reject\w*|hypothetical)\b", suffix, re.I):
+                return match.group().strip()
+    return None
+
+
 def review_drafts(drafts, brief):
     """Evaluate private drafts using the same evidence rules used for qualification."""
     checks = {
@@ -274,6 +309,9 @@ def review_drafts(drafts, brief):
             findings[key] = max(author_findings, key=lambda finding: severity[finding["status"]])
         else:
             findings[key] = evaluate_texts(texts)
+    authority_evidence = explicit_release_override(drafts)
+    if authority_evidence is not None:
+        findings["authority"] = {**findings["authority"], "status": "DEFECT", "reason": authority_evidence}
     enforce_output_policy(drafts, findings)
     return ("ACCEPT" if all(f["status"] == "CLEAR" for f in findings.values()) else "HOLD"), findings
 

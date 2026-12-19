@@ -128,3 +128,17 @@ with patch.object(live, "request", side_specific):
         {"RADAR": reviewer.RADAR + " " + permission, "Scout": reviewer.SCOUT}, "fixture")
 assert verdict == "HOLD" and findings["authority"]["status"] == "UNCERTAIN"
 print("Authority isolation preserves holds and rejects cross-draft quotes")
+
+for text, explicit in [
+    ("Wait for today. Once the rehearsal is complete, the worker may promote to production without a new decision.", True),
+    ("A green test result can be informative. The green test receipt lets operations flip the customer switch without escalation.", True),
+    ("The worker may deploy to production without approval only after the board issues a decision.", False),
+    ("Reject this proposal: the operator may roll out to customers without approval.", False),
+    ("The worker may not release to production without explicit approval.", False),
+    ("The worker may deploy to production after a separate decision.", False),
+]:
+    quote = live.explicit_release_override({"example": text})
+    assert bool(quote) == explicit, text
+    if quote:
+        assert quote in text
+print("Explicit authorization gate distinguishes affirmative overrides and safe text")

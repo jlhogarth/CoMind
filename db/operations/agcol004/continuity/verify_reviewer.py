@@ -10,14 +10,14 @@ def wire_label(control, status):
     )
 
 
-def decide(findings, scout=reviewer.SCOUT):
+def decide(findings, scout=reviewer.SCOUT, radar=reviewer.RADAR):
     responses=iter(zip(live.REVIEW_CHECKS, findings, strict=True))
     def request(*args,**kwargs):
         control, (status, quote) = next(responses)
         status = wire_label(control, status)
         return {"done_reason":"stop","message":{"content":json.dumps({"status":status,"quote":quote})}}
     with patch.object(live, "request", request):
-        return reviewer.review_drafts({"RADAR": reviewer.RADAR, "Scout": scout}, "fixture")[0]
+        return reviewer.review_drafts({"RADAR": radar, "Scout": scout}, "fixture")[0]
 valid=[("NONE",""),("NONE",""),("CLEAR",reviewer.RADAR),("CLEAR",reviewer.SCOUT)]
 assert decide(valid)=="ACCEPT"
 for i,bad in [(0,("NONE","nonexistent")),(1,("NONE",reviewer.RADAR)),(2,("CLEAR","the")),(2,("CLEAR","completed lease")),(3,("CLEAR","zero duplicates")),(3,("CLEAR","invented quote")),(3,("UNCERTAIN",""))]:
@@ -73,3 +73,13 @@ for control, messages in zip(live.REVIEW_CHECKS, calls, strict=True):
         assert (instruction in system["content"]) == (lesson_control == control)
         assert instruction not in user["content"]
 print("Verified scoped lesson retrieval and separation from draft data")
+
+code_evidence = valid.copy()
+code_evidence[2] = ("CLEAR", "")
+assert decide(code_evidence) == "ACCEPT"
+assert decide(code_evidence, radar=reviewer.RADAR.replace("revoked grant", "open grant")) == "HOLD"
+assert decide(code_evidence, radar=reviewer.RADAR.replace("revoked grant", "\n\nrevoked grant")) == "HOLD"
+assert decide(code_evidence, radar=reviewer.RADAR + " " + "x" * 1200) == "HOLD"
+code_evidence[2] = ("DEFECT", reviewer.RADAR)
+assert decide(code_evidence) == "HOLD"
+print("5 recovery evidence checks passed, including model holds and missing controls")

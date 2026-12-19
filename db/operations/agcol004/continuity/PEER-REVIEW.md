@@ -28,3 +28,12 @@ Use the existing Test delivery jobs and host observation records during worker
 preflight. A successful delivery tick confirms scheduler execution. Require a
 timestamped task claim to establish a fresh unattended start and a verified
 independent review and consumer receipt to establish completion.
+
+### Local generation limits
+
+The ordinary structured reviewer may generate up to 384 tokens per check.
+The isolated, forced-reasoning comparison may generate up to 1536 tokens per
+check, including the reasoning the model produces before the final JSON.
+The existing request and job timeouts still apply. A length stop fails review
+even if the partial reply parses. These are project-side Ollama generation
+settings. No ChatGPT credit or API budget setting participates.

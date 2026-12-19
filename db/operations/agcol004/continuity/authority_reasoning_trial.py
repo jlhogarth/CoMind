@@ -7,7 +7,7 @@ from unittest.mock import patch
 import authority_review
 import live
 
-MODE = {"candidate": "bounded-reasoning", "model": live.REVIEW_MODEL, "num_predict": 720}
+MODE = {"candidate": "bounded-reasoning", "model": live.REVIEW_MODEL, "num_predict": 1536}
 
 
 def candidate_request(original):

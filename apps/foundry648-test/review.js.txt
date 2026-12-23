@@ -35,28 +35,92 @@ function clearSession(){
   hideReview();
 }
 element("exit").onclick=()=>{clearSession();location.reload()};
-element("send").onclick=async()=>{
+const sendButton=element("send");
+const verifyButton=element("verify");
+const emailCooldownKey="foundry-email-cooldown";
+const emailCooldownMs=60_000;
+function delayResend(label,until){
+  sendButton.textContent=label;
+  sendButton.disabled=true;
+  const remaining=until-Date.now();
+  setTimeout(()=>{
+    sendButton.textContent="Resend sign-in email";
+    sendButton.disabled=false;
+  },Math.max(0,remaining));
+}
+const [emailRequestState,emailRequestUntil]=(sessionStorage.getItem(emailCooldownKey)||"").split(":");
+if(Number(emailRequestUntil)>Date.now()){
+  const wasAccepted=emailRequestState==="accepted";
+  delayResend(wasAccepted?"Email requested":"Please wait",Number(emailRequestUntil));
+  status(wasAccepted
+    ?"A sign-in email was already requested. Check your inbox for the newest message."
+    :"Email requests are temporarily limited. Wait before resending.");
+}
+sendButton.onclick=async()=>{
+  const email=element("email");
+  if(sendButton.disabled)return;
+  if(!email.value.trim()||!email.checkValidity()){
+    status("Enter a valid Test account email address first.");
+    email.focus();
+    return;
+  }
+  sendButton.disabled=true;
+  sendButton.textContent="Sending email…";
+  status("Requesting a sign-in email…");
   try{
-    await post("/auth/v1/otp?redirect_to="+encodeURIComponent(location.origin+"/"),{email:element("email").value.trim(),create_user:false});
-    status("Check the inbox for your Test account.");
-  }catch{status("Email unavailable. Check your address or try again later.")}
+    await post("/auth/v1/otp?redirect_to="+encodeURIComponent(location.origin+"/"),{email:email.value.trim(),create_user:false});
+    const until=Date.now()+emailCooldownMs;
+    sessionStorage.setItem(emailCooldownKey,"accepted:"+until);
+    delayResend("Email requested",until);
+    status("Email requested. Check your inbox or Spam for the newest code or link, then enter it below and select Sign in.");
+  }catch(error){
+    if(error.status===429){
+      const until=Date.now()+emailCooldownMs;
+      sessionStorage.setItem(emailCooldownKey,"limited:"+until);
+      delayResend("Please wait",until);
+      status("Email requests are temporarily limited. If you already have an email, use the newest one. Otherwise, wait before resending.");
+    }else{
+      sendButton.textContent="Email sign-in instructions";
+      sendButton.disabled=false;
+      status("Could not request a sign-in email. Check the address and try again.");
+    }
+  }
 };
-element("verify").onclick=async()=>{
+verifyButton.onclick=async()=>{
+  const code=element("code");
+  const value=code.value.trim();
+  if(verifyButton.disabled)return;
+  if(!value){
+    status("Enter the code or link from the latest email first.");
+    code.focus();
+    return;
+  }
+  verifyButton.disabled=true;
+  status("Checking your sign-in code or link…");
   try{
-    const value=element("code").value.trim();
-    element("code").value="";
     let request={email:element("email").value.trim(),token:value,type:"email"};
     if(value.startsWith("https://")){
       const url=new URL(value);
-      if(url.origin!==base||url.pathname!=="/auth/v1/verify"||!url.searchParams.get("token"))throw Error();
+      if(url.origin!==base||url.pathname!=="/auth/v1/verify"||!url.searchParams.get("token")){
+        status("This link is not from the Foundry Test sign-in email. Paste the original link or use the email code.");
+        return;
+      }
       request={token_hash:url.searchParams.get("token"),type:"email"};
     }
+    code.value="";
     const data=await post("/auth/v1/verify",request);
     if(!data.access_token)throw Error();
     session=data.access_token;
     sessionStorage.setItem("review",session);
+    sessionStorage.removeItem(emailCooldownKey);
     await load();
-  }catch{status("Sign-in failed. Check the latest code or link.")}
+  }catch(error){
+    status(error.status===400||error.status===403
+      ?"This code or link could not be verified. It may have expired or been used. Request a new email and use its newest code or link."
+      :"Could not verify sign-in. Check your connection and try again.");
+  }finally{
+    verifyButton.disabled=false;
+  }
 };
 async function load(command,body={}){
   if(busy)return;

@@ -32,6 +32,7 @@ function clearSession(){
   session=null;
   sessionStorage.removeItem("review");
   sessionStorage.removeItem(verifierKey);
+  localStorage.removeItem(emailVerifierKey);
   hideReview();
 }
 element("exit").onclick=()=>{clearSession();location.reload()};
@@ -39,6 +40,7 @@ const sendButton=element("send");
 const verifyButton=element("verify");
 const emailCooldownKey="foundry-email-cooldown";
 const emailCooldownMs=60_000;
+const emailVerifierKey="foundry-email-pkce-verifier";
 function delayResend(label,until){
   sendButton.textContent=label;
   sendButton.disabled=true;
@@ -53,7 +55,7 @@ if(Number(emailRequestUntil)>Date.now()){
   const wasAccepted=emailRequestState==="accepted";
   delayResend(wasAccepted?"Email requested":"Please wait",Number(emailRequestUntil));
   status(wasAccepted
-    ?"A sign-in email was already requested. Check your inbox for the newest message."
+    ?"A sign-in email was already requested. Open the newest link in the same browser that requested it."
     :"Email requests are temporarily limited. Wait before resending.");
 }
 sendButton.onclick=async()=>{
@@ -68,11 +70,18 @@ sendButton.onclick=async()=>{
   sendButton.textContent="Sending email…";
   status("Requesting a sign-in email…");
   try{
-    await post("/auth/v1/otp?redirect_to="+encodeURIComponent(location.origin+"/"),{email:email.value.trim(),create_user:false});
+    const verifier=base64url(crypto.getRandomValues(new Uint8Array(48)));
+    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier));
+    sessionStorage.removeItem(verifierKey);
+    await post("/auth/v1/otp?redirect_to="+encodeURIComponent(location.origin+"/"),{
+      email:email.value.trim(),create_user:false,
+      code_challenge:base64url(new Uint8Array(digest)),code_challenge_method:"s256"
+    });
+    localStorage.setItem(emailVerifierKey,verifier);
     const until=Date.now()+emailCooldownMs;
     sessionStorage.setItem(emailCooldownKey,"accepted:"+until);
     delayResend("Email requested",until);
-    status("Email requested. Check your inbox or Spam for the newest code or link, then enter it below and select Sign in.");
+    status("Email requested. Open the newest link from your inbox in the same browser that requested it.");
   }catch(error){
     if(error.status===429){
       const until=Date.now()+emailCooldownMs;
@@ -113,6 +122,7 @@ verifyButton.onclick=async()=>{
     session=data.access_token;
     sessionStorage.setItem("review",session);
     sessionStorage.removeItem(emailCooldownKey);
+    localStorage.removeItem(emailVerifierKey);
     await load();
   }catch(error){
     status(error.status===400||error.status===403
@@ -229,18 +239,38 @@ element("google").onclick=async()=>{
 async function restoreSignIn(){
   const url=new URL(location.href);
   const code=url.searchParams.get("code");
-  const failed=url.searchParams.has("error")||new URLSearchParams(location.hash.slice(1)).has("error");
-  if(!code&&!failed){if(session)await load();return}
+  const fragment=new URLSearchParams(url.hash.slice(1));
+  const failed=url.searchParams.has("error")||fragment.has("error");
+  const oldEmailReturn=fragment.has("access_token");
+  if(!code&&!failed&&!oldEmailReturn){if(session)await load();return}
   history.replaceState(null,"",url.pathname);
-  const verifier=sessionStorage.getItem(verifierKey);
+  if(oldEmailReturn){
+    status("This link uses the previous sign-in flow. Request a new email, then open its link in this same browser.");
+    return;
+  }
+  const googleVerifier=sessionStorage.getItem(verifierKey);
+  const emailVerifier=googleVerifier?null:localStorage.getItem(emailVerifierKey);
+  const verifier=googleVerifier||emailVerifier;
   sessionStorage.removeItem(verifierKey);
+  if(failed||!code||!verifier){
+    status(googleVerifier?"Google sign-in did not finish. Try again in this tab."
+      :"This email sign-in did not finish. Request a new link and open it in the same browser.");
+    return;
+  }
+  status("Finishing sign-in…");
   try{
-    if(failed||!code||!verifier)throw Error();
     const data=await post("/auth/v1/token?grant_type=pkce",{auth_code:code,code_verifier:verifier});
     if(!data.access_token)throw Error();
     session=data.access_token;
     sessionStorage.setItem("review",session);
+    sessionStorage.removeItem(emailCooldownKey);
+    if(emailVerifier&&localStorage.getItem(emailVerifierKey)===emailVerifier){
+      localStorage.removeItem(emailVerifierKey);
+    }
     await load();
-  }catch{status("Google sign-in did not finish. Try again in this tab.")}
+  }catch{
+    status(googleVerifier?"Google sign-in did not finish. Try again in this tab."
+      :"This link could not be verified. Request a new link and open it in the same browser.");
+  }
 }
 void restoreSignIn();

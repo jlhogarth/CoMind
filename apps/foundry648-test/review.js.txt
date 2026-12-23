@@ -217,7 +217,7 @@ element("google").onclick=async()=>{
     const verifier=base64url(crypto.getRandomValues(new Uint8Array(48)));
     const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier));
     const url=new URL("/auth/v1/authorize",base);
-    url.search=new URLSearchParams({provider:"google",redirect_to:location.origin+"/",
+    url.search=new URLSearchParams({provider:"google",redirect_to:location.origin+"/",prompt:"select_account",
       code_challenge:base64url(new Uint8Array(digest)),code_challenge_method:"s256"});
     sessionStorage.setItem(verifierKey,verifier);
     location.assign(url.href);

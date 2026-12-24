@@ -172,3 +172,64 @@ class ReportTests(TestCase):
             self.assertEqual(sql.call_count,4)
             probe.assert_not_called()
 
+
+
+class CostFilterTests(TestCase):
+    def fixture(self, fault=None):
+        calls = []
+        def fetch(url, args, token):
+            calls.append(dict(args))
+            self.assertEqual(args['project_ids'], ['proj_fixture'])
+            source = args.get('api_source')
+            family = args.get('model_families')
+            data = []
+            for t in range(args['start_time'], args['end_time'], 86400):
+                rows = [
+                    dict(project_id='proj_fixture', api_source='agents_api',
+                         model_family='fixture-family', line_item='a', amount={'currency':'usd','value':'1.50'}),
+                    dict(project_id='proj_fixture', api_source='unlabeled',
+                         model_family=None, line_item='b', amount={'currency':'usd','value':'-0.25'}),
+                ]
+                if args['group_by'] == ['project_id']:
+                    rows = [dict(project_id='proj_fixture', amount={'currency':'usd','value':'1.25'})]
+                if source:
+                    rows = [row for row in rows if row['api_source'] == source]
+                    if fault == 'mismatch' and source == 'agents_api':
+                        rows[0]['amount']['value'] = '1.25'
+                    if fault == 'wrong_label' and source == 'unlabeled':
+                        rows[0]['api_source'] = 'agents_api'
+                if family:
+                    rows = [row for row in rows if row['model_family'] == family]
+                data.append(dict(start_time=t, end_time=t+86400, results=rows))
+            if fault == 'missing_day' and source:
+                data.pop()
+            return dict(data=data, has_more=False)
+        return fetch, calls
+
+    def test_full_reconciliation_and_null_family(self):
+        fetch, calls = self.fixture()
+        with mock.patch('builtins.print') as output:
+            r.probe_cost_filters(END, ['proj_fixture'], 'synthetic', fetch)
+        self.assertEqual(len(calls), 5)
+        self.assertEqual([c.get('api_source') for c in calls[2:4]], ['agents_api', 'unlabeled'])
+        self.assertEqual(calls[4]['model_families'], 'fixture-family')
+        self.assertNotIn('fixture-family', str(output.call_args_list))
+
+    def test_reject_wrong_amount_wrong_label_or_missing_coverage(self):
+        for fault in ('mismatch', 'wrong_label', 'missing_day'):
+            with self.subTest(fault=fault):
+                fetch, calls = self.fixture(fault)
+                with mock.patch('builtins.print') as output:
+                    with self.assertRaises(RuntimeError):
+                        r.probe_cost_filters(END, ['proj_fixture'], 'synthetic', fetch)
+                    output.assert_not_called()
+
+    @mock.patch.dict(os.environ, GITHUB_REPOSITORY=r.REPO, GITHUB_REF='refs/heads/main',
+                     GITHUB_RUN_ID='fixture', GH_TOKEN='fixture', PROJECT_IDS='proj_fixture',
+                     BILLING_KEY='fixture')
+    @mock.patch('report.get', return_value={'created_at':str(END)})
+    def test_filter_mode_never_mutates_journal(self, *_):
+        with mock.patch('report.probe_cost_filters') as probe, mock.patch('report.sql') as sql:
+            r.main(verify_cost_filters=True)
+            probe.assert_called_once_with(END, ['proj_fixture'], 'fixture')
+            sql.assert_not_called()

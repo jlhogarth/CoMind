@@ -44,3 +44,10 @@ jobs:
           BILLING_KEY: ${{ secrets.COMIND_FINOPS_OPENAI_ADMIN_KEY }}
           PROJECT_IDS: ${{ vars.COMIND_FINOPS_PROJECT_IDS }}
         run: python3 -IB scripts/weekly_compute/report.py
+      - name: Reconcile native cost filters without journal mutation
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BILLING_KEY: ${{ secrets.COMIND_FINOPS_OPENAI_ADMIN_KEY }}
+          PROJECT_IDS: ${{ vars.COMIND_FINOPS_PROJECT_IDS }}
+        run: python3 -IB scripts/weekly_compute/report.py --verify-cost-filters

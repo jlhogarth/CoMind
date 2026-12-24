@@ -28,6 +28,14 @@ The following are permitted when used deliberately:
 
 An agent may report success only when it can cite the executed validation, schema comparison, test result, or deployment record that establishes success. Unsupported confidence is not evidence.
 
+## Managed Development and Test workspace
+
+Before the first edit, verify the lane owner, issue, branch, PR, remote head, worktree state, and Test target. Read back the active host's effective sandbox, approvals, project trust, network scope, and runner binding before relying on those controls. Treat settings for a separately installed CLI as a separate surface. If a required control is unavailable or cannot be verified, checkpoint the affected action and continue authorized work that does not depend on it. Keep dependency installation tied to the committed lockfile and inspect package lifecycle scripts before granting access.
+
+Apply the existing Conversation Mode Gate, Pre-Execution Compute Gate, and Resume Confirmation. Keep routine work on the adequate current route. Apply [GOV-DEV-015](docs/governance/GOV-DEV-015-WORK-CHAT-COMPUTE-MODE-NOTIFICATION.md) for the existing advisory and required notices. Select from verified available settings, use the least costly adequate fallback when a candidate is unavailable, and checkpoint only the affected action when a manual change is required.
+
+Before a consequential operation, record its stable ID, scope, authority, expected effect, and readback method. Before a wait or restart, preserve the current Continuity Capsule and RunBook checkpoint. Reconcile the exact revision, provider state, and lease where applicable before replay. Use [the existing AED approval recovery workflow](.github/workflows/aed-app-001-approval-recovery.yml) for isolated process-replacement proof. A hosted resume claim also requires evidence of the actual consumer, trigger, worker binding, and independent receipt for that workspace.
+
 ## Credit-first benefit gate (GOV-DEV-016)
 
 Before selecting a paid service or provider route, check whether the current subscription or service provides applicable included usage or benefit credits. Verify the issued grant, receiving organization and project, remaining balance, expiry, terms, and purchased-credit/recharge spillover from authoritative account evidence. Prefer a verified eligible credit-funded route over additional cash spending when it meets the same capability, quality, latency, privacy, security, and authority requirements. Adequate deterministic/local work still takes precedence. Never treat an advertised offer as an activated balance or unknown as zero.

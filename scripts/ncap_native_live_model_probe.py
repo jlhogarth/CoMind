@@ -116,7 +116,7 @@ def main():
 model = "qwen2.5:3b"
 model_provider = "comind_local_probe"
 model_context_window = 16384
-approval_policy = "untrusted"
+approval_policy = "never"
 sandbox_mode = "read-only"
 [analytics]
 enabled = false
@@ -132,7 +132,7 @@ stream_max_retries = 0
             app = App(home, root)
             instances.append(app)
             start = app.rpc("thread/start", {"cwd": tmp, "sandbox": "read-only",
-                "approvalPolicy": "untrusted", "ephemeral": False, "historyMode": "legacy"})
+                "approvalPolicy": "never", "ephemeral": False, "historyMode": "legacy"})
             ident = start["thread"]["id"]
             marker = "CM-" + uuid.uuid4().hex[:10].upper()
             # A real visible user turn, not raw injected context.

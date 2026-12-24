@@ -33,6 +33,7 @@ class Workflow:
         self.results = []
         self.error = ''
         self.csrf = secrets.token_urlsafe(32)
+        self.approval_token = None
         self.report = None
         self.credits = None
         self.audit('session_started', 'no external API calls permitted')
@@ -55,6 +56,7 @@ class Workflow:
         self.results = []
         self.report = None
         self.error = ''
+        self.approval_token = secrets.token_urlsafe(32)
         self.audit('file_selected', {'filename': filename, 'bytes':len(raw),
                                     'index':selection, 'reported_work_credits':credits})
 
@@ -93,7 +95,7 @@ class Workflow:
                                               'result':result if step != 3 else
                                               {'top_message_numbers':[x['n'] for x in result['top_15']]}})
 
-W = Workflow()
+W: Workflow
 
 CSS = '''<style>body{margin:0;background:#0b1323;color:#ecf3ff;font:16px system-ui,sans-serif}
 main{max-width:920px;margin:35px auto;padding:0 20px}h1{font-size:2rem}h2{font-size:1.35rem}
@@ -128,6 +130,7 @@ def page():
             if current < len(STEPS):
                 cards.append('<p class="ok">Preflight: 0 API calls; 0 model input tokens queued; 0 model output tokens queued; 0 Work credits intentionally requested. Local analysis only.</p>')
                 cards.append(f'<form method="post" action="/approve"><input type="hidden" name="csrf" value="{W.csrf}">'
+                             f'<input type="hidden" name="approval" value="{W.approval_token}">'
                              f'<button type="submit">Approve and run ONLY step {current+1}: {html.escape(STEPS[current])}</button></form>')
             else:
                 cards.append('<p class="ok">All steps completed. JSON report is available below.</p>')
@@ -183,6 +186,11 @@ class Handler(BaseHTTPRequestHandler):
                 if fields.get('csrf',[''])[0] != W.csrf:
                     self._send(403,'Invalid approval token','text/plain')
                     return
+                approval = fields.get('approval', [''])[0]
+                if W.stage >= len(STEPS) or approval != W.approval_token:
+                    self._send(409, 'Approval is out of date. Reload the page and review the current step.', 'text/plain')
+                    return
+                W.approval_token = secrets.token_urlsafe(32)
                 try:
                     W.advance()
                 except Exception as ex:
@@ -232,8 +240,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global W
     port=8765
     server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    W = Workflow()
     print(f'AED Cost Gate: http://127.0.0.1:{port} (Ctrl+C to stop)')
     server.serve_forever()
 

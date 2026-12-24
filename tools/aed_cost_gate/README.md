@@ -26,11 +26,13 @@ This dependency download is NOT an OpenAI inference call. Initial `tiktoken` enc
 ## Run
 
 ```bash
-python -m unittest -v test_analyzer.py
+python -m unittest -v
 python app.py
 ```
 
 Open **http://127.0.0.1:8765** on the same computer. Upload the JSON export, optionally enter the reported **190** Work credits, then click each approval button **one at a time**. Stop and inspect the result after every step. Save the report at the end. Close the process with Ctrl+C.
+
+Each approval applies to the step displayed for the current upload. If an old form is rejected, reload the page and review the current step before approving it.
 
 The application binds to loopback only. It cannot be reached from your iPhone unless the server and access path are deliberately changed. Do not expose this development server to the public internet.
 

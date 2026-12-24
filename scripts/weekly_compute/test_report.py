@@ -1,6 +1,7 @@
 """Synthetic fixtures only."""
 from datetime import date
 from unittest import TestCase, mock
+from urllib.error import HTTPError
 import os
 import report as r
 
@@ -50,6 +51,99 @@ class ReportTests(TestCase):
         self.assertIsNone(r.optional(r.org,*args,unmapped))
         self.assertIsNone(r.org(*args, lambda *a: dict(data=[], has_more=False)))
 
+    def test_native_cost_detailed_fields_and_signed_adjustments(self):
+        end = date(2027, 1, 8)
+        def fetch(url, args, token):
+            self.assertEqual(args['group_by'], list(r.COST_GROUPS))
+            return dict(data=[dict(start_time=t, end_time=t+86400, results=[
+                dict(project_id='proj_fixture', line_item='not-a-model-name',
+                     model='native-model', model_family='provider-family',
+                     token_type='input_cache_write_30m', api_source='unlabeled',
+                     completion_window='2h', amount=dict(currency='usd', value='-0.05'),
+                     list_amount=dict(currency='usd', value='0.09'),
+                     quantity=2, quantity_unit='1000_tokens')])
+                for t in range(args['start_time'],args['end_time'],86400)], has_more=False)
+        charges=r.org(end,'costs',['proj_fixture'],'synthetic',fetch)
+        self.assertEqual(r.total(charges[0],'usd'),r.Decimal('-0.35'))
+        self.assertEqual(r.total(charges[1],'list_usd'),r.Decimal('0.63'))
+        text=r.render(end,[],charges,None,None,'fixture')
+        for item in ('provider-family','native-model','input_cache_write_30m',
+                     'unlabeled','1000_tokens', '2h', '0.63','-0.35'):
+            self.assertIn(item,text)
+        self.assertNotIn('Direct API, USD',text)
+
+    def test_native_partial_unknown_and_unit_separation(self):
+        rows=[dict(usd=r.Decimal('1.0'), list_usd=None, line_item='input',
+                   quantity=1,quantity_unit='tokens',native_grouping=True),
+              dict(usd=r.Decimal('2.0'),list_usd=r.Decimal('3'),line_item='input',
+                   quantity=2,quantity_unit='1000_tokens',native_grouping=True)]
+        result, notes=r.native_cost_rows(date(2026,12,25),[rows,rows])
+        rendered='\n'.join(result)
+        self.assertIn('list-price cost, USD (before discounts/incentives) | unknown | unknown',rendered)
+        self.assertIn('“tokens” | 1 | 1',rendered)
+        self.assertIn('“1000_tokens” | 2 | 2',rendered)
+        self.assertIn('(unattributed)',rendered)
+        self.assertTrue(notes)
+
+    def test_expanded_grouping_fallback_only_on_400(self):
+        def fetch(url,args,token):
+            if args['group_by']==list(r.COST_GROUPS):
+                raise HTTPError(url,400,'fixture',None,None)
+            self.assertEqual(args['group_by'],list(r.LEGACY_COST_GROUPS))
+            return dict(data=[dict(start_time=t,end_time=t+86400,results=[
+                dict(project_id='proj_fixture',line_item='foo',amount=dict(currency='usd',value=1))])
+                for t in range(args['start_time'],args['end_time'],86400)],has_more=False)
+        c=r.org(END,'costs',['proj_fixture'],'synthetic',fetch)
+        self.assertEqual(r.total(c[1],'usd'),7)
+        self.assertIn('Expanded native cost grouping rejected',r.render(END,[],c,None,None,'fixture'))
+        calls=[]
+        def denied(url,args,token):
+            calls.append(args)
+            raise HTTPError(url,403,'fixture',None,None)
+        self.assertIsNone(r.optional(r.org,END,'costs',['proj_fixture'],'synthetic',denied))
+        self.assertEqual(len(calls),1)
+
+    def test_duplicate_groups_cursor_and_invalid_money(self):
+        def fetch(url,args,token):
+            t=args['start_time']
+            row=dict(project_id='proj_fixture',amount=dict(currency='usd',value=1))
+            return dict(data=[dict(start_time=t,end_time=t+86400,results=[row,row])],has_more=False)
+        self.assertIsNone(r.optional(r.org,END,'costs',['proj_fixture'],'synthetic',fetch))
+        for value in ('NaN','Infinity'):
+            with self.assertRaises(ValueError):
+                r.usd(dict(currency='usd',value=value))
+        def repeat(url,args,token):
+            return dict(data=[],has_more=True,next_page='same')
+        self.assertIsNone(r.optional(r.org,END,'costs',['proj_fixture'],'synthetic',repeat))
+
+    def test_probe_read_only_unavailable(self):
+        with mock.patch('report.org_buckets',return_value=None), mock.patch('report.org',return_value=None):
+            with self.assertRaises(RuntimeError):
+                r.probe_native(END,['proj_fixture'],'synthetic')
+
+    @mock.patch.dict(os.environ, GITHUB_REPOSITORY=r.REPO, GITHUB_REF='refs/heads/main',
+                     GITHUB_RUN_ID='fixture', GH_TOKEN='fixture',
+                     GITHUB_EVENT_NAME='push', PROJECT_IDS='proj_fixture', BILLING_KEY='fixture')
+    @mock.patch('report.get',return_value={'created_at':str(END)})
+    def test_existing_receipt_main_push_probes_without_mutation(self,*args):
+        with mock.patch('report.saved',return_value='original receipt'), \
+             mock.patch('report.probe_native') as probe, mock.patch('report.sql') as sql:
+            r.main()
+            probe.assert_called_once_with(END,['proj_fixture'],'fixture')
+            sql.assert_not_called()
+
+    def test_probe_emits_capability_flags_only(self):
+        payload=[[dict(usd=r.Decimal('123.45'),list_usd=r.Decimal('234.56'),
+                       model='private-label')],[]]
+        with mock.patch('report.org_buckets',return_value=payload), \
+             mock.patch('report.org',return_value=[[],[]]), mock.patch('builtins.print') as output:
+            r.probe_native(END,['proj_fixture'],'synthetic')
+            printed=str(output.call_args_list)
+            self.assertIn('coverage verified',printed)
+            self.assertNotIn('123.45',printed)
+            self.assertNotIn('private-label',printed)
+            self.assertNotIn('synthetic',printed)
+
     def test_ci_and_delta(self):
         def fetch(url, args, token):
             return dict(total_count=1, workflow_runs=[dict(id=1,created_at=args['created'],conclusion='failure')])
@@ -75,3 +169,4 @@ class ReportTests(TestCase):
             r.main()
             self.assertEqual(len(saved),1)
             self.assertEqual(sql.call_count,4)
+

@@ -403,6 +403,30 @@
         "reason": "Default-branch trigger and private delivery not yet observed together.",
         "wakeCondition": "Verify scheduled Actions run, interrupted retry, independent reader and disable control."
       }
+    },
+    {
+      "routeId": "ops-652-test-pg-cron",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/652",
+      "routeState": "scheduled_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": null,
+      "interruption": null,
+      "recovery": null,
+      "independentReceipt": null,
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/issues/652"
+      ],
+      "verifiedAt": "2026-12-12",
+      "lastObservedDate": "2026-12-12",
+      "limitation": "Test scheduler containment only. Independent hourly notification and business reconciliation after a real interruption remain unverified.",
+      "nextAction": "Compare Test events, AED intervention receipt and owner output evidence before closing.",
+      "sourceAccess": "supported_provider_api",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/652",
+        "reason": "No end-to-end alert receipt for a real incident.",
+        "wakeCondition": "AED watch records a matching escalation and owner verifies the recovered effect."
+      }
     }
   ],
   "inventoryScope": "Inspected Development/Test provider routes and isolated process proofs; not a census of every historical CoMind module or connected service."

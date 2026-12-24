@@ -1,0 +1,77 @@
+name: AED 60-minute isolated Test trial
+
+on:
+  push:
+    branches: ['issue-569-foundry-test-worker']
+    paths: ['.github/workflows/aed-one-hour-test-trial.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aed-one-hour-isolated-test
+  cancel-in-progress: false
+
+jobs:
+  trial:
+    if: github.repository == 'jlhogarth/CoMind' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 66
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify dedicated Test source and launch window
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(date -u +%s)" -lt "$(date -u -d '2026-11-30T04:49:00Z' +%s)"
+          echo "AED_TEST_TRIAL_SOURCE=$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build the committed AED worker
+        working-directory: server
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Download and verify Temporal CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/temporal-1.9.1.tgz"
+          curl -fLsS --max-time 60 -o "$bundle" https://github.com/temporalio/cli/releases/download/v1.9.1/temporal_cli_1.9.1_linux_amd64.tar.gz
+          echo "09a0326a51db84d02735e53542b9ebd8c4758daf47482a9ab0abce15844e60d5  $bundle" | sha256sum -c -
+          tar -xzf "$bundle" -C "$RUNNER_TEMP" temporal
+      - name: Run AED for one bounded hour and verify shutdown
+        working-directory: server
+        env:
+          AED_SOAK_SECONDS: '3600'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(date -u +%s)" -lt "$(date -u -d '2026-11-30T04:49:00Z' +%s)"
+          trial_dir="$(mktemp -d "$RUNNER_TEMP/aed-trial.XXXXXX")"
+          "$RUNNER_TEMP/temporal" server start-dev --ip 127.0.0.1 --headless --db-filename "$trial_dir/temporal.db" >"$trial_dir/temporal.log" 2>&1 &
+          temporal_pid=$!
+          cleanup() {
+            kill "$temporal_pid" 2>/dev/null || true
+            wait "$temporal_pid" 2>/dev/null || true
+            if kill -0 "$temporal_pid" 2>/dev/null; then
+              echo 'Temporal cleanup did not pass'
+              return 1
+            fi
+            rm -rf -- "$trial_dir"
+            echo '{"event":"aed_trial_temporal_stopped","verified":true}'
+          }
+          trap cleanup EXIT
+          ready=false
+          for attempt in $(seq 1 60); do
+            if bash -c 'true > /dev/tcp/127.0.0.1/7233' 2>/dev/null; then ready=true; break; fi
+            if ! kill -0 "$temporal_pid" 2>/dev/null; then cat "$trial_dir/temporal.log"; exit 1; fi
+            sleep 0.25
+          done
+          test "$ready" = true
+          timeout --kill-after=5s 3620s node test/aed-liveness-hour.integration.mjs

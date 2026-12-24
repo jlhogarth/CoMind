@@ -157,3 +157,41 @@ fi
 
 printf 'Paid-provider budget authority verification passed. Race results: %s ; %s\n' \
   "${race_results[0]}" "${race_results[1]}"
+
+# #590: reuse this isolated database and retire the unspent same-envelope fixture.
+psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -c "
+  SELECT public.comind_close_unspent_paid_provider_reservation(id,'cancelled','fixture_closed')
+  FROM public.comind_cost_reservations WHERE envelope_id=${envelope_id} AND status='reserved';"
+shared="${repository_root}/db/migrations/20261217_001_shared_test_monthly_admission.sql"
+psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -f "$shared" -f "$shared" \
+  -f "${repository_root}/db/migrations/verify_20261217_001_shared_test_monthly_admission.sql"
+guard="${repository_root}/db/migrations/20261219_001_shared_monthly_admission_guards.sql"
+psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -f "$guard" -f "$guard" \
+  -f "${repository_root}/db/migrations/verify_20261219_001_shared_monthly_admission_guards.sql"
+psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -c "
+  INSERT INTO public.comind_budget_policies(
+    policy_name,environment,period_type,soft_limit_amount,hard_limit_amount,effective_from,effective_until)
+  VALUES ('comind-shared-test-monthly-usd','test','monthly',8,10,
+    date_trunc('month',now(),'America/Indiana/Indianapolis'),
+    (date_trunc('month',now() AT TIME ZONE 'America/Indiana/Indianapolis') + interval '1 month')
+      AT TIME ZONE 'America/Indiana/Indianapolis');"
+new_envelope() {
+  psql "${DATABASE_URL}" -X -Atq -v ON_ERROR_STOP=1 -c "
+    INSERT INTO public.comind_workflow_cost_envelopes(owner_agent_id,objective,environment,
+      capability_level,estimated_cost,soft_limit_amount,hard_limit_amount,max_iterations,max_duration_seconds,status)
+    VALUES ('${agent_id}'::uuid,'shared-race','test',2,0,8,10,4,300,'authorized') RETURNING id;"
+}
+left_id="$(new_envelope)"
+right_id="$(new_envelope)"
+psql "${DATABASE_URL}" -X -v ON_ERROR_STOP=1 -c "UPDATE public.comind_workflow_cost_envelopes SET environment='development' WHERE id=$right_id;"
+(envelope_id="$left_id"; reserve_one 'shared-left' "${race_dir}/left.out") &
+pid_a=$!
+(envelope_id="$right_id"; reserve_one 'shared-right' "${race_dir}/right.out") &
+pid_b=$!
+wait "$pid_a"
+wait "$pid_b"
+test "$(cat "${race_dir}"/{left,right}.out | cut -d'|' -f1 | sort | paste -sd, -)" = 'false,true'
+test "$(psql "${DATABASE_URL}" -X -Atq -v ON_ERROR_STOP=1 -c "
+  SELECT count(*)=1 AND sum(reserved_amount)=6 FROM public.comind_cost_reservations
+  WHERE envelope_id IN ($left_id,$right_id) AND status='reserved';")" = t
+echo 'Shared monthly cross-envelope admission passed.'

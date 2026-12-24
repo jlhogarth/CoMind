@@ -117,13 +117,17 @@ def org(end, endpoint, projects, token, fetch=get):
     return org_buckets(end, endpoint, projects, token, ('project_id', 'model'), fetch)
 
 
-def org_buckets(end, endpoint, projects, token, groups, fetch):
+def org_buckets(end, endpoint, projects, token, groups, fetch, *, filters=None):
     if not token or not projects or any(not re.fullmatch(r'proj_[\w-]+', p) for p in projects):
         return None
     stop = (end - date(1970, 1, 1)).days * 86400
     start = stop - 14 * 86400
     args = dict(start_time=start, end_time=stop, bucket_width='1d', limit=14,
                 project_ids=projects, group_by=list(groups))
+    if filters is not None:
+        if endpoint != "costs" or set(filters) - {"api_source", "model_families"}:
+            raise ValueError("Unexpected cost filters")
+        args.update(filters)
     days, weeks, cursors = set(), [[], []], set()
     for _ in range(30):
         page = fetch(API+endpoint, args, token)
@@ -142,6 +146,7 @@ def org_buckets(end, endpoint, projects, token, groups, fetch):
                         raise ValueError('Duplicate cost group')
                     seen_groups.add(signature)
                     event = cost_event(row, groups)
+                    event.update(bucket_start=ts, project_id=row["project_id"])
                 else:
                     event = dict(zip(FIELDS, [row['num_model_requests'], row['input_tokens'],
                                               row.get('input_cached_tokens'), row['output_tokens']]))
@@ -346,7 +351,53 @@ def probe_native(end, projects, key, fetch=get):
            else 'no (no populated values)'))
 
 
-def main(verify_native=False):
+def probe_cost_filters(end, projects, key, fetch=get):
+    """Read-only, project/day reconciliation; never log monetary data."""
+    def read(groups, **filters):
+        result = org_buckets(end, 'costs', projects, key, groups, fetch,
+                             filters=filters or None)
+        if result is None:
+            raise RuntimeError('Incomplete filter coverage')
+        return [row for week in result for row in week]
+
+    def totals(rows):
+        result = {}
+        for row in rows:
+            k = (row['bucket_start'], row['project_id'])
+            result[k] = result.get(k, Decimal(0)) + row['usd']
+        return {k: v for k, v in result.items() if v != 0}
+
+    def confirm(rows, expected, dimension, label):
+        if any(row.get(dimension) != label for row in rows):
+            raise RuntimeError('Unexpected native filter attribution')
+        if totals(rows) != totals(expected):
+            raise RuntimeError('Filtered cost mismatch')
+
+    baseline = read(('project_id',))
+    grouped = read(COST_GROUPS)
+    if totals(baseline) != totals(grouped):
+        raise RuntimeError('Grouped cost mismatch')
+    sources = ('agents_api', 'unlabeled')
+    if any(row.get('api_source') not in sources for row in grouped):
+        raise RuntimeError('Unrecognized source attribution; retain unknown')
+    for source in sources:
+        confirm(read(COST_GROUPS, api_source=source),
+                [row for row in grouped if row.get('api_source') == source],
+                'api_source', source)
+    families = sorted({row['model_family'] for row in grouped
+                       if row.get('model_family') is not None})
+    # One bounded, exact-name family probe; null families remain in total.
+    if families:
+        family = families[0]
+        confirm(read(COST_GROUPS, model_families=family),
+                [row for row in grouped if row.get('model_family') == family],
+                'model_family', family)
+    print('Native source filter reconciliation verified by day and project.')
+    print('Native model family filter verified: ' +
+          ('yes (one observed family)' if families else 'not exercised (none observed)'))
+
+
+def main(verify_native=False, verify_cost_filters=False):
     if os.environ.get('GITHUB_REPOSITORY') != REPO or os.environ.get('GITHUB_REF') != 'refs/heads/main':
         raise ValueError('Unexpected actor context')
     run = os.environ['GITHUB_RUN_ID']
@@ -355,6 +406,9 @@ def main(verify_native=False):
     created_day = date.fromisoformat(created[:10])
     projects = os.environ.get('PROJECT_IDS', '').split(',')
     key = os.environ.get('BILLING_KEY')
+    if verify_cost_filters:
+        probe_cost_filters(created_day, projects, key)
+        return
     if verify_native:
         # Use last complete UTC day, independently from the immutable weekly cutoff.
         probe_native(created_day, projects, key)
@@ -378,11 +432,13 @@ def main(verify_native=False):
 
 if __name__ == '__main__':
     try:
-        if sys.argv[1:] not in ([], ['--verify-native']):
+        if sys.argv[1:] not in ([], ['--verify-native'], ['--verify-cost-filters']):
             raise ValueError('Unexpected argument')
-        main(verify_native=sys.argv[1:] == ['--verify-native'])
+        main(verify_native=sys.argv[1:] == ['--verify-native'],
+             verify_cost_filters=sys.argv[1:] == ['--verify-cost-filters'])
     except Exception:
         sys.exit('Private report could not be verified. Inspect Test binding and journal before rerunning.')
     if not sys.argv[1:]:
         print('Private Test journal receipt verified.')
+
 

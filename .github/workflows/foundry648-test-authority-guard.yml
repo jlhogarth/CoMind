@@ -1,0 +1,77 @@
+name: Foundry 648 Test Authority Guard
+on:
+  pull_request:
+    paths:
+      - 'db/migrations/20261212_648_foundry_operator_control.sql'
+      - 'db/migrations/20261224_648_test_approval_guard.sql'
+      - 'db/verification/verify_20261212_648_foundry_operator_control.sql'
+      - '.github/workflows/foundry648-test-authority-guard.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: comind_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d comind_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/comind_ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Bootstrap synthetic Test fixture only
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            IF current_database() <> 'comind_ci' OR inet_server_addr() IS NULL THEN
+              RAISE EXCEPTION 'Unexpected fixture target';
+            END IF;
+          END $$;
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          CREATE SCHEMA auth;
+          CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+            SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+          $$;
+          CREATE SCHEMA comind;
+          CREATE TABLE comind.cm_foundry_deliberation (
+            deliberation_id uuid PRIMARY KEY,
+            task_id uuid NOT NULL,
+            status text NOT NULL
+          );
+          -- Synthetic fixture ID matching the existing rollback verification's selector.
+          INSERT INTO comind.cm_foundry_deliberation VALUES
+            ('00000000-0000-4000-8000-000000000647','9c56cbc5-0a25-4c5e-8215-54040e428088','open');
+          SQL
+      - name: Apply the existing Test control and restrictive approval guard
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/20261212_648_foundry_operator_control.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/20261224_648_test_approval_guard.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/20261224_648_test_approval_guard.sql
+      - name: Exercise exact approval, Production denial, replay, pause and revocation
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/verification/verify_20261212_648_foundry_operator_control.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            IF EXISTS (SELECT FROM foundry648.event) OR EXISTS (SELECT FROM foundry648.binding) THEN
+              RAISE EXCEPTION 'Verification failed to roll back';
+            END IF;
+          END $$;
+          SQL

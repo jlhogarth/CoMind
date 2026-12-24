@@ -1,0 +1,22 @@
+name: GAM-001 deterministic Living Documents
+on:
+  pull_request:
+    paths:
+      - 'living_documents/**'
+      - '.github/workflows/gam-001-living-documents.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-representation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source, authority, cache isolation and snapshots
+        run: python -m unittest discover -s living_documents -p 'test_*.py' -v

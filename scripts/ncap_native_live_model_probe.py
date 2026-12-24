@@ -17,7 +17,8 @@ class App:
     def __init__(self, home, root):
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR") if k in os.environ}
         env["CODEX_HOME"] = str(home)
-        self.stderr = open(root / ("app-" + uuid.uuid4().hex + ".log"), "wb")
+        self.stderr_path = root / ("app-" + uuid.uuid4().hex + ".log")
+        self.stderr = open(self.stderr_path, "wb")
         self.p = subprocess.Popen(["codex", "app-server", "--stdio"], env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr)
         self.buffer = b""
@@ -27,9 +28,11 @@ class App:
             self.rpc("initialize", {"clientInfo": {"name": "comind_test", "version": "1.0"},
                                    "capabilities": {"experimentalApi": True}})
             self.write({"method": "initialized", "params": {}})
-        except Exception:
+        except Exception as exc:
             self.close()
-            raise
+            diagnostic = self.stderr_path.read_text(errors="replace").strip()[-1400:]
+            # The process receives no credentials and only synthetic user input.
+            raise RuntimeError(f"startup: {exc}; stderr: {diagnostic}") from exc
 
     def write(self, message):
         self.p.stdin.write((json.dumps(message) + "\n").encode())
@@ -155,7 +158,7 @@ stream_max_retries = 0
                       "checkpoint_visible_through_thread_read", "checkpoint_recalled_by_new_model_turn")
             evidence["status"] = "passed" if all(evidence[k] for k in checks) else "failed"
         except Exception as exc:
-            evidence.update(status="blocked", error=str(exc)[:300])
+            evidence.update(status="blocked", error=str(exc)[:1800])
         finally:
             for app in instances:
                 app.close() if not app.stderr.closed else None

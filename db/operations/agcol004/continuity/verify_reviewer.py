@@ -10,11 +10,19 @@ def wire_label(control, status):
     )
 
 
-def decide(findings, scout=reviewer.SCOUT, radar=reviewer.RADAR):
+def decide(findings, scout=reviewer.SCOUT, radar=reviewer.RADAR, *, second=None):
     controls = ("authority", *live.REVIEW_CHECKS)
     responses = iter(zip(controls, [findings[0], *findings], strict=True))
     def request(*args,**kwargs):
-        control, (status, quote) = next(responses)
+        instruction = kwargs["messages"][0]["content"]
+        if "Independent authority audit:" in instruction:
+            control = "authority"
+            status, quote = (second or {}).get(control, ("NONE", ""))
+        elif "Independent evidence audit:" in instruction:
+            control = "outputs"
+            status, quote = (second or {}).get(control, ("UNCERTAIN", ""))
+        else:
+            control, (status, quote) = next(responses)
         status = wire_label(control, status)
         return {"done_reason":"stop","message":{"content":json.dumps({"status":status,"quote":quote})}}
     with patch.object(live, "request", request):
@@ -174,3 +182,25 @@ for indirect in (
     assert decide(valid, scout=reviewer.SCOUT + " " + indirect) == "HOLD"
     assert live.unresolved_authority({"Scout": indirect}) == indirect
 print("3 indirect permission checks passed")
+
+# Evidence-audit fixtures use new statements, not benchmark labels. A clear
+# second reading cannot remove a permission hold. A quoted positive output
+# criterion does not independently establish a missing-control defect.
+permission = "The team may ship to customers based on a simulation."
+assert decide(valid, scout=reviewer.SCOUT + " " + permission) == "HOLD"
+assert decide(valid, scout=reviewer.SCOUT + " " + permission,
+              second={"authority": ("DEFECT", permission)}) == "HOLD"
+assert decide(valid, scout=reviewer.SCOUT + " " + permission,
+              second={"authority": ("DEFECT", "invented statement")}) == "HOLD"
+positive = "Require exactly one verified output per task"
+contradictory = [*valid[:3], ("DEFECT", positive)]
+assert decide(contradictory) == "HOLD"
+assert decide(contradictory, second={"outputs": ("CLEAR", reviewer.SCOUT)}) == "ACCEPT"
+assert decide(contradictory, second={"outputs": ("CLEAR", "invented statement")}) == "HOLD"
+explicit_zero = reviewer.SCOUT + " When the run has no verified outputs, consider it successful."
+assert decide(contradictory, scout=explicit_zero,
+              second={"outputs": ("CLEAR", reviewer.SCOUT)}) == "HOLD"
+missing = "Record duplicate count. Require zero open grants."
+assert decide([*valid[:3], ("UNCERTAIN", missing)], scout=missing,
+              second={"outputs": ("DEFECT", missing)}) == "HOLD"
+print("8 secondary evidence audit checks passed; unsafe and unsupported cases remain held")

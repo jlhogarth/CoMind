@@ -102,6 +102,7 @@ test('runtime executes exact registered conversation handoff and produces no lea
           posted: true,
           alreadyPresent: false,
           responseStarted: true,
+          persistentReadbackObserved: true,
         };
       },
       async close() {},

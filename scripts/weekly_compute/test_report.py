@@ -151,7 +151,8 @@ class ReportTests(TestCase):
         self.assertIn('-50.0%',r.comparison('test',10,5))
 
     @mock.patch.dict(os.environ, GITHUB_REPOSITORY=r.REPO, GITHUB_REF='refs/heads/main',
-                     GITHUB_RUN_ID='1', GH_TOKEN='synthetic', BILLING_KEY='')
+                     GITHUB_RUN_ID='1', GH_TOKEN='synthetic', BILLING_KEY='',
+                     GITHUB_EVENT_NAME='schedule', PROJECT_IDS='')
     @mock.patch('report.get',return_value={'created_at':str(END)})
     @mock.patch('report.ci',return_value=None)
     def test_lost_ack(self,*args):
@@ -163,10 +164,11 @@ class ReportTests(TestCase):
             if 'select body' in statement:
                 return saved.get(params['key'],'')
             return '[]'
-        with mock.patch('report.sql',side_effect=db) as sql:
+        with mock.patch('report.sql',side_effect=db) as sql, mock.patch('report.probe_native') as probe:
             with self.assertRaises(TimeoutError):
                 r.main()
             r.main()
             self.assertEqual(len(saved),1)
             self.assertEqual(sql.call_count,4)
+            probe.assert_not_called()
 

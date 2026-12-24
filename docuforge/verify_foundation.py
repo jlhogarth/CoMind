@@ -20,7 +20,10 @@ def verify_foundation(source, docx, pdf):
     word = Document(docx)
     sections = [item[0] for page in data["pages"] for item in page]
     headings = [p.text for p in word.paragraphs if p.style.name == "Heading 1"]
-    if (headings != sections or len(word.tables) != 1 or len(word.tables[0].rows) != 11
+    reviewed = "signed_review" in data
+    tables_ok = (not word.tables if reviewed else
+                 len(word.tables) == 1 and len(word.tables[0].rows) == 11)
+    if (headings != sections or not tables_ok
             or word.core_properties.title != data["title"]
             or word.core_properties.author != "CoMind Inc."
             or word.core_properties.language != "en-US"):
@@ -39,6 +42,13 @@ def verify_foundation(source, docx, pdf):
             or not reader.trailer["/Root"].get("/StructTreeRoot")):
         raise ValueError("PDF pagination, metadata or document structure failed")
     text = [page.extract_text() for page in reader.pages]
+    if reviewed:
+        # Compare both rendered documents to the pinned receipt, including
+        # identifiers split over lines by the converter.
+        for body in (" ".join(p.text for p in word.paragraphs), " ".join(text)):
+            compact = "".join(body.split())
+            if any(value not in compact for value in data["signed_review"].values()):
+                raise ValueError("Missing signed review evidence in rendered document")
     footer = f'{data["id"]} / v{data["version"]} / INTERNAL TEST'
     for page, (body, expected) in enumerate(zip(text, data["pages"]), 1):
         normalized = " ".join(body.split())
@@ -54,7 +64,7 @@ def verify_foundation(source, docx, pdf):
         for label, section in labels.items():
             if f"{label} · {page_lookup[section]}" not in normalized:
                 raise ValueError(f"Incorrect {heading} reference for {label}")
-    return {"docx": ["package", "editable headings", "format table", "metadata"],
+    return {"docx": ["package", "editable headings", "signed review" if reviewed else "format table", "metadata"],
             "pdf": ["tagged structure", "extractable text", "contents", "index",
                     "page numbering", "metadata"], "pages": len(text)}
 

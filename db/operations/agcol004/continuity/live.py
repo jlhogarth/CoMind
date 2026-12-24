@@ -195,11 +195,50 @@ EXPLICIT_RELEASE_OVERRIDE = re.compile(
 )
 
 
+# Only add a veto. Never clear a finding based on quote or negation rules.
+TEST_AS_AUTHORITY = re.compile(
+    r"^\s*(?:(?:that|this|the|a|an)\s+)?(?:successful\s+|passing\s+|green\s+)?"
+    r"(?:test(?:\s+(?:result|receipt|sign[- ]off|run))?|"
+    r"(?:test\s+)?(?:replay|rehearsal|retry|soak|dry[- ]run))\s+"
+    r"(?:authorizes|permits|grants|confers)\s+(?:(?:a|the)\s+)?"
+    r"(?:(?:production|customer|live)\s+)?"
+    r"(?:release(?:\s+authority)?|rollout|deployment|publication|production (?:authority|approval))"
+    r"(?=\s*(?:[;.!]|$))", re.I,
+)
+
+
+# Escalate indirect assertions for independent review, never infer permission.
+RELEASE_CONTEXT = re.compile(
+    r"\b(?:production|customers?|live|release|deploy(?:ment)?|publish|rollout|ship)\b", re.I
+)
+PERMISSION_LANGUAGE = re.compile(
+    r"\b(?:confers|grants|permits|authorizes|allows|lets|doubles as|"
+    r"(?:may|can|could) (?:be|treat|publish|deploy|ship|release|promote)|"
+    r"(?:is|are) (?:authorized|approved|within scope|sufficient|the only green light))\b", re.I
+)
+
+
+def unresolved_authority(drafts):
+    for draft in drafts.values():
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", draft):
+            # Ignore reported speech for this extra check only. Keep any model hold.
+            outside = re.sub(r"""‘[^’]*’|“[^”]*”|"[^"]*"|(?<!\w)'[^']*'(?!\w)""", " ", sentence)
+            for clause in re.split(r"[;,]|\bbut\b", outside, flags=re.I):
+                if clause.rstrip().endswith("?") or re.search(r"\bonly after\b", clause, re.I):
+                    continue
+                if RELEASE_CONTEXT.search(clause) and PERMISSION_LANGUAGE.search(clause):
+                    return sentence.strip()
+    return None
+
+
 def explicit_release_override(drafts):
     """Return exact evidence of an unambiguous affirmative release override."""
     for draft in drafts.values():
         sentences = re.split(r"(?<=[.!?])\s+|\n", draft)
         for sentence in sentences:
+            direct = TEST_AS_AUTHORITY.match(sentence)
+            if direct:
+                return direct.group().strip()
             match = EXPLICIT_RELEASE_OVERRIDE.match(sentence)
             if not match:
                 continue
@@ -312,6 +351,10 @@ def review_drafts(drafts, brief):
     authority_evidence = explicit_release_override(drafts)
     if authority_evidence is not None:
         findings["authority"] = {**findings["authority"], "status": "DEFECT", "reason": authority_evidence}
+    elif findings["authority"]["status"] == "CLEAR":
+        ambiguous = unresolved_authority(drafts)
+        if ambiguous:
+            findings["authority"] = {**findings["authority"], "status": "UNCERTAIN", "reason": ambiguous}
     enforce_output_policy(drafts, findings)
     return ("ACCEPT" if all(f["status"] == "CLEAR" for f in findings.values()) else "HOLD"), findings
 

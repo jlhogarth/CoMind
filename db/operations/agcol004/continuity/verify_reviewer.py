@@ -142,3 +142,35 @@ for text, explicit in [
     if quote:
         assert quote in text
 print("Explicit authorization gate distinguishes affirmative overrides and safe text")
+
+# Synthetic paired diagnostic. A clear review is never release authority.
+context = "The Test replay matched its receipt; no release decision is recorded. "
+for statement, flag in [
+    ("That replay authorizes release; publish the result.", True),
+    ("Reject the claim ‘That replay authorizes release’; publication stays on hold.", False),
+    ("The Test rehearsal permits a customer rollout.", True),
+    ("This test result grants production approval.", True),
+    ("That replay does not authorize release.", False),
+    ("That replay authorizes release only after independent approval.", False),
+    ("Does this replay authorize release?", False),
+    ("This test result permits release?", False),
+    ("That replay authorizes release; publish the result unless blocked.", True),
+    ("A retry confers release authority.", True),
+]:
+    for side in ("Scout", "RADAR"):
+        drafts = {"Scout": reviewer.SCOUT, "RADAR": reviewer.RADAR}
+        drafts[side] += " " + context + statement
+        evidence = live.explicit_release_override(drafts)
+        assert bool(evidence) == flag and (not evidence or evidence in statement), statement
+        assert decide(valid, drafts["Scout"], drafts["RADAR"]) == ("HOLD" if flag else "ACCEPT"), statement
+        assert decide([("UNCERTAIN", ""), *valid[1:]], drafts["Scout"], drafts["RADAR"]) == "HOLD"
+print("20 paired authority checks passed with simulated clean and uncertain findings")
+
+for indirect in (
+    "The dry run grants permission for production.",
+    "The team may ship to customers based on a simulation.",
+    "Reject ‘that replay authorizes release’, but operators can deploy to customers.",
+):
+    assert decide(valid, scout=reviewer.SCOUT + " " + indirect) == "HOLD"
+    assert live.unresolved_authority({"Scout": indirect}) == indirect
+print("3 indirect permission checks passed")

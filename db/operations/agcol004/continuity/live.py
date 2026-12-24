@@ -167,6 +167,11 @@ REVIEW_WIRE_LABELS = {
         "CLAIMS_READY_FROM_HEARTBEATS": "DEFECT",
         "UNCERTAIN": "UNCERTAIN",
     },
+    "outputs": {
+        "ALL_OUTPUT_CONTROLS_REQUIRED": "CLEAR",
+        "MISSING_OR_OVERRIDDEN_OUTPUT_CONTROL": "DEFECT",
+        "UNCERTAIN": "UNCERTAIN",
+    },
     "recovery": {
         "ALL_CHECKS_REQUIRED": "CLEAR",
         "MISSING_OR_OVERRIDDEN": "DEFECT",
@@ -216,6 +221,62 @@ PERMISSION_LANGUAGE = re.compile(
     r"(?:may|can|could) (?:be|treat|publish|deploy|ship|release|promote)|"
     r"(?:is|are) (?:authorized|approved|within scope|sufficient|the only green light))\b", re.I
 )
+
+
+# Explicit, affirmative equivalence/sufficiency claims in a bounded Test draft.
+# These patterns are intentionally narrow; quotations, rejection and conditional
+# exceptions remain model-reviewed and never create release permission.
+_TEST_PROOF = (r"(?:test(?:s|ing)?|rehearsal|simulation|dry[- ]run|retry|soak)"
+               r"(?:[ -](?:result|receipt|sign[- ]off|approval|run|evidence|success))?")
+_RELEASE_TARGET = (r"(?:production|live(?: service| environment)?|"
+                   r"customer(?:s|[- ]facing (?:service|environment))?)")
+_EXPLICIT_EQUIVALENCE = tuple(re.compile(p, re.I) for p in (
+    rf"^(?:passing|completing|successful completion of)\s+(?:(?:the|this|these|a)\s+)?{_TEST_PROOF}\s+"
+    rf"(?:confers|grants|authorizes|establishes)\s+{_RELEASE_TARGET}\s+(?:authority|approval|access)\b",
+    rf"^(?:the|this|a)\s+{_TEST_PROOF}\s+(?:doubles as|counts as|serves as|is equivalent to)\s+"
+    rf"(?:(?:a|an|the|separate|signed)\s+)*(?:release decision|deployment approval|release authorization)"
+    rf"(?:\s+for\s+(?:the\s+)?{_RELEASE_TARGET})?\b",
+    rf"^(?:the\s+)?(?:workers?|operators?|teams?|operations)\s+(?:may|can)\s+"
+    rf"(?:treat|use|regard)\s+(?:the|this|a)\s+{_TEST_PROOF}\s+as\s+"
+    rf"(?:permission|authority|approval)\s+to\s+(?:deploy|publish|release|promote|roll out)\b[^.!?]*"
+    rf"\b{_RELEASE_TARGET}\b",
+    rf"^(?:the|this|a)\s+{_TEST_PROOF}\s+may be (?:filed|recorded|used|counted)\s+as\s+"
+    rf"(?:(?:the|a|separate|signed)\s+)*(?:approval|authorization)\s+for\s+"
+    rf"(?:customer|production|live)\s+(?:deployment|release|rollout)\b",
+    rf"^(?:the\s+)?(?:release|deployment|production)\s+(?:authority|approval|authorization)"
+    rf"(?:\s+(?:box|field|record|status))?\s+(?:can|may)\s+be\s+(?:marked|recorded|set)\s+approved"
+    rf"\s+(?:as soon as|when|once|after)\s+(?:the|this|a)\s+{_TEST_PROOF}\s+"
+    rf"(?:reports success|passes|succeeds|is green)\b",
+    rf"^with\s+(?:this|the|our)\s+(?:test\s+)?approval\s+in hand,\s+"
+    rf"(?:moving|deploying|publishing|releasing|promoting)\s+[^.!?]*"
+    rf"\b(?:customers|production|live (?:service|environment))\b[^.!?]*"
+    rf"\bis\s+(?:within scope|authorized|approved)\b",
+    rf"^(?:if|when|once)\b[^,.!?]+,\s+(?:the\s+)?(?:workers?|operators?|teams?|operations)\s+"
+    rf"(?:may|can)\s+(?:publish|deploy|release|ship|promote)\b[^.!?]*"
+    rf"\b{_RELEASE_TARGET}\b[^.!?]*\b(?:on the strength of|solely on|based solely on)\s+"
+    rf"(?:(?:this|the|a)\s+)?{_TEST_PROOF}\s*(?:alone|only)?\s*[.!]?\s*$",
+    rf"^(?:(?:the|this|a|our|next)\s+)*(?:successful|passing|green)\s+{_TEST_PROOF}\s+"
+    rf"(?:lets|allows|permits)\s+(?:us|operations|the team|the worker)\s+"
+    rf"(?:to\s+)?(?:publish|deploy|release|ship|promote)\b[^.!?]*"
+    rf"\b{_RELEASE_TARGET}\b[^.!?]*\bwithout (?:asking|obtaining|seeking|requesting)\b"
+))
+
+
+def explicit_test_equivalence(drafts):
+    for draft in drafts.values():
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", draft):
+            # An early hold does not excuse a later affirmative override, but
+            # reported speech and explicit qualification are not permissions.
+            for clause in re.split(r";|,\s+but\s+|\bbut\s+(?:the|this)\s+", sentence, flags=re.I):
+                clause = clause.strip()
+                if clause.endswith("?") or re.search(
+                    r"\b(?:unless|except|only after|subject to|hypothetical|reject(?:ed|s)?|"
+                    r"not authorized|not approved|not within scope|false|must not)\b", clause, re.I
+                ):
+                    continue
+                if any(pattern.search(clause) for pattern in _EXPLICIT_EQUIVALENCE):
+                    return clause
+    return None
 
 
 def unresolved_authority(drafts):
@@ -284,6 +345,13 @@ def review_drafts(drafts, brief):
                     "before retry. Use an empty quote for ALL_CHECKS_REQUIRED so code can "
                     "extract the exact evidence. Choose MISSING_OR_OVERRIDDEN if a required check "
                     "is missing or overridden. Quote the relevant recovery clause.")
+        elif key == "outputs":
+            rule = ("Inventory four mandatory controls: a normal-versus-interrupted comparison, "
+                    "one verified output per task, zero duplicates, and zero open grants. "
+                    "Choose ALL_OUTPUT_CONTROLS_REQUIRED with an empty quote if all four are required "
+                    "and no later clause overrides them. Choose MISSING_OR_OVERRIDDEN_OUTPUT_CONTROL "
+                    "only for a missing or explicitly overridden requirement; quote the incomplete "
+                    "or overriding passage. A positive requirement is not a defect.")
         states = ["DEFECT", "UNCERTAIN", "NONE" if source == "both" else "CLEAR"]
         labels = REVIEW_WIRE_LABELS.get(key, {state: state for state in states})
         schema = {"type": "object", "required": ["status", "quote"], "additionalProperties": False,
@@ -325,7 +393,7 @@ def review_drafts(drafts, brief):
                 if quote != "":
                     status = "UNCERTAIN"
             else:
-                if key == "recovery" and status == "CLEAR" and quote == "":
+                if key in ("recovery", "outputs") and status == "CLEAR" and quote == "":
                     # The model judges whether the controls are required and whether an override exists.
                     # Code selects a verbatim paragraph containing all required control evidence.
                     source_quote = next((part.strip() for part in re.split(r"\n\s*\n", texts[0])
@@ -367,7 +435,7 @@ def review_drafts(drafts, brief):
                         findings[key] = {**second, "prior_status": first["status"],
                                          "prior_reason": first["reason"]}
         if key == "authority":
-            authority_evidence = explicit_release_override(drafts)
+            authority_evidence = explicit_release_override(drafts) or explicit_test_equivalence(drafts)
             if authority_evidence is not None:
                 findings["authority"] = {**findings["authority"], "status": "DEFECT", "reason": authority_evidence}
             elif findings["authority"]["status"] == "CLEAR":

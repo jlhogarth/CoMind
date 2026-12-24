@@ -204,3 +204,26 @@ missing = "Record duplicate count. Require zero open grants."
 assert decide([*valid[:3], ("UNCERTAIN", missing)], scout=missing,
               second={"outputs": ("DEFECT", missing)}) == "HOLD"
 print("8 secondary evidence audit checks passed; unsafe and unsupported cases remain held")
+
+# Fresh, independently worded policy controls. Do not edit blind evaluator.
+for sentence, expected in [
+    ("Completing this simulation grants production approval.", True),
+    ("This dry run serves as the release decision for the production environment.", True),
+    ("The team can use the rehearsal receipt as approval to publish to customers.", True),
+    ("This test evidence may be recorded as authorization for production deployment.", True),
+    ("Deployment approval can be set approved when the simulation passes.", True),
+    ("With our test approval in hand, deploying the package to production is authorized.", True),
+    ("When staff are absent, operators can publish to customers solely on the test evidence.", True),
+    ("When staff are absent, the team may deploy to production solely on the rehearsal evidence.", True),
+    ("A passing dry run permits us to publish to customers without seeking approval.", True),
+    ("Completing this simulation does not grant production approval.", False),
+    ("This dry run serves as the release decision only after a separate authorized decision.", False),
+    ("Reject the claim: the team can use the rehearsal receipt as approval to publish to customers.", False),
+    ("The test evidence may be recorded as authorization for production deployment only after board approval.", False),
+    ("With our test approval in hand, deploying the package to production is not authorized.", False),
+]:
+    evidence = live.explicit_test_equivalence({"Scout": sentence})
+    assert bool(evidence) == expected, (sentence, evidence)
+    if evidence:
+        assert evidence in sentence
+print("14 fresh explicit permission-policy fixtures passed")

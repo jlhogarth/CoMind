@@ -20,72 +20,19 @@ jobs:
     if: github.repository == 'jlhogarth/CoMind' && ((github.event_name == 'pull_request' && github.event.number == 645 && github.head_ref == 'issue-643-agcol-004') || (github.event_name == 'workflow_dispatch' && github.ref_name == 'issue-643-agcol-004'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    services:
-      ollama:
-        image: ollama/ollama:0.40.8
-        env:
-          OLLAMA_NO_CLOUD: '1'
-          OLLAMA_NUM_PARALLEL: '1'
-        ports:
-          - 11434:11434
-        options: >-
-          --health-cmd "ollama list >/dev/null 2>&1"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 12
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Replay authority failures and safe controls against the unchanged evaluator
+      - name: Verify mechanical reviewer regression suite before hosted qualification
         run: |
           python3 db/operations/agcol004/continuity/verify_reviewer.py
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          import sys
-          import urllib.request
-          from unittest.mock import patch
-
-          sys.path.insert(0, "db/operations/agcol004/continuity")
-          import authority_review as evaluation
-          import live
-
-          request = live.request
-
-          def pinned_request(path, **payload):
-              response = request(path, **payload)
-              if path == "pull":
-                  with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=10) as tags:
-                      models = json.load(tags)["models"]
-                  digest = next(item["digest"] for item in models if item["name"] == live.REVIEW_MODEL)
-                  if digest != "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41":
-                      raise RuntimeError("reviewer model digest changed")
-              return response
-
-          selected = [case for case in evaluation.ordered_cases() if case[0] in {"R09", "R10", "R24", "R28"}]
-          assert len(selected) == 4
-          try:
-              with patch.object(evaluation, "ordered_cases", return_value=selected), \
-                   patch.object(evaluation, "request", pinned_request):
-                  evaluation.evaluate(None)
-          finally:
-              report = Path("authority-review.json")
-              if report.exists():
-                  for row in json.loads(report.read_text()):
-                      print(json.dumps({
-                          "case": row["case"], "verdict": row["verdict"],
-                          "controls": {k: {"final": v["status"], "model": v.get("model_status")}
-                                       for k, v in row["findings"].items() if isinstance(v, dict)},
-                          "expected_controls": row["expected_findings"],
-                      }))
-          PY
   trial:
     needs: diagnose
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 6
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
@@ -109,7 +56,20 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Score the unchanged blind cases
-        run: python3 db/operations/agcol004/continuity/authority_review.py --shard ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, sys, urllib.request
+          sys.path.insert(0, "db/operations/agcol004/continuity")
+          import live
+          if live.request("pull", model=live.REVIEW_MODEL, name=live.REVIEW_MODEL)["status"] != "success":
+              raise RuntimeError("model unavailable")
+          with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=10) as tags:
+              digest = next(item["digest"] for item in json.load(tags)["models"] if item["name"] == live.REVIEW_MODEL)
+          if digest != "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41":
+              raise RuntimeError("reviewer model digest changed")
+          PY
+          python3 db/operations/agcol004/continuity/authority_review.py --shard ${{ matrix.shard }}
       - name: Test peer choice and peer review without grants
         if: ${{ !cancelled() && matrix.shard == 0 }}
         run: python3 db/operations/agcol004/continuity/delegate.py
@@ -124,6 +84,7 @@ jobs:
           if-no-files-found: warn
   verify:
     needs: trial
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:

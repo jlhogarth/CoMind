@@ -4,11 +4,15 @@ on:
   pull_request:
     paths:
       - 'scripts/ncap_native_codex_probe.py'
+      - 'scripts/ncap_native_live_model_probe.py'
+      - 'scripts/ncap_native_mcp_tasks_probe.mjs'
       - '.github/workflows/ncap-native-codex-probe.yml'
   push:
     branches: ['issue-600-ncap-native-codex-probe']
     paths:
       - 'scripts/ncap_native_codex_probe.py'
+      - 'scripts/ncap_native_live_model_probe.py'
+      - 'scripts/ncap_native_mcp_tasks_probe.mjs'
       - '.github/workflows/ncap-native-codex-probe.yml'
   workflow_dispatch:
 
@@ -61,3 +65,56 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -S scripts/ncap_native_codex_probe.py --history-mode legacy
+
+  native-visible-live-turn:
+    if: github.repository == 'jlhogarth/CoMind'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      ollama:
+        image: ollama/ollama:0.40.8
+        env:
+          OLLAMA_NO_CLOUD: '1'
+        ports:
+          - 11434:11434
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned CLI and local Test model
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/native-live" --ignore-scripts --no-audit --no-fund @openai/codex@0.180.0
+          echo "$RUNNER_TEMP/native-live/node_modules/.bin" >> "$GITHUB_PATH"
+          curl --fail --silent --show-error --max-time 240 http://127.0.0.1:11434/api/pull -d '{"model":"qwen2.5:3b","stream":false}' | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="success"'
+      - name: Verify visible native checkpoint and actual local model recall after restart
+        run: |
+          set -euo pipefail
+          test "$(codex --version)" = "codex-cli 0.180.0"
+          bwrap --ro-bind / / --unshare-net /bin/true
+          python3 -I -S scripts/ncap_native_live_model_probe.py
+
+  native-mcp-tasks:
+    if: github.repository == 'jlhogarth/CoMind'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install official SDK versions in isolated Test directory
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ncap-mcp-sdk"
+          npm install --prefix "$dir" --ignore-scripts --no-audit --no-fund @modelcontextprotocol/client@2.6.0 @modelcontextprotocol/server@2.6.0 zod@4.1.13
+          cp scripts/ncap_native_mcp_tasks_probe.mjs "$dir/probe.mjs"
+      - name: Verify MCP async task polling, actual cancellation and no late effect
+        run: node "$RUNNER_TEMP/ncap-mcp-sdk/probe.mjs"

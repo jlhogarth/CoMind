@@ -27,6 +27,10 @@ import {
   buildOpenAIProviderExecutionEnvelope,
   executeGovernedOpenAIProviderExecutionEnvelope,
 } from './openai-execution.js';
+import {
+  NativeConversationTestBinding,
+  verifyNativeConversationTestBinding,
+} from './openai-native-conversation.js';
 import { ProviderInputTokenCounter } from './provider-execution-envelope.js';
 import {
   RulebookExecutionGovernanceContext,
@@ -43,6 +47,8 @@ export interface GovernedOpenAIAssistantProviderDependencies {
   readonly paidExecutionLedger?: GovernedPaidExecutionLedger;
   readonly governanceProjectKey?: string;
   readonly destinationKey?: string;
+  // No default runtime configuration enables provider-side storage.
+  readonly nativeConversationTestBinding?: NativeConversationTestBinding;
 }
 
 export class GovernedOpenAIAssistantProvider implements AssistantProvider {
@@ -86,7 +92,10 @@ export class GovernedOpenAIAssistantProvider implements AssistantProvider {
       authority_escalation: observation.authority_escalation,
     });
 
-    const envelope = buildOpenAIProviderExecutionEnvelope(request, this.options);
+    const native = this.dependencies.nativeConversationTestBinding
+      ? verifyNativeConversationTestBinding(this.dependencies.nativeConversationTestBinding, request, resolved)
+      : undefined;
+    const envelope = buildOpenAIProviderExecutionEnvelope(request, this.options, native);
     const result = await executeGovernedOpenAIProviderExecutionEnvelope(
       this.dependencies.responses,
       envelope,
@@ -114,6 +123,11 @@ export class GovernedOpenAIAssistantProvider implements AssistantProvider {
       content,
       metadata: {
         ...openAIProviderSuccessMetadata(result.response, envelope, 0, result.receipt),
+        ...(native ? { native_conversation: {
+          provider_conversation_id: native.id,
+          canonical_prefix_length: native.prefixLength,
+          scope: 'test',
+        } } : {}),
         conversation_governance: {
           asset_key: resolved.asset_key,
           classification_key: resolved.classification_key,

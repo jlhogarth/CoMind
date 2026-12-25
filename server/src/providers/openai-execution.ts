@@ -35,6 +35,8 @@ export interface OpenAIResponseCreateRequest {
     content: string;
   }>;
   store: false;
+  conversation?: string;
+  metadata?: { comind_native_turn: string };
   reasoning: {
     effort: OpenAIReasoningEffort;
   };
@@ -81,6 +83,7 @@ export interface OpenAIInputTokenCountRequest {
   model: string;
   input: OpenAIResponseCreateRequest['input'];
   reasoning: OpenAIResponseCreateRequest['reasoning'];
+  conversation?: string;
 }
 
 export interface OpenAIInputTokenCountResponse {
@@ -114,11 +117,21 @@ function canonicalModelIdentity(model: string, processingMode: OpenAIProcessingM
 
 export function buildOpenAIProviderExecutionEnvelope(
   request: AssistantResponseRequest,
-  options: OpenAIExecutionOptions
+  options: OpenAIExecutionOptions,
+  native?: { readonly id: string; readonly prefixLength: number }
 ): OpenAIProviderExecutionEnvelope {
+  if (native && (options.executionRole !== 'root' || options.processingMode !== 'standard' ||
+      options.reasoningEffort !== 'none' || options.maxRetries !== 0 ||
+      !/^conv_[A-Za-z0-9_-]+$/.test(native.id) ||
+      !Number.isSafeInteger(native.prefixLength) || native.prefixLength < 0 ||
+      native.prefixLength !== request.messages.length - 1 ||
+      request.messages.at(-1)?.role !== 'user')) {
+    throw new Error('Native conversation requires a bounded root text turn');
+  }
   const providerRequest: OpenAIResponseCreateRequest = {
     model: options.model,
-    input: request.messages.map(mapConversationMessage),
+    input: request.messages.slice(native?.prefixLength ?? 0).map(mapConversationMessage),
+    ...(native ? { conversation: native.id, metadata: { comind_native_turn: String(native.prefixLength) } } : {}),
     store: false,
     reasoning: { effort: options.reasoningEffort },
     max_output_tokens: options.maxOutputTokens,
@@ -142,6 +155,7 @@ export function executeOpenAIProviderExecutionEnvelope<TResponse>(
   envelope: OpenAIProviderExecutionEnvelope
 ) {
   assertProviderExecutionEnvelopeIntegrity(envelope);
+  if (envelope.request.conversation) throw new Error('Native conversation requires governed Test dispatch');
   return responses.create(envelope.request);
 }
 
@@ -150,6 +164,7 @@ export function executeOpenAIProviderStreamingEnvelope<TStream>(
   envelope: OpenAIProviderExecutionEnvelope
 ) {
   assertProviderExecutionEnvelopeIntegrity(envelope);
+  if (envelope.request.conversation) throw new Error('Native conversation streaming is not enabled');
   return responses.create({
     ...envelope.request,
     stream: true,
@@ -207,12 +222,15 @@ export function executeGovernedOpenAIProviderExecutionEnvelope<TResponse>(
   fundingPreflight?: GovernedProviderFundingPreflight,
   atomicAdmission?: GovernedProviderAtomicAdmission
 ): Promise<GovernedProviderExecutionResult<TResponse, OpenAIProviderExposureQuote>> {
+  if (envelope.request.conversation && (!atomicAdmission || !fundingPreflight)) {
+    throw new Error('Native conversation requires exact Test admission and funding');
+  }
   return executeGovernedProviderExecution({
     envelope,
     rulebook: {
       evaluator: rulebook.evaluator,
       governance: rulebook.governance,
-      binding: openAIRulebookBinding('responses.create'),
+      binding: openAIRulebookBinding(envelope.request.conversation ? 'responses.create.conversation' : 'responses.create'),
     },
     inputTokenCounter,
     exposureQuoter: {
@@ -223,9 +241,20 @@ export function executeGovernedOpenAIProviderExecutionEnvelope<TResponse>(
     fundingPreflight: fundingPreflight ?? unboundOpenAIFundingPreflight,
     paidExecutionLedger,
     requestedToolCalls: 0,
-    operationName: 'responses.create',
-    execute: (executionEnvelope) =>
-      executeOpenAIProviderExecutionEnvelope(responses, executionEnvelope),
+    operationName: envelope.request.conversation ? 'responses.create.conversation' : 'responses.create',
+    execute: async (executionEnvelope) => {
+      assertProviderExecutionEnvelopeIntegrity(executionEnvelope);
+      if (!executionEnvelope.request.conversation) {
+        return executeOpenAIProviderExecutionEnvelope(responses, executionEnvelope);
+      }
+      const result = await responses.create(executionEnvelope.request);
+      const response = result as { conversation?: { id?: string }; status?: string };
+      if (response.conversation?.id !== executionEnvelope.request.conversation ||
+          response.status !== 'completed') {
+        throw new Error('Native conversation result is uncertain; reconcile before retry');
+      }
+      return result;
+    },
   });
 }
 
@@ -284,6 +313,7 @@ export async function executeGovernedOpenAIProviderStreamingEnvelope<TEvent exte
   fundingPreflight?: GovernedProviderFundingPreflight,
   atomicAdmission?: GovernedProviderAtomicAdmission
 ): Promise<GovernedProviderExecutionResult<AsyncIterable<TEvent>, OpenAIProviderExposureQuote>> {
+  if (envelope.request.conversation) throw new Error('Native conversation streaming is not enabled');
   const result = await executeGovernedProviderExecution({
     envelope,
     rulebook: {
@@ -325,6 +355,7 @@ export function openAIInputTokenCountRequest(
     model: envelope.request.model,
     input: envelope.request.input,
     reasoning: envelope.request.reasoning,
+    ...(envelope.request.conversation ? { conversation: envelope.request.conversation } : {}),
   });
 }
 

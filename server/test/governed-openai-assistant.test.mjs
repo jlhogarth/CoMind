@@ -321,3 +321,130 @@ test('configured provider binds role and proposal, rejects missing or revoked au
   await assert.rejects(configure({queryFn, bindAdmission}).generateResponse(ask), /revoked during test/);
   assert.deepEqual(roles, ['root']);
 });
+
+test('native conversation uses SDK wire format, recovers canonical prefix after replacement, and keeps exact admission', async () => {
+  const { default: OpenAI } = await import('openai');
+  const { OpenAIInputTokenCounter } = await import('../dist/providers/openai-execution.js');
+  const project = 'proj_synthetic';
+  const id = 'conv_synthetic';
+  const wire = [];
+  const items = [];
+  let next = 0;
+  const remoteMessage = (role, text) => ({
+    id: 'msg_synthetic_' + (++next), type: 'message', status: 'completed', role,
+    content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text, annotations: [] }],
+  });
+  // All HTTP is intercepted, including SDK create/list/count/delete. No key or network.
+  const client = () => new OpenAI({ apiKey: 'synthetic', project, maxRetries: 0,
+    fetch: async (input, init) => {
+      const req = new Request(input, init);
+      const path = new URL(req.url).pathname;
+      const body = req.method === 'POST' ? await req.json() : undefined;
+      wire.push({ path, method: req.method, body });
+      const json = value => Response.json(value);
+      assert.equal(req.headers.get('openai-project'), project);
+      if (path === '/v1/conversations' && req.method === 'POST') {
+        return json({ id, object: 'conversation', created_at: 1, metadata: {} });
+      }
+      if (path === '/v1/conversations/' + id + '/items' && req.method === 'GET') {
+        return json({ object: 'list', data: items, has_more: false, first_id: items[0]?.id, last_id: items.at(-1)?.id });
+      }
+      if (path === '/v1/responses/input_tokens') {
+        assert.equal(body.conversation, id);
+        assert.equal(body.input.length, 1);
+        return json({ object: 'response.input_tokens', input_tokens: 20 + items.length * 5 });
+      }
+      if (path === '/v1/responses') {
+        assert.equal(body.conversation, id);
+        assert.equal(body.store, false);
+        assert.equal(body.metadata.comind_native_turn, String(items.length));
+        assert.equal(body.input.length, 1);
+        const text = items.length ? 'BLUE' : 'Recorded BLUE';
+        items.push(remoteMessage('user', body.input[0].content), remoteMessage('assistant', text));
+        return json({ id: 'resp_synthetic_' + next, object: 'response', model: 'gpt-6-luna',
+          conversation: { id }, status: 'completed', output: [items.at(-1)],
+          usage: { input_tokens: 20, output_tokens: 4, total_tokens: 24 } });
+      }
+      if (path.startsWith('/v1/conversations/' + id + '/items/') && req.method === 'DELETE') {
+        const index = items.findIndex(item => path.endsWith('/' + item.id));
+        assert.notEqual(index, -1);
+        items.splice(index, 1);
+        return json({ id, object: 'conversation', created_at: 1, metadata: {} });
+      }
+      if (path === '/v1/conversations/' + id && req.method === 'DELETE') {
+        assert.equal(items.length, 0, 'delete items before deleting enclosing conversation');
+        return json({ id, deleted: true, object: 'conversation.deleted' });
+      }
+      assert.fail('Unexpected synthetic SDK operation ' + path);
+    } });
+  const firstClient = client();
+  assert.equal((await firstClient.conversations.create()).id, id);
+  // Canonical transcript belongs to CoMind, not the provider.
+  const canonical = [{ role: 'user', content: 'Remember synthetic color BLUE.' }];
+  const events = [];
+  const admitted = new Set();
+  async function turn(sdk, messages, overrides = {}, dependencies = {}) {
+    const providerItems = [];
+    for await (const item of sdk.conversations.items.list(id, { order: 'asc' })) providerItems.push(item);
+    const governance = governanceRow();
+    const binding = { environment: 'test', conversationId, tenantKey: governance.tenant_key,
+      projectScopeKey: governance.project_scope_key, apiProjectId: project, providerConversationId: id,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(), providerItems,
+      approvedInput: messages.at(-1).content, ...overrides };
+    const observedContexts = [];
+    const provider = new GovernedOpenAIAssistantProvider({
+      queryFn: queryFor(true, observedContexts),
+      nativeConversationTestBinding: binding,
+      fundingPreflight: { async checkFunding() { events.push('funding'); } },
+      inputTokenCounter: new OpenAIInputTokenCounter(sdk.responses.inputTokens),
+      atomicAdmission: {
+        async admit(input) {
+          assert.equal(input.operation_name, 'responses.create.conversation');
+          assert.equal(input.envelope.request.conversation, id);
+          assert.equal(input.input_token_preflight.input_tokens, 20 + items.length * 5);
+          assert.ok(!admitted.has(input.envelope.fingerprint));
+          admitted.add(input.envelope.fingerprint);
+          events.push('admit');
+          return { execution_id: 'synthetic-' + admitted.size, reservation_id: '902', epoch: 2 };
+        },
+        async claimDispatch() { events.push('fence'); return true; },
+        async markUncertain() { events.push('uncertain'); },
+      },
+      responses: sdk.responses, ...dependencies,
+    }, options());
+    return provider.generateResponse({ conversationId, messages });
+  }
+  const first = await turn(firstClient, canonical);
+  assert.equal(first.content, 'Recorded BLUE');
+  assert.equal(first.metadata.native_conversation.provider_conversation_id, id);
+  canonical.push({ role: 'assistant', content: first.content }, { role: 'user', content: 'Recall the color.' });
+  // Drop the original SDK/provider instance and reconstruct from independent canonical and remote readbacks.
+  const replacement = client();
+  const before = wire.filter(call => call.path === '/v1/responses').length;
+  await assert.rejects(turn(replacement, canonical, { conversationId: 'other-conversation' }), /binding denied/);
+  await assert.rejects(turn(replacement, canonical, { providerItems: [] }), /diverges/);
+  await assert.rejects(turn(replacement, canonical, { tenantKey: 'other-tenant' }), /binding denied/);
+  await assert.rejects(turn(replacement, canonical, { projectScopeKey: 'other-project' }), /binding denied/);
+  await assert.rejects(turn(replacement, canonical, { approvedInput: 'other-input' }), /binding denied/);
+  await assert.rejects(turn(replacement, canonical, { providerItems: [{ type: 'reasoning' }] }), /Unsupported/);
+  await assert.rejects(turn(replacement, canonical, { expiresAt: '2000-01-01T00:00:00Z' }), /binding denied/);
+  await assert.rejects(turn(replacement, canonical, {}, { atomicAdmission: undefined }), /exact Test admission/);
+  await assert.rejects(turn(replacement, canonical, {}, { fundingPreflight: undefined }), /exact Test admission/);
+  assert.equal(wire.filter(call => call.path === '/v1/responses').length, before);
+  const second = await turn(replacement, canonical);
+  assert.equal(second.content, 'BLUE');
+  assert.equal(second.metadata.native_conversation.canonical_prefix_length, 2);
+  canonical.push({ role: 'assistant', content: second.content });
+  assert.equal(wire.filter(call => call.path === '/v1/responses').length, 2);
+  assert.equal(admitted.size, 2);
+  assert.equal(events.filter(event => event === 'fence').length, 2);
+  // A completed provider turn that did not reach canonical storage must not be blindly repeated.
+  await assert.rejects(turn(client(), canonical.slice(0, -1)), /diverges/);
+  assert.equal(wire.filter(call => call.path === '/v1/responses').length, 2);
+  const cleanup = [];
+  for await (const item of replacement.conversations.items.list(id, { order: 'asc' })) cleanup.push(item.id);
+  for (const itemId of cleanup) await replacement.conversations.items.delete(itemId, { conversation_id: id });
+  assert.equal((await replacement.conversations.items.list(id)).data.length, 0);
+  assert.equal((await replacement.conversations.delete(id)).deleted, true);
+  assert.equal(canonical.length, 4, 'cleanup does not remove CoMind canonical transcript');
+});

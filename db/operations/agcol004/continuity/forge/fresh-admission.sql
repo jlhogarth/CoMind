@@ -61,7 +61,7 @@ begin
         and s.principal='agcol004_6bd538e50ff84a6ab7d31c4d1472b61b'
         and s.deadline>clock_timestamp()
         and l.state='ready' and l.fencing_epoch=0 and l.attempt_count=0
-        and l.not_before<=clock_timestamp()
+        and l.not_before='infinity' -- Isolated work_private lease only; never general queue
     ) then
     raise exception 'fresh independent scope and unused run pair required';
   end if;

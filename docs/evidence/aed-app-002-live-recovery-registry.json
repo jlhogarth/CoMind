@@ -388,6 +388,48 @@
       }
     },
     {
+      "routeId": "agcol004-assignment-intake",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/643",
+      "routeState": "scheduled_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": "Test job routes owner-bound improvements to scoped leases and pending requests. Only an approved recipient can claim the brief.",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/645"
+      ],
+      "verifiedAt": "2026-12-12",
+      "lastObservedDate": "2026-12-12",
+      "sourceAccess": "canonical_comind_data",
+      "limitation": "Scheduled intake verified. No live specialist read or execution receipt.",
+      "nextAction": "Bind the approved Test host and prove scoped pickup, restart, stop and independent recipient readback.",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/643",
+        "reason": "Scheduled intake verified. No live specialist read or execution receipt.",
+        "wakeCondition": "Bind the approved Test host and prove scoped pickup, restart, stop and independent recipient readback."
+      }
+    },
+    {
+      "routeId": "agcol004-peer-review",
+      "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/643",
+      "routeState": "scheduled_test",
+      "recoveryProofStatus": "unproven",
+      "automated": false,
+      "scenario": "Scheduled scoped readback of 28 existing deliveries and two reverse digest reconciliations.",
+      "evidenceUrls": [
+        "https://github.com/jlhogarth/CoMind/pull/645"
+      ],
+      "verifiedAt": "2026-12-13",
+      "lastObservedDate": "2026-12-13",
+      "sourceAccess": "canonical_comind_data",
+      "limitation": "Role interruption and recovery exercised under rollback. No independent host restart or delegated business execution proved.",
+      "nextAction": "Observe an unattended outage, recovery and fresh scoped handoff with independent recipient evidence.",
+      "automationBlocker": {
+        "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/643",
+        "reason": "Role interruption and recovery exercised under rollback. No independent host restart or delegated business execution proved.",
+        "wakeCondition": "Observe an unattended outage, recovery and fresh scoped handoff with independent recipient evidence."
+      }
+    },
+    {
       "routeId": "finops-weekly-github-test-journal",
       "ownerIssue": "https://github.com/jlhogarth/CoMind/issues/654",
       "routeState": "staged_not_deployed",

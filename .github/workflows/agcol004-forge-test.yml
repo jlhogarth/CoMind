@@ -1,0 +1,50 @@
+name: FORGE private Test worker
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - '.github/workflows/agcol004-forge-test.yml'
+      - 'db/operations/agcol004/continuity/forge/**'
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: forge-duty-54002b34
+  cancel-in-progress: false
+jobs:
+  pickup:
+    if: (github.event.action != 'labeled' || github.event.label.name == 'foundry-test-forge-admission') && github.repository == 'jlhogarth/CoMind' && github.event.number == 645 && github.head_ref == 'issue-643-agcol-004' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Authenticate hosted worker
+        run: python3 db/operations/agcol004/continuity/forge/worker.py standby
+      - name: Interrupt the exact admitted assignment
+        if: contains(github.event.pull_request.labels.*.name, 'foundry-test-forge-admission')
+        run: |
+          rc=0
+          python3 db/operations/agcol004/continuity/forge/worker.py interrupt || rc=$?
+          test "$rc" = 75
+  recover:
+    needs: pickup
+    if: contains(github.event.pull_request.labels.*.name, 'foundry-test-forge-admission')
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    services:
+      ollama:
+        image: ollama/ollama:0.40.8
+        env:
+          OLLAMA_NO_CLOUD: '1'
+        ports:
+          - 11434:11434
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Resume the same task after lease expiry
+        run: python3 db/operations/agcol004/continuity/forge/worker.py recover

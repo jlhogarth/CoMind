@@ -36,13 +36,13 @@ def verify(data, signature):
     return json.loads(data)
 
 
-def adjudicate(item, run, revision, qualification):
+def adjudicate(item, run, revision, qualification, task=TASK):
     ballot = item["ballot"]
     signed = verify(*(base64.b64decode(ballot[k], validate=True) for k in ("message", "signature")))
-    expected = dict(task=TASK, author=str(item["author"]), reviewer=run, revision=revision,
+    expected = dict(task=task, author=str(item["author"]), reviewer=run, revision=revision,
                     qualification=qualification, digest=sha(item["body"].encode()),
                     source=fingerprint(dict(brief=item["brief"], evidence=item["evidence"])))
-    if (item["digest"] != expected["digest"] or expected["author"] == run
+    if (item.get("task", TASK) != task or item["digest"] != expected["digest"] or expected["author"] == run
             or set(signed) != set(expected) | {"first", "final"}
             or any(signed[k] != v for k,v in expected.items())):
         raise ValueError("PROOF context mismatch")

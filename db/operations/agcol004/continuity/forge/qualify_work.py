@@ -1,5 +1,6 @@
 """Rebuild both immutable suites and score a native review without disclosing private work."""
 from proof_signature import HERE, sha, verify, fingerprint, TASK
+import base64
 import json
 import authority_review as general
 
@@ -26,10 +27,20 @@ def cases():
 
 def qualify():
     packet = (HERE / "qualification.json").read_bytes()
-    signed = verify(packet, bytes.fromhex((HERE / "qualification.hex").read_text().strip()))
+    return qualify_packet(packet, bytes.fromhex((HERE / "qualification.hex").read_text().strip()), TASK)
+
+
+def qualify_envelope(envelope, task):
+    if task == TASK or set(envelope) != {"message", "signature"}:
+        raise ValueError("fresh qualification required")
+    return qualify_packet(*(base64.b64decode(envelope[k], validate=True) for k in ("message", "signature")), task)
+
+
+def qualify_packet(packet, signature, task):
+    signed = verify(packet, signature)
     manifest = list(cases())
     tags = {tag for tag,_,_ in manifest}
-    if (signed["task"] != TASK or len(manifest)!=42 or len(tags)!=42
+    if (set(signed) != {"task","first","final"} or signed["task"] != task or len(manifest)!=42 or len(tags)!=42
             or any(set(signed[p])!=tags for p in ("first","final"))):
         raise ValueError("invalid qualification coverage")
     for phase in ("first","final"):

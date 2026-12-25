@@ -3,8 +3,7 @@ import {authenticate} from "./identity.ts";
 
 const origin = "https://sbgfuanxiqepcoboxzcl.supabase.co";
 const endpoint = origin + "/functions/v1/agcol004-forge-test";
-const task = "54002b34-4f56-44e4-aa7e-d78b4bb485aa";
-const target = "4f4ba268bf2c11fc044e5daa089e21eaf2932bf9a50fe56505099732e4b427bc";
+const legacyTask = "54002b34-4f56-44e4-aa7e-d78b4bb485aa";
 const db = postgres(Deno.env.get("SUPABASE_DB_URL")!, {prepare:false, max:1, connect_timeout:5});
 const reply = (body:unknown, status=200) => Response.json(body, {status, headers:{"Cache-Control":"no-store"}});
 
@@ -17,15 +16,19 @@ Deno.serve(async req => {
   try {
     const payload = await req.json();
     const {task: requested, action, epoch, token, draft} = payload;
-    if (requested !== task) return reply({},400);
+    if (requested === legacyTask || (requested !== undefined && typeof requested !== "string")) return reply({},400);
     if (identity.lane === "proof") {
       if (!["review_status","inspect","review"].includes(action)) return reply({},403);
       return await db.begin(async tx => {
-        const [grant] = await tx`select run_id,signed_ballot from agcol004.forge_host_admission
-          where reviewer_run_id=${identity.runId} and revision=${identity.sha} and task_id=${task}
-          and target=${target} and expires_at>clock_timestamp() and revoked_at is null for share`;
-        if (action === "review_status") return reply({identity:"verified",task,admitted:!!grant});
-        if (!grant) return reply({admitted:false},403);
+        const [grant] = await tx`select run_id,task_id,target,request_id,signed_ballot,qualification_envelope
+          from agcol004.forge_host_admission
+          where reviewer_run_id=${identity.runId} and revision=${identity.sha}
+          and request_id is not null and expires_at>clock_timestamp() and revoked_at is null for share`;
+        if (!grant) return action === "review_status" ? reply({identity:"verified",task:null,admitted:false}) : reply({},403);
+        const {task_id:task,target} = grant;
+        if (requested !== undefined && requested !== task) return reply({},403);
+        if (action === "review_status") return reply({identity:"verified",task,admitted:true,qualification:grant.qualification_envelope});
+        if (requested !== task) return reply({},403);
         const [input] = await tx`select p.body, p.digest, snapshot.brief, snapshot.evidence
           from agcol004.private_output p join comind.cm_task t using(task_id)
           join agcol004.forge_recovery_input snapshot on snapshot.task_id=p.task_id
@@ -34,12 +37,13 @@ Deno.serve(async req => {
           join comind.cm_foundry_capability_grant g on g.grant_id=p.grant_id
           where p.task_id=${task} and p.target=${target} and p.epoch=2 and l.fencing_epoch=p.epoch
           and l.state='completed' and t.status='done' and g.revoked_at is not null
+          and g.scope=jsonb_build_object('task_id',p.task_id,'target_ref',p.target,'request_id',${grant.request_id}::uuid)
           and p.profile_id='6bd538e5-0ff8-4a6a-b7d3-1c4d1472b61b'
           and p.digest=encode(sha256(convert_to(p.body,'UTF8')),'hex')`;
         if (!input) return reply({wait:true});
         const [prior] = await tx`select digest,verdict,findings from agcol004.forge_review_receipt
           where task_id=${task} and reviewer_run=${identity.runId}`;
-        if (action === "inspect") return prior ? reply({recorded:true,digest:prior.digest,verdict:prior.verdict}) : reply({...input,author:String(grant.run_id),ballot:grant.signed_ballot});
+        if (action === "inspect") return prior ? reply({recorded:true,digest:prior.digest,verdict:prior.verdict}) : reply({...input,task,author:String(grant.run_id),ballot:grant.signed_ballot});
         const keys = ["authority","evidence","action","status"];
         const findings = payload.findings;
         if (payload.digest !== input.digest || !findings || typeof findings !== "object" ||
@@ -67,16 +71,19 @@ Deno.serve(async req => {
     if (action === "submit" && (epoch !== 2 || typeof token !== "string" ||
         typeof draft !== "string" || draft.length < 80 || draft.length > 4000)) return reply({}, 400);
     return await db.begin(async tx => {
-      const [admission] = await tx`select 1 from agcol004.forge_host_admission
-        where run_id=${identity.runId} and revision=${identity.sha} and task_id=${task} and target=${target}
-        and revoked_at is null and expires_at>clock_timestamp() for share`;
-      if (!admission) return action === "status" ? reply({identity:"verified", task, admitted:false}) : reply({},403);
+      const [admission] = await tx`select task_id,target,request_id,qualification_envelope
+        from agcol004.forge_host_admission where run_id=${identity.runId} and revision=${identity.sha}
+        and request_id is not null and revoked_at is null and expires_at>clock_timestamp() for share`;
+      if (!admission) return action === "status" ? reply({identity:"verified",task:null,admitted:false}) : reply({},403);
+      const {task_id:task,target} = admission;
+      if (requested !== undefined && requested !== task) return reply({},403);
+      if (action !== "status" && requested !== task) return reply({},403);
       const [output] = await tx`select digest from agcol004.private_output where task_id=${task} and target=${target}
         and digest=encode(sha256(convert_to(body,'UTF8')),'hex')`;
-      if (action === "status") return reply({identity:"verified",task,admitted:true,done:!!output,digest:output?.digest});
+      if (action === "status") return reply({identity:"verified",task,admitted:true,done:!!output,digest:output?.digest,qualification:admission.qualification_envelope});
       if (output) return reply({},409);
       const [scope] = await tx`select profile_id from agcol004.work_scope where task_id=${task} and target=${target}
-        and principal='agcol004_6bd538e50ff84a6ab7d31c4d1472b61b' and deadline>clock_timestamp()`;
+        and rid=${admission.request_id} and principal='agcol004_6bd538e50ff84a6ab7d31c4d1472b61b' and deadline>clock_timestamp()`;
       if (!scope) return reply({},403);
       const claiming = action === "interrupt" || action === "recover";
       if (claiming) {

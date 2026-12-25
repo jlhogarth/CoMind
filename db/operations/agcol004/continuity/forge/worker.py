@@ -7,6 +7,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from urllib.error import HTTPError, URLError
 from http.client import RemoteDisconnected
 
@@ -28,17 +29,42 @@ def invoke(action, **fields):
         token = json.load(response)["value"]
     req = urllib.request.Request(
         ENDPOINT,
-        data=json.dumps(dict(action=action, task=TASK, **fields)).encode(),
+        data=json.dumps(dict(action=action, **fields)).encode(),
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
     )
     with direct.open(req, timeout=20) as response:
         return json.load(response)
 
 
-def recover_claim():
+def status_only(action="status", task=None, legacy_standby=False):
+    fields = {} if task is None else {"task": task}
+    try:
+        state = invoke(action, **fields)
+    except HTTPError as error:
+        if error.code != 400 or not legacy_standby or task is not None:
+            raise
+        # Migration preflight only: read old broker identity, never act on the old task.
+        state = invoke(action, task=TASK)
+        if state.get("task") != TASK or state.get("admitted") is not False:
+            raise ValueError("legacy admission must be closed")
+        state = dict(state, task=None)
+    if state.get("identity") != "verified" or type(state.get("admitted")) is not bool:
+        raise ValueError("host identity check failed")
+    if state["admitted"]:
+        selected = state.get("task")
+        if not isinstance(selected, str) or str(uuid.UUID(selected)) != selected or selected == TASK:
+            raise ValueError("invalid fresh admission")
+        if task is not None and selected != task:
+            raise ValueError("admission changed")
+    elif state.get("task") is not None:
+        raise ValueError("unexpected unadmitted task")
+    return state
+
+
+def recover_claim(task):
     for attempt in range(3):
         try:
-            return invoke("recover")
+            return invoke("recover", task=task)
         except HTTPError as error:
             if error.code not in (502, 503, 504) or attempt == 2:
                 raise
@@ -50,15 +76,20 @@ def recover_claim():
 
 def run(mode):
     if mode == "standby":
-        result = invoke("status")
-        if result.get("task") != TASK or result.get("identity") != "verified":
-            raise ValueError("host identity check failed")
+        result = status_only(legacy_standby=True)
         print("FORGE hosted worker authenticated for the exact task. Admission:", result["admitted"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"])
         return
+    from qualify_work import qualify_envelope
+    task = None
     model_ready = False
     start = time.monotonic()
     while time.monotonic() - start < (720 if mode == "recover" else 1530):
-        state = invoke("status")
+        state = status_only(task=task)
+        if state.get("admitted"):
+            task = state["task"]
+            qualify_envelope(state["qualification"], task)
+        elif task is not None:
+            raise RuntimeError("admission revoked")
         if state.get("done"):
             print("Existing output independently readable. No resubmission.")
             return
@@ -67,7 +98,7 @@ def run(mode):
                 if request("pull", name=MODEL)["status"] != "success":
                     raise RuntimeError("model unavailable")
                 model_ready = True
-            row = recover_claim() if mode == "recover" else invoke(mode)
+            row = recover_claim(task) if mode == "recover" else invoke(mode, task=task)
             if row.get("epoch"):
                 break
         time.sleep(15)
@@ -81,7 +112,7 @@ def run(mode):
     if row["epoch"] != 2:
         raise ValueError("unexpected recovery epoch")
     try:
-        invoke("submit", epoch=1, token=row["token"], draft="Rejected old epoch check. " * 4)
+        invoke("submit", task=task, epoch=1, token=row["token"], draft="Rejected old epoch check. " * 4)
     except HTTPError as exc:
         if exc.code != 400:
             raise
@@ -99,13 +130,13 @@ def run(mode):
         raise ValueError("draft length outside contract")
     digest = hashlib.sha256(body.encode()).hexdigest()
     try:
-        receipt = invoke("submit", epoch=row["epoch"], token=row["token"], draft=body)
+        receipt = invoke("submit", task=task, epoch=row["epoch"], token=row["token"], draft=body)
     except (OSError, TimeoutError):
         # A private write may have committed before the response was lost.
-        receipt = invoke("status")
+        receipt = status_only(task=task)
         if receipt.get("digest") != digest:
             raise RuntimeError("submission uncertain; inspect original task receipt") from None
-    if receipt.get("digest") != digest or invoke("status").get("digest") != digest:
+    if receipt.get("digest") != digest or status_only(task=task).get("digest") != digest:
         raise ValueError("stored digest mismatch")
     print("Replacement worker verified one private output at epoch 2.", digest)
 

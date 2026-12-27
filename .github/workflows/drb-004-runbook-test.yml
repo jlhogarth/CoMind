@@ -47,7 +47,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
-          node --test test/runbook-lifecycle.test.mjs test/runbook-lifecycle-live.test.mjs
+          node --test test/runbook-lifecycle.test.mjs test/runbook-lifecycle-live.test.mjs test/runbook-lifecycle-recovery.test.mjs test/runbook-binding-postgres.test.mjs
       - name: Select RunBook Google Cloud project
         id: runbook-google
         env:
@@ -79,7 +79,6 @@ jobs:
         working-directory: server
         env:
           DRB_RUNBOOK_SCHEDULER: test
-          DRB_RUNBOOK_GOOGLE_DOC_ID: 1FSDEuwFWxPIVE3i8M0rERBxOVD21wSGIsam1gR774Xk
           DRB_RUNBOOK_GOOGLE_CREDENTIALS_FILE: ${{ steps.google.outputs.credentials_file_path }}
           DRB_RUNBOOK_DATABASE_URL: ${{ secrets.DRB_RUNBOOK_DATABASE_URL }}
           DRB_RUNBOOK_DATABASE_CA: ${{ secrets.DRB_RUNBOOK_DATABASE_CA }}

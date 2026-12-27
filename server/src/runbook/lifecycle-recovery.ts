@@ -63,18 +63,19 @@ export async function runCloudRunRecoveryOnce(env: NodeJS.ProcessEnv) {
         AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) AS safe
         FROM pg_roles WHERE rolname = current_user`, [login]);
     if (identity.rows[0]?.safe !== true) throw new Error('Recovery database identity rejected');
-    const due = await pool.query<{ volume_id: string; due_at: Date }>('SELECT * FROM comind_drb_test.recovery_due()');
+    const due = await pool.query<{ volume_id: string; generation: string; due_at: Date }>('SELECT * FROM comind_drb_test.recovery_due_bound()');
     if (due.rows.length !== 1) return { outcome: 'inactive' };
-    const [{ volume_id: volumeId, due_at: dueAt }] = due.rows;
+    const [{ volume_id: volumeId, generation, due_at: dueAt }] = due.rows;
+    if (!/^[1-9][0-9]*$/.test(generation)) throw new Error('RunBook recovery binding generation unavailable');
     const auth = new Impersonated({ sourceClient: new Compute(), targetPrincipal: viewer,
       targetScopes: [docsReadonlyScope], lifetime: 300 });
     const result = await runRecoveryCheck({ volumeId, scheduledFor: dueAt.toISOString() }, async (slot, size, units) => {
       const { rows } = await pool.query<{ result: Result }>(
-        'SELECT comind_drb_test.recovery_check($1::timestamptz,$2::text,$3::bigint) AS result',
-        [slot, size ?? null, units ?? null]);
+        'SELECT comind_drb_test.recovery_check_bound($1::text,$2::bigint,$3::timestamptz,$4::text,$5::bigint) AS result',
+        [volumeId, generation, slot, size ?? null, units ?? null]);
       return rows[0].result;
     }, createGoogleRunBookReader(volumeId, async () => (await auth.getAccessToken()).token ?? null));
-    return { ...result, scheduledFor: dueAt.toISOString(), execution: env.CLOUD_RUN_EXECUTION };
+    return { ...result, bindingGeneration: generation, scheduledFor: dueAt.toISOString(), execution: env.CLOUD_RUN_EXECUTION };
   } finally {
     await pool.end();
   }

@@ -8,12 +8,24 @@ const testProject = 'sbgfuanxiqepcoboxzcl';
 const schedulerLogin = 'comind_runbook_scheduler_login';
 const intervalMs = 15 * 60_000;
 
+export class RunBookBindingError extends Error {
+  constructor(readonly code: 'STATIC_BINDING_RETIRED' | 'BINDING_UNAVAILABLE' | 'BINDING_HELD' | 'BINDING_CHANGED') {
+    super({
+      STATIC_BINDING_RETIRED: 'Static RunBook document binding is retired',
+      BINDING_UNAVAILABLE: 'RunBook binding unavailable',
+      BINDING_HELD: 'RunBook monitor not ready',
+      BINDING_CHANGED: 'RunBook binding changed during observation',
+    }[code]);
+  }
+}
+
 export function getRunBookSchedulerConfig(environment: NodeJS.ProcessEnv) {
   if (environment.DRB_RUNBOOK_SCHEDULER !== 'test') return null;
-  const { DRB_RUNBOOK_GOOGLE_DOC_ID: volumeId, DRB_RUNBOOK_DATABASE_URL: database,
+  const { DRB_RUNBOOK_DATABASE_URL: database,
     DRB_RUNBOOK_GOOGLE_CREDENTIALS_FILE: credentialsFile } = environment;
-  if (!volumeId || !/^[A-Za-z0-9_-]{1,160}$/.test(volumeId) || !database || !credentialsFile) {
-    throw new Error('RunBook Test scheduler requires a fixed document, dedicated database connection and Google credential configuration');
+  if (environment.DRB_RUNBOOK_GOOGLE_DOC_ID !== undefined) throw new RunBookBindingError('STATIC_BINDING_RETIRED');
+  if (!database || !credentialsFile) {
+    throw new Error('RunBook Test scheduler requires a dedicated database connection and Google credential configuration');
   }
   const url = new URL(database);
   const direct = url.hostname === `db.${testProject}.supabase.co` && url.username === schedulerLogin;
@@ -22,7 +34,7 @@ export function getRunBookSchedulerConfig(environment: NodeJS.ProcessEnv) {
     || url.pathname !== '/postgres' || url.searchParams.get('sslmode') !== 'verify-full') {
     throw new Error('RunBook scheduler must use the verified TLS connection to CoMind Test');
   }
-  return { volumeId, database, credentialsFile };
+  return { database, credentialsFile };
 }
 
 export async function runDueRunBookCheck(
@@ -55,6 +67,27 @@ export async function runGitHubRunBookCheck(
   if (event !== 'schedule') throw new Error('Unsupported GitHub RunBook event');
   const { eventId, evaluation } = await runLifecycleCheck(slot, ledger, readDocument);
   return { event, scheduledFor, checkedAt: evaluation.checkedAt, size: evaluation.size, receiptId: eventId };
+}
+
+type BoundRead = { volume_id: string; generation: string; monitor_ready: boolean; due_at: Date };
+
+// Re-resolve the private binding for every invocation, including long-running scheduler ticks.
+// A probe is read-only even while the monitor is deliberately held for rollover.
+export async function runBoundGitHubCheck(
+  event: 'schedule' | 'workflow_dispatch',
+  readBinding: () => Promise<BoundRead>,
+  ledgerFor: (generation: string) => LifecycleLedger,
+  readerFor: (volumeId: string) => Parameters<typeof runLifecycleCheck>[2],
+) {
+  const binding = await readBinding();
+  if (event === 'schedule' && !binding.monitor_ready) throw new RunBookBindingError('BINDING_HELD');
+  const result = await runGitHubRunBookCheck(event, binding.volume_id,
+    async () => binding.due_at.toISOString(), ledgerFor(binding.generation), readerFor(binding.volume_id));
+  const after = await readBinding();
+  if (after.generation !== binding.generation || after.volume_id !== binding.volume_id
+    || after.due_at.toISOString() !== binding.due_at.toISOString()
+    || after.monitor_ready !== binding.monitor_ready) throw new RunBookBindingError('BINDING_CHANGED');
+  return { ...result, bindingGeneration: binding.generation };
 }
 
 export async function verifyRunBookSchedulerIdentity(database: Pick<Pool, 'query'>) {
@@ -90,14 +123,22 @@ async function openRunBookScheduler(environment: NodeJS.ProcessEnv) {
     await pool.end();
     throw error;
   }
-  const ledger = createLifecycleLedger(pool, 'scheduled');
-  const readDocument = createGoogleRunBookReader(config.volumeId, createGoogleRunBookAuth(config.credentialsFile));
-  const readDueSlot = async () => {
-    const { rows } = await pool.query<{ due: Date }>('SELECT public.comind_runbook_lifecycle_due_at(now()) AS due');
-    if (!rows[0]?.due) throw new Error('RunBook due slot unavailable');
-    return rows[0].due.toISOString();
+  const token = createGoogleRunBookAuth(config.credentialsFile);
+  const readBinding = async () => {
+    const { rows } = await pool.query<{ volume_id: string; generation: string; monitor_ready: boolean; due_at: Date }>(
+      'SELECT * FROM comind_drb_test.scheduler_binding()');
+    if (rows.length !== 1 || !rows[0].due_at || !/^[A-Za-z0-9_-]{1,160}$/.test(rows[0].volume_id)
+      || !/^[1-9][0-9]*$/.test(rows[0].generation)) throw new RunBookBindingError('BINDING_UNAVAILABLE');
+    return rows[0];
   };
-  return { volumeId: config.volumeId, readDueSlot, ledger, readDocument, close: () => pool.end() };
+  return {
+    async run(event: 'schedule' | 'workflow_dispatch') {
+      return runBoundGitHubCheck(event, readBinding,
+        generation => createLifecycleLedger(pool, 'scheduled', generation),
+        volume => createGoogleRunBookReader(volume, token));
+    },
+    close: () => pool.end(),
+  };
 }
 
 export async function runGitHubRunBookOnce(environment: NodeJS.ProcessEnv) {
@@ -106,7 +147,7 @@ export async function runGitHubRunBookOnce(environment: NodeJS.ProcessEnv) {
   const binding = await openRunBookScheduler(environment);
   if (!binding) throw new Error('RunBook Test binding is disabled');
   try {
-    return await runGitHubRunBookCheck(event, binding.volumeId, binding.readDueSlot, binding.ledger, binding.readDocument);
+    return await binding.run(event);
   } finally {
     await binding.close();
   }
@@ -122,7 +163,7 @@ export async function startRunBookLifecycleScheduler(
   let running: Promise<void> | undefined;
   const tick = () => {
     if (running) return;
-    running = runDueRunBookCheck(binding.volumeId, binding.readDueSlot, binding.ledger, binding.readDocument)
+    running = binding.run('schedule')
       .then(() => {}, onError).finally(() => { running = undefined; });
   };
   const timer = setInterval(tick, intervalMs);

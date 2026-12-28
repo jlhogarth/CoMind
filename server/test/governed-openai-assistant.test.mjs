@@ -448,3 +448,155 @@ test('native conversation uses SDK wire format, recovers canonical prefix after 
   assert.equal((await replacement.conversations.delete(id)).deleted, true);
   assert.equal(canonical.length, 4, 'cleanup does not remove CoMind canonical transcript');
 });
+
+test('configured native runtime uses the canonical lock, renews scope, and holds uncertain dispatch', async t => {
+  const governance = governanceRow();
+  const id = 'conv_test_mirror';
+  const canonical = [{ role: 'user', content: 'Reply with the word READY.' }];
+  const remote = [];
+  const wire = [];
+  let busy = false, eligible = true, nearExpiry = true, renewals = 0;
+  let pending = false, uncertain = false, loseResponse = false;
+  let blockRead;
+  let readStarted;
+  let resumeRead;
+  const events = [];
+  const config = {
+    NODE_ENV: 'test', DATABASE_URL: 'postgres://unused:unused@127.0.0.1:1/unused',
+    ASSISTANT_PROVIDER: 'openai', ASSISTANT_QUALITY_GATE: 'disabled',
+    OPENAI_API_KEY: 'synthetic-key', OPENAI_MODEL: 'gpt-6-luna', OPENAI_MAX_RETRIES: '0',
+    OPENAI_REASONING_EFFORT: 'none', OPENAI_MAX_OUTPUT_TOKENS: '64',
+    OPENAI_PAID_API_BINDING_ID: conversationId, OPENAI_PAID_API_PROPOSAL_ID: conversationId,
+    NCAP_TEST_ADMISSION: 'native', NCAP_TEST_CONVERSATION_ID: conversationId,
+    NCAP_TEST_ORGANIZATION_ID: 'org_synthetic', NCAP_TEST_PROJECT_ID: 'proj_synthetic',
+    NCAP_TEST_REVISION: 'a'.repeat(40), GITHUB_SHA: 'a'.repeat(40),
+  };
+  const previous = new Map(Object.keys(config).map(key => [key, process.env[key]]));
+  Object.assign(process.env, config);
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const { env } = await import('../dist/env.js');
+  const oldEnv = { ...env };
+  for (const [key, value] of Object.entries(config)) {
+    if (key !== 'NODE_ENV' && key !== 'GITHUB_SHA') env[key] = typeof env[key] === 'number' ? Number(value) : value;
+  }
+  t.after(() => {
+    for (const key of Object.keys(env)) if (!(key in oldEnv)) delete env[key];
+    Object.assign(env, oldEnv);
+  });
+  const { createServerAssistantProvider } = await import('../dist/assistant-provider.js');
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const http = new Request(input, init);
+    const url = new URL(http.url);
+    wire.push(url.pathname);
+    assert.equal(url.origin, 'https://api.openai.com');
+    assert.equal(http.headers.get('openai-project'), 'proj_synthetic');
+    assert.equal(http.headers.get('openai-organization'), 'org_synthetic');
+    assert.equal(http.redirect, 'error');
+    assert.equal(busy, true);
+    if (url.pathname.endsWith('/items')) {
+      if (blockRead) {
+        readStarted();
+        await blockRead;
+      }
+      return Response.json({ object: 'list', data: remote, has_more: false });
+    }
+    const body = await http.json();
+    assert.equal(body.conversation, id);
+    if (url.pathname.endsWith('/input_tokens')) {
+      return Response.json({ object: 'response.input_tokens', input_tokens: 20 });
+    }
+    assert.equal(url.pathname, '/v1/responses');
+    assert.equal(pending, true);
+    assert.equal(body.store, false);
+    const output = { id: 'msg_output', type: 'message', status: 'completed', role: 'assistant',
+      content: [{ type: 'output_text', text: 'READY', annotations: [] }] };
+    remote.push({ id: 'msg_input', type: 'message', status: 'completed', role: 'user',
+      content: [{ type: 'input_text', text: body.input[0].content }] }, output);
+    if (loseResponse) throw new Error('synthetic interruption after provider mutation');
+    return Response.json({ id: 'resp_fixture', object: 'response', model: 'gpt-6-luna',
+      status: 'completed', conversation: { id }, output: [output],
+      usage: { input_tokens: 20, output_tokens: 1, total_tokens: 21 } });
+  });
+  const fallback = queryFor(true);
+  const query = async (sql, params) => {
+    if (sql.includes('cm_ncap_read_native_test_binding')) {
+      if (!eligible) return { rows: [] };
+      return { rows: [{
+        provider_conversation_id: id, tenant_key: governance.tenant_key,
+        project_scope_key: governance.project_scope_key, history: structuredClone(canonical),
+        expires_at: new Date(Date.now() + (nearExpiry ? 60 : 240) * 1000).toISOString(),
+        approved_input: canonical.at(-1).content,
+      }] };
+    }
+    if (sql.includes('cm_ncap_renew_native_test_window')) {
+      renewals += 1;
+      nearExpiry = false;
+      return { rows: [{ renewed: true }] };
+    }
+    if (sql.includes('cm_ncap_admit_test_request')) {
+      assert.equal(pending, false);
+      assert.equal(params[2], 'responses.create.conversation');
+      assert.equal(params[6], 20);
+      events.push('reserved');
+      return { rows: [{ execution_id: conversationId, reservation_id: '101', epoch: '1' }] };
+    }
+    if (sql.includes('cm_ncap_claim_test_dispatch')) {
+      pending = true;
+      events.push('claimed');
+      return { rows: [{ admitted: true }] };
+    }
+    if (sql.includes('cm_ncap_mark_test_uncertain')) {
+      uncertain = true;
+      return { rows: [{ marked: true }] };
+    }
+    return fallback(sql, params);
+  };
+  const lock = async (key, run) => {
+    assert.equal(key, conversationId);
+    if (busy) return { acquired: false };
+    busy = true;
+    try {
+      return { acquired: true, value: await run(query) };
+    } finally {
+      busy = false;
+    }
+  };
+  function construct() {
+    return createServerAssistantProvider(query, lock);
+  }
+  function generate(provider) {
+    return provider.generateResponse({ conversationId, messages: [...canonical] });
+  }
+
+  eligible = false;
+  await assert.rejects(generate(construct()), /unavailable or expired/);
+  assert.deepEqual(wire, []);
+  eligible = true;
+
+  const started = new Promise(resolve => { readStarted = resolve; });
+  blockRead = new Promise(resolve => { resumeRead = resolve; });
+  const first = generate(construct());
+  await Promise.race([started, first]);
+  await assert.rejects(generate(construct()), /lease is busy/);
+  resumeRead();
+  assert.equal((await first).content, 'READY');
+  assert.equal(renewals, 1);
+  assert.deepEqual(events, ['reserved', 'claimed']);
+  blockRead = undefined;
+
+  // The normal route persists the accepted result and settles the atomic execution.
+  canonical.push({ role: 'assistant', content: 'READY' },
+    { role: 'user', content: 'Repeat your previous answer.' });
+  pending = false;
+  loseResponse = true;
+  await assert.rejects(generate(construct()));
+  assert.equal(uncertain, true);
+  await assert.rejects(generate(construct()), /diverges/);
+  assert.equal(wire.filter(path => path === '/v1/responses').length, 2);
+  assert.equal(canonical.length, 3);
+});

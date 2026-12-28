@@ -10,6 +10,9 @@ if u.scheme not in ('postgres','postgresql') or u.hostname not in ('localhost','
     raise SystemExit('Refusing to run NCAP fixtures outside isolated local comind_ci')
 PY
 test "$(psql "${DATABASE_URL}" -X -Atc 'SELECT current_database()')" = comind_ci
+server_version="$(psql "${DATABASE_URL}" -X -Atc 'SHOW server_version_num')"
+test "$((server_version / 10000))" -eq 17
+printf 'Isolated NCAP database is PostgreSQL %s\n' "$server_version"
 
 # Reuse the accepted complete PostgreSQL 17 Test substrate and its own proofs.
 bash "${repository_root}/scripts/test_cint_finops_003_provider_runtime_bridge.sh"
@@ -69,6 +72,11 @@ for _ in 1 2; do
 done
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/verify_20261210_001_ncap_test_grant_window.sql"
 
+for _ in 1 2; do
+  psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/20261228_001_ncap_native_test_binding.sql"
+done
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -f "${repository_root}/db/migrations/verify_20261228_001_ncap_native_test_binding.sql"
+
 psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -v test_sha="${GITHUB_SHA:-$(git -C "${repository_root}" rev-parse HEAD)}" <<'SQL'
 SELECT set_config('ncap.fixture_revision', :'test_sha', false);
 CREATE TABLE public.ncap_ci_fixture (name text PRIMARY KEY, proposal_id uuid NOT NULL);
@@ -116,6 +124,7 @@ BEGIN
     ('member-change-race','synthetic-model','single',1.00,1.00,1),
     ('dispatch-approval','synthetic-model','single',1.00,1.00,1),
     ('delegate-memory','gpt-6-luna','group',1.00,0.50,2),
+    ('delegate-native','gpt-6-luna','group',0.02,0.01,2),
     ('delegate-bootstrap','gpt-6-luna','single',0.01,0.01,1),
     ('delegate-approved','gpt-6-luna','single',0.01,0.01,1),
     ('delegate-revoked','gpt-6-luna','single',0.01,0.01,1),
@@ -150,13 +159,18 @@ BEGIN
       (requesting_actor_id,capability_id,project_id,authority_level,environment,
        target_kind,target_ref,reason,status,expires_at)
       VALUES(v_person,
-        CASE WHEN v_case.name='delegate-memory' THEN (SELECT capability_id FROM comind.cm_foundry_capability WHERE capability_code='ncap.test.memory_pair') WHEN v_case.name LIKE 'delegate-%' THEN v_delegated_capability ELSE v_capability END,
+        CASE WHEN v_case.name='delegate-memory' THEN (SELECT capability_id FROM comind.cm_foundry_capability WHERE capability_code='ncap.test.memory_pair') WHEN v_case.name='delegate-native' THEN (SELECT capability_id FROM comind.cm_foundry_capability WHERE capability_code='ncap.test.conversations') WHEN v_case.name LIKE 'delegate-%' THEN v_delegated_capability ELSE v_capability END,
         v_project,'C2','isolated','paid_api_proposal',
         v_proposal::text,'Synthetic Test only','approved',clock_timestamp()+interval '1 hour')
       RETURNING authorization_request_id INTO v_request;
     IF v_case.name='delegate-bootstrap' THEN
       UPDATE comind.cm_foundry_authorization_request
         SET evidence_refs=jsonb_build_array('github:commit:' || current_setting('ncap.fixture_revision'))
+        WHERE authorization_request_id=v_request;
+    ELSIF v_case.name='delegate-native' THEN
+      UPDATE comind.cm_foundry_authorization_request
+        SET evidence_refs=jsonb_build_array('github:commit:' || current_setting('ncap.fixture_revision'),
+          'synthetic-ncap-retention-ci')
         WHERE authorization_request_id=v_request;
     END IF;
     INSERT INTO comind.cm_foundry_authorization_decision
@@ -179,13 +193,23 @@ BEGIN
        api_organization_id,api_project_id,max_request_usd,max_parallel,
        starts_at,expires_at)
       VALUES(v_proposal,v_binding,v_decision,v_case.scope_kind,'cash',
-       'synthetic-org','synthetic-project',v_case.request_cap,CASE WHEN v_case.name='delegate-memory' THEN 1 ELSE v_case.request_limit END,
+       'synthetic-org','synthetic-project',v_case.request_cap,CASE WHEN v_case.name IN ('delegate-memory','delegate-native') THEN 1 ELSE v_case.request_limit END,
        clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes');
-    IF v_case.name IN ('delegate-bootstrap', 'delegate-approved', 'delegate-revoked', 'delegate-memory') THEN
+    IF v_case.name IN ('delegate-bootstrap', 'delegate-approved', 'delegate-revoked', 'delegate-memory', 'delegate-native') THEN
       v_grant_expiry := clock_timestamp()+interval '20 minutes';
       INSERT INTO comind.cm_ncap_test_proposal_approver
         (proposal_id,approver_actor_id,authority_ref,expires_at)
       VALUES (v_proposal,v_delegate,'synthetic-ncap-ci',v_grant_expiry);
+    END IF;
+    IF v_case.name='delegate-native' THEN
+      UPDATE comind.cm_ncap_test_control SET expires_at=clock_timestamp()+interval '2 minutes'
+        WHERE proposal_id=v_proposal;
+      INSERT INTO comind.cm_ncap_native_test_binding
+        (conversation_id,proposal_id,provider_conversation_id,api_organization_id,api_project_id,
+         tenant_key,project_scope_key,revision,credential_digest,retention_approval_ref,retention_expires_at,state)
+      VALUES(v_conversation,v_proposal,'conv_synthetic_ncap_ci','synthetic-org','synthetic-project',
+        'org:'||v_org,'project:'||v_project,current_setting('ncap.fixture_revision'),repeat('0',64),
+        'synthetic-ncap-retention-ci',clock_timestamp()+interval '12 minutes','active');
     END IF;
     INSERT INTO public.ncap_ci_fixture VALUES(v_case.name,v_proposal);
   END LOOP;
@@ -483,3 +507,95 @@ $$;
 SQL
 node "${repository_root}/server/scripts/ncap-test-hosted-http.mjs"
 NCAP_TEST_REVISION="${GITHUB_SHA:-$(git -C "${repository_root}" rev-parse HEAD)}" node "${repository_root}/server/scripts/ncap-test-bootstrap.mjs"
+
+psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -v test_sha="${GITHUB_SHA:-$(git -C "${repository_root}" rev-parse HEAD)}" <<'SQL'
+SELECT set_config('ncap.fixture_revision', :'test_sha', false);
+DO $$
+DECLARE
+  v_proposal uuid := (SELECT proposal_id FROM public.ncap_ci_fixture WHERE name='delegate-native');
+  v_revision text := current_setting('ncap.fixture_revision');
+  v_binding uuid;
+  v_conversation uuid;
+  v_envelope bigint;
+  v_original_expiry timestamptz;
+  v_dispatch record;
+  v_result record;
+  v_message uuid;
+  v_fingerprint text;
+  v_input text;
+  v_turn integer;
+BEGIN
+  SELECT b.binding_id,b.conversation_id,b.envelope_id,t.expires_at
+    INTO STRICT v_binding,v_conversation,v_envelope,v_original_expiry
+    FROM comind.cm_ncap_test_control t JOIN comind.cm_budget_authority_binding b USING (binding_id)
+    WHERE t.proposal_id=v_proposal;
+
+  BEGIN
+    PERFORM comind.cm_ncap_admit_test_request(v_proposal,
+      'sha256:'||repeat('cd',32),'responses.create','root','gpt-6-luna',
+      0.01,100,64,0,'synthetic-org','synthetic-project');
+    RAISE EXCEPTION 'An ordinary operation borrowed the native proposal';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Exact current human Test cash approval is missing' THEN RAISE; END IF;
+  END;
+  IF EXISTS (SELECT 1 FROM comind.cm_ncap_test_claim WHERE proposal_id=v_proposal)
+    OR EXISTS (SELECT 1 FROM public.comind_cost_reservations WHERE envelope_id=v_envelope) THEN
+    RAISE EXCEPTION 'Wrong operation left a native execution or funding hold';
+  END IF;
+
+  FOR v_turn IN 1..2 LOOP
+    v_input := CASE WHEN v_turn=1 THEN 'Reply with the word READY.' ELSE 'Repeat your previous answer.' END;
+    INSERT INTO comind.cm_message(conv_id,role,content,created_at)
+      VALUES(v_conversation,'user',v_input,clock_timestamp());
+    IF NOT EXISTS (SELECT 1 FROM comind.cm_ncap_read_native_test_binding(
+      v_proposal,v_binding,v_conversation,'synthetic-org','synthetic-project',v_revision,repeat('0',64))
+      WHERE approved_input=v_input AND jsonb_array_length(history)=2*v_turn-1) THEN
+      RAISE EXCEPTION 'Native binding failed canonical prefix readback';
+    END IF;
+    IF v_turn=1 AND NOT comind.cm_ncap_renew_native_test_window(
+        v_proposal,v_binding,v_conversation,'synthetic-org','synthetic-project',v_revision,repeat('0',64)) THEN
+      RAISE EXCEPTION 'Native execution window did not renew';
+    END IF;
+
+    v_fingerprint := 'sha256:'||repeat(CASE WHEN v_turn=1 THEN 'c6' ELSE 'c7' END,32);
+    SELECT * INTO STRICT v_dispatch FROM comind.cm_ncap_admit_test_request(v_proposal,
+      v_fingerprint,'responses.create.conversation','root','gpt-6-luna',
+      0.01,100,64,0,'synthetic-org','synthetic-project');
+    IF NOT comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) THEN
+      RAISE EXCEPTION 'Native reserved turn did not reach its dispatch fence';
+    END IF;
+    IF comind.cm_ncap_claim_test_dispatch(v_dispatch.execution_id,v_dispatch.epoch) THEN
+      RAISE EXCEPTION 'Native execution dispatched twice';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.comind_cost_reservations
+      WHERE id=v_dispatch.reservation_id AND status='reserved') THEN
+      RAISE EXCEPTION 'Native dispatch had no atomic funding reservation';
+    END IF;
+
+    INSERT INTO comind.cm_message(conv_id,role,content,meta,created_at)
+      VALUES(v_conversation,'assistant','READY',jsonb_build_object(
+        'provider','openai','model','gpt-6-luna','status','succeeded',
+        'response_id','resp-synthetic-native-ci-'||v_turn,'request_fingerprint',v_fingerprint,
+        'usage',jsonb_build_object('input_tokens',100,'output_tokens',1,'total_tokens',101),
+        'cost',jsonb_build_object('estimated_cost_usd',0.001,'currency','USD',
+          'rate_card_version','synthetic-ncap-fixture','pricing_source','synthetic_ncap_ci')),
+        clock_timestamp())
+      RETURNING msg_id INTO v_message;
+    PERFORM comind.cm_ncap_enqueue_test_settlement(v_conversation,v_message,ARRAY[v_dispatch.execution_id]);
+    SELECT * INTO STRICT v_result FROM comind.cm_ncap_recover_test_settlements(v_proposal,1);
+    IF v_result.receipt_id IS NULL OR v_result.error_sqlstate IS NOT NULL
+      OR EXISTS (SELECT 1 FROM comind.cm_ncap_recover_test_settlements(v_proposal,1)) THEN
+      RAISE EXCEPTION 'Native settlement failed or replayed';
+    END IF;
+  END LOOP;
+
+  IF (SELECT expires_at FROM comind.cm_ncap_test_control WHERE proposal_id=v_proposal)<=v_original_expiry
+    OR (SELECT count(*) FROM comind.cm_ncap_test_claim WHERE proposal_id=v_proposal AND state='reconciled')<>2
+    OR (SELECT count(*) FROM comind.cm_message WHERE conv_id=v_conversation)<>4
+    OR (SELECT actual_cost FROM public.comind_workflow_cost_envelopes WHERE id=v_envelope)<>0.002 THEN
+    RAISE EXCEPTION 'Native test lease, canonical transcript or total settlement differs';
+  END IF;
+  RAISE NOTICE 'NCAP native PostgreSQL 17: two canonical turns, two atomic reservations and dispatch claims, two exactly-once settlement receipts';
+END;
+$$;
+SQL

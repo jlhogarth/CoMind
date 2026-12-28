@@ -248,9 +248,9 @@ export function executeGovernedOpenAIProviderExecutionEnvelope<TResponse>(
         return executeOpenAIProviderExecutionEnvelope(responses, executionEnvelope);
       }
       const result = await responses.create(executionEnvelope.request);
-      const response = result as { conversation?: { id?: string }; status?: string };
+      const response = result as { conversation?: { id?: string }; status?: string; output_text?: string };
       if (response.conversation?.id !== executionEnvelope.request.conversation ||
-          response.status !== 'completed') {
+          response.status !== 'completed' || !response.output_text?.trim()) {
         throw new Error('Native conversation result is uncertain; reconcile before retry');
       }
       return result;

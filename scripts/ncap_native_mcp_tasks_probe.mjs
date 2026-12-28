@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks';
 import * as z from 'zod/v4';
+import { observeNativeTask, requestNativeCancellation } from './ncap_native_mcp_adapter.mjs';
 
 if (process.argv[2] === 'server') {
   const directory = process.argv[3];
@@ -55,8 +56,17 @@ if (process.argv[2] === 'server') {
     assert.equal(start.kind, 'task');
     const id = start.task.taskId;
     assert.equal((await extension.get(id)).status, 'working');
-    const done = await extension.waitFor(id, { signal: AbortSignal.timeout(15000) });
-    assert.equal(done.status, 'completed');
+    const validateResult = result => result.content?.length === 1 && result.content[0].type === 'text' && result.content[0].text === 'complete';
+    const interruption = new AbortController();
+    const interrupted = await observeNativeTask(extension, id, {
+      validateResult, signal: interruption.signal,
+      onStatus: status => { if (status.state === 'working') interruption.abort(); },
+    });
+    assert.equal(interrupted.reason, 'observation_interrupted');
+    const progress = [];
+    const done = await observeNativeTask(extension, id, { validateResult, onStatus: s => progress.push(s.state) });
+    assert.equal(done.state, 'candidate');
+    assert.equal(progress.at(-1), 'completed');
     assert.equal(done.result.content[0].text, 'complete');
     assert.equal(await readFile(join(directory, 'complete'), 'utf8'), 'complete');
     assert.deepEqual((await extension.get(id)).result, done.result);
@@ -66,7 +76,8 @@ if (process.argv[2] === 'server') {
     const cid = cancellable.task.taskId;
     assert.notEqual(cid, id);
     assert.equal((await extension.get(cid)).status, 'working');
-    await extension.cancel(cid);
+    const cancelled = await requestNativeCancellation(extension, cid, { validateResult });
+    assert.equal(cancelled.state, 'cancelled');
     assert.equal((await extension.get(cid)).status, 'cancelled');
     // Wait longer than the original task duration. Cancellation must stop the effect.
     await delay(3200);
@@ -76,7 +87,8 @@ if (process.argv[2] === 'server') {
     assert.equal((await extension.get(cid)).status, 'cancelled');
     console.log(JSON.stringify({ status: 'passed', protocol: '2026-07-28',
       scope: 'SDK child process local Test', completion: true, result_readback: true,
-      cancellation: true, no_post_cancel_effect: true, replay_idempotent: true }));
+      cancellation: true, no_post_cancel_effect: true, replay_idempotent: true,
+      adapter_candidate_only: true, interrupted_observation_reattached: true, terminal_status_observed: true }));
   } finally {
     await client.close();
     await rm(directory, { recursive: true, force: true });

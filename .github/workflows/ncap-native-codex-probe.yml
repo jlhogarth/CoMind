@@ -7,6 +7,7 @@ on:
       - 'scripts/ncap_native_live_model_probe.py'
       - 'scripts/ncap_native_mcp_tasks_probe.mjs'
       - 'scripts/ncap_native_mcp_adapter*.mjs'
+      - 'scripts/ncap_native_mcp_restart_probe.mjs'
       - '.github/workflows/ncap-native-codex-probe.yml'
   push:
     branches: ['issue-600-ncap-native-codex-probe']
@@ -15,6 +16,7 @@ on:
       - 'scripts/ncap_native_live_model_probe.py'
       - 'scripts/ncap_native_mcp_tasks_probe.mjs'
       - 'scripts/ncap_native_mcp_adapter*.mjs'
+      - 'scripts/ncap_native_mcp_restart_probe.mjs'
       - '.github/workflows/ncap-native-codex-probe.yml'
   workflow_dispatch:
 
@@ -118,8 +120,14 @@ jobs:
           dir="$RUNNER_TEMP/ncap-mcp-sdk"
           npm install --prefix "$dir" --ignore-scripts --no-audit --no-fund @modelcontextprotocol/client@2.6.0 @modelcontextprotocol/server@2.6.0 zod@4.1.13
           cp scripts/ncap_native_mcp_tasks_probe.mjs "$dir/probe.mjs"
-          cp scripts/ncap_native_mcp_adapter*.mjs "$dir/"
+          cp scripts/ncap_native_mcp_adapter*.mjs scripts/ncap_native_mcp_restart_probe.mjs "$dir/"
+      - name: Verify exact checkout
+        run: |
+          test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha || github.sha }}'
+          git rev-parse HEAD
       - name: Verify adapter contract
         run: node --test "$RUNNER_TEMP/ncap-mcp-sdk/ncap_native_mcp_adapter.test.mjs"
       - name: Verify MCP async task polling, actual cancellation and no late effect
         run: node "$RUNNER_TEMP/ncap-mcp-sdk/probe.mjs"
+      - name: Verify durable task recovery after forced server replacement
+        run: node "$RUNNER_TEMP/ncap-mcp-sdk/ncap_native_mcp_restart_probe.mjs"

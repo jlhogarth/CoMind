@@ -56,7 +56,7 @@ export async function triggerRunBookWrite(
 ): Promise<WriteResult> {
   if (!/^[A-Za-z0-9_-]{1,96}$/.test(request.operationId)
     || !/^[A-Za-z0-9_-]{1,160}$/.test(request.volumeId) || !/^[A-Za-z0-9_.-]{1,160}$/.test(request.tabId)
-    || ![request.ownerRef, request.payloadRef].every(ref => ref.trim() && ref.length <= 256 && !/[\x00-\x1f]/.test(ref))) {
+    || ![request.ownerRef, request.payloadRef].every(ref => /^[A-Za-z0-9][A-Za-z0-9:._/-]{0,255}$/.test(ref))) {
     throw new Error('Invalid RunBook operation, target, or reference');
   }
   const marker = `[RUNBOOK-OP:${request.operationId}]`;

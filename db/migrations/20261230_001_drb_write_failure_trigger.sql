@@ -13,8 +13,8 @@ $$;
 
 create table if not exists comind_drb_write_test.operations (
   operation_id text primary key check (operation_id ~ '^[A-Za-z0-9_-]{1,96}$'),
-  owner_ref text not null check (length(owner_ref) between 1 and 256),
-  payload_ref text not null check (length(payload_ref) between 1 and 256),
+  owner_ref text not null check (owner_ref ~ '^[A-Za-z0-9][A-Za-z0-9:._/-]{0,255}$'),
+  payload_ref text not null check (payload_ref ~ '^[A-Za-z0-9][A-Za-z0-9:._/-]{0,255}$'),
   payload_digest text not null check (payload_digest ~ '^[a-f0-9]{64}$'),
   volume_id text not null check (volume_id ~ '^[A-Za-z0-9_-]{1,160}$'),
   tab_id text not null check (tab_id ~ '^[A-Za-z0-9_.-]{1,160}$'),

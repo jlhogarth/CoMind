@@ -52,6 +52,11 @@ test('Docs adapter sends exact tab and revision and distinguishes a hard rejecti
   await assert.rejects(writer.read(documentId), /incomplete/);
 });
 
+test('operation references reject query strings before the journal or provider is touched', async () => {
+  await assert.rejects(triggerRunBookWrite({ ...appMode, payloadRef: 'https://example.invalid/entry?access=fixture' }, {}, {}),
+    /Invalid RunBook operation/);
+});
+
 const connectionString = process.env.DRB_WRITE_TEST_ADMIN_URL;
 test('PostgreSQL journal preserves failures, survives replacement, and fences retries', { skip: !connectionString }, async t => {
   const url = new URL(connectionString);

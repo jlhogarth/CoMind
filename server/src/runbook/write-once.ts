@@ -34,7 +34,7 @@ async function main() {
     if (!role.rows[0]?.ok) throw new Error('Test writer role mismatch');
     if (mode === 'list') {
       const pending = await pool.query(
-        `SELECT operation_id, owner_ref, state, reason, first_failure, provider_status, attempts, opened_at, updated_at
+        `SELECT operation_id, owner_ref, payload_ref, state, reason, first_failure, provider_status, attempts, opened_at, updated_at
           FROM comind_drb_write_test.operations
           WHERE state <> 'resolved' ORDER BY opened_at, operation_id LIMIT 101`,
       );

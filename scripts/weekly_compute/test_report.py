@@ -3,12 +3,27 @@ from datetime import date
 from unittest import TestCase, mock
 from urllib.error import HTTPError
 import os
+from pathlib import Path
 import report as r
 
 END = date(2026, 12, 11)
 
 
 class ReportTests(TestCase):
+    def test_project_scope_is_masked_in_both_workflow_steps(self):
+        workflow = (Path(__file__).resolve().parents[2] /
+                    '.github/workflows/weekly-compute.yml').read_text()
+        self.assertEqual(workflow.count('PROJECT_IDS: ${{ secrets.COMIND_FINOPS_PROJECT_IDS }}'), 2)
+        self.assertNotIn('vars.COMIND_FINOPS_PROJECT_IDS', workflow)
+
+    def test_missing_or_malformed_project_scope_never_fetches_org_data(self):
+        fetch = mock.Mock(side_effect=AssertionError('unscoped fetch'))
+        for projects in ([], [''], ['proj_fixture', ''], ['*'], [' proj_fixture']):
+            with self.subTest(projects=projects):
+                self.assertIsNone(r.org_buckets(END, 'costs', projects, 'fixture',
+                                                r.COST_GROUPS, fetch))
+        fetch.assert_not_called()
+
     def test_dates(self):
         for offset in range(7):
             self.assertEqual(r.friday(END+r.DAY*offset), END)

@@ -2,7 +2,7 @@
 
 GitHub runs the workflow Friday at 08:17 Indianapolis, on manual main dispatch, and after a main change to these files. PRs run synthetic tests only. The run creation date determines the most recent Friday UTC cutoff even on retry. This preserves an immutable first snapshot per cutoff. A late billing correction needs a separate reconciliation. No new software install, paid inference, or production writes.
 
-The runner requires the existing Test session URL, a pinned CA and PostgreSQL client. It reads the CINT/COMIND paid API register plus Actions metadata. Optional organization access uses a separately authorized COMIND_FINOPS_OPENAI_ADMIN_KEY secret with COMIND_FINOPS_PROJECT_IDS (comma-separated confirmed OpenAI project IDs, no spaces). Leave both unset unless approved. A project inference key is unsuitable. Incomplete buckets, API failures or unmapped rows suppress that source. Only USD organization costs and completions usage are supported. Other usage and untagged projects may be missing. Reconcile via the provider dashboard. The 30% signal is a reporting heuristic, never a spending decision.
+The runner requires the existing Test session URL, a pinned CA and PostgreSQL client. It reads the CINT/COMIND paid API register plus Actions metadata. Optional organization access uses a separately authorized COMIND_FINOPS_OPENAI_ADMIN_KEY secret with the separate COMIND_FINOPS_PROJECT_IDS Actions secret (comma-separated confirmed OpenAI project IDs, no spaces). Leave both unset unless approved. A project inference key is unsuitable. Incomplete buckets, API failures or unmapped rows suppress that source. Only USD organization costs and completions usage are supported. Other usage and untagged projects may be missing. Reconcile via the provider dashboard. The 30% signal is a reporting heuristic, never a spending decision.
 
 The private consumer reads comind.cm_journal_entry by finops-weekly and cutoff tags. No private summary in public Actions. For missing receipts inspect the workflow and Test binding, then rerun the original run. A write followed by lost acknowledgment reuses the same UUID. A missing or unsafe private destination must fail. Disable Weekly compute report to stop. Keep historical records. No independent notification is sent by the Python process.
 
@@ -16,3 +16,19 @@ Main changes to this workflow run a separate read-only native coverage probe ove
 
 ## Native filter acceptance
 On a trusted main push, a separate read-only probe compares the same complete day/project totals across native grouped and unfiltered Costs reads, both documented API-source selectors, and one exact observed non-null reporting family. Missing coverage, an unexpected source label or unequal scoped totals fails closed; no family observed is explicitly not exercised. This step uses the existing approved scoped key and logs capability flags only; it makes no journal mutation or model call. PRs use synthetic fixtures only. Keep the scheduled report unchanged.
+
+
+## Private project scope cutover (#654)
+Use an Actions secret, not a repository variable, for the existing exact project
+scope, because the job environment is visible in Actions logs. Before merging,
+the authorized repository administrator must copy the existing exact scope into
+the secret without emitting its value, verify secret presence and scope through
+the authorized private settings, and independently reconcile the next scheduled
+run. Do not replay an immutable cutoff to change historical evidence. Existing
+missing/malformed scope behavior rejects organization-wide collection.
+Do not remove the prior configuration or delete historical logs until the owner
+has privately reconciled the exposure and approved any necessary disposition.
+Rollback: disable the existing weekly workflow if necessary, preserve all
+receipts, and correct the secret; do not revert to public variable transport.
+No new API key, inference, runner, or service is required. Local synthetic
+verification does not prove actual hosted masking or secure binding.

@@ -8,7 +8,7 @@ const migrations = await Promise.all([
   '20261213043602_ops_652_test_scheduler_guard.sql',
   '20261213044204_ops_652_verify_scheduler_pause.sql',
   '20261215200000_ops_652_reconcile_scheduler_recovery.sql',
-  '20261230063000_ops_652_detect_stalled_cursor.sql',
+  '20261230062535_ops_652_detect_stalled_cursor.sql',
 ].map(name => load('../../migrations/' + name)));
 
 for (const staged of [false, true]) {

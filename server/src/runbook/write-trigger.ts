@@ -6,6 +6,7 @@ export interface WriteSnapshot {
   revision: string;
   tabIds: string[];
   tabText: string[];
+  readBlocker?: ReadEvidence['blocker'];
 }
 
 export type ProviderWrite =
@@ -55,6 +56,7 @@ function observe(snapshot: WriteSnapshot, wantedTab: string, marker: string, end
     revision: revision && /^[A-Za-z0-9_-]{1,256}$/.test(revision) ? revision : null,
     revisionDigest: revision ? createHash('sha256').update(revision).digest('hex') : null,
   };
+  if (snapshot.readBlocker) return { ...evidence, blocker: snapshot.readBlocker };
   if (!revision || snapshot.tabIds.length !== snapshot.tabText.length
     || new Set(snapshot.tabIds).size !== snapshot.tabIds.length || !snapshot.tabIds.includes(wantedTab)) return evidence;
   const count = (needle: string) => snapshot.tabText.reduce((n, tab) => n + tab.split(needle).length - 1, 0);
@@ -142,14 +144,16 @@ export async function triggerRunBookWrite(
       // recovery in the successor. An unknown outcome still belongs to its first target.
       if (!originalTarget && record.state === 'refused' && record.attempts === 1
         && ['provider_refusal', 'active_destination_not_ready'].includes(record.first_failure ?? '')
-        && (record.reason === record.first_failure || record.reason?.startsWith('successor_marker_conflict_'))) {
+        && (record.reason === record.first_failure
+          || ['active_destination_not_ready', 'successor_readback_unavailable', 'successor_verified_absent'].includes(record.reason ?? '')
+          || record.reason?.startsWith('successor_marker_conflict_'))) {
         let successor;
         try {
           successor = await slot.withReadyVolume(op.volume_id, () => provider.read(op.volume_id));
         } catch {
-          return { state: 'uncertain', reason: 'successor_readback_unavailable' };
+          return hold('successor_readback_unavailable', 'refused', unavailable('successor', op.volume_id, op.tab_id));
         }
-        if (!successor) return { state: 'refused', reason: 'active_destination_not_ready' };
+        if (!successor) return hold('active_destination_not_ready', 'refused', unavailable('successor', op.volume_id, op.tab_id));
         const known = observe(successor, op.tab_id, marker, end, entry, 'successor', op.volume_id);
         if (known.kind === 'present') {
           await slot.update('resolved', 'verified_on_successor', record.attempts, undefined,
@@ -157,7 +161,7 @@ export async function triggerRunBookWrite(
           return { state: 'reconciled' };
         }
         if (conflict(known)) return hold('successor_marker_conflict_' + known.kind, 'refused', known);
-        return hold(record.reason ?? 'provider_refusal', 'refused', known);
+        return hold(known.kind === 'unavailable' ? 'successor_readback_unavailable' : 'successor_verified_absent', 'refused', known);
       }
       // Keep definitive refusals eligible for read-only successor reconciliation.
       if (record.state === 'refused' && record.reason) return hold(record.reason, 'refused', observation);

@@ -24,11 +24,32 @@ function bodyText(elements: Element[]): string {
   }).join('');
 }
 
+// An inline text run can be proposed rather than committed. Hold the whole
+// read if pending content suggestions exist anywhere in the inspected body,
+// including nested cells and child tabs. A later acceptance/rejection is a
+// document revision change, so never dispatch against that ambiguous snapshot.
+function hasContentSuggestions(body: unknown): boolean {
+  const pending: unknown[] = [body];
+  while (pending.length) {
+    const value = pending.pop();
+    if (!value || typeof value !== 'object') continue;
+    for (const [key, child] of Object.entries(value)) {
+      if ((key === 'suggestedInsertionIds' || key === 'suggestedDeletionIds')
+        && (!Array.isArray(child) || child.length > 0)) return true;
+      if (child && typeof child === 'object') pending.push(child);
+    }
+  }
+  return false;
+}
+
 function readSnapshot(value: unknown, volumeId: string): WriteSnapshot {
-  const doc = value as { documentId?: string; revisionId?: string; tabs?: Tab[] } | null;
+  const doc = value as { documentId?: string; revisionId?: string; suggestionsViewMode?: string; tabs?: Tab[] } | null;
   if (!doc || doc.documentId !== volumeId || typeof doc.revisionId !== 'string' || !doc.revisionId
     || !Array.isArray(doc.tabs) || !doc.tabs.length) throw new Error('Google Docs readback incomplete');
   const snapshot: WriteSnapshot = { revision: doc.revisionId, tabIds: [], tabText: [] };
+  if (doc.suggestionsViewMode !== 'SUGGESTIONS_INLINE') {
+    return { ...snapshot, readBlocker: 'unexpected_suggestions_view' };
+  }
   function visit(tabs: Tab[], depth: number) {
     if (depth > 3 || !Array.isArray(tabs)) throw new Error('Google Docs tabs incomplete');
     for (const tab of tabs) {
@@ -36,13 +57,15 @@ function readSnapshot(value: unknown, volumeId: string): WriteSnapshot {
       if (!id || snapshot.tabIds.includes(id) || snapshot.tabIds.length === 100
         || !Array.isArray(tab.documentTab?.body?.content)) throw new Error('Google Docs tab incomplete');
       snapshot.tabIds.push(id);
-      snapshot.tabText.push(bodyText(tab.documentTab.body.content));
+      const body = tab.documentTab.body.content;
+      if (hasContentSuggestions(body)) snapshot.readBlocker = 'pending_content_suggestions';
+      snapshot.tabText.push(bodyText(body));
       if (tab.childTabs?.length) visit(tab.childTabs, depth + 1);
       else if (tab.childTabs !== undefined && !Array.isArray(tab.childTabs)) throw new Error('Google Docs tabs incomplete');
     }
   }
   visit(doc.tabs, 1);
-  return snapshot;
+  return snapshot.readBlocker ? { ...snapshot, tabText: [] } : snapshot;
 }
 
 async function classifyWrite(response: Response, volumeId: string): Promise<ProviderWrite> {
@@ -75,7 +98,10 @@ export function createGoogleRunBookWriter(
     const access = await token();
     if (!access) throw new Error('Google Docs writer credential unavailable');
     const url = new URL(`/v1/documents/${volumeId}${append ? ':batchUpdate' : ''}`, docsOrigin);
-    if (!append) url.searchParams.set('includeTabsContent', 'true');
+    if (!append) {
+      url.searchParams.set('includeTabsContent', 'true');
+      url.searchParams.set('suggestionsViewMode', 'SUGGESTIONS_INLINE');
+    }
     const body = append ? JSON.stringify({
       writeControl: { requiredRevisionId: append.revision },
       requests: [{ insertText: { endOfSegmentLocation: { tabId: append.tabId }, text: `\n${append.entry}\n` } }],

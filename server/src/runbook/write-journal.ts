@@ -30,6 +30,7 @@ export interface ReadEvidence {
   starts: number;
   ends: number;
   exact: number;
+  blocker?: 'pending_content_suggestions' | 'unexpected_suggestions_view';
 }
 
 export interface WriteJournalSlot {
@@ -130,7 +131,9 @@ export async function listUnresolvedRunBookWrites(pool: Pool) {
   const pending = await pool.query(
     `SELECT operation_id, state, reason, first_failure, provider_status, attempts, opened_at, updated_at,
        first_conflict->>'kind' AS first_conflict_kind,
-       last_observation->>'kind' AS last_observation_kind
+       last_observation->>'kind' AS last_observation_kind,
+       CASE WHEN last_observation->>'blocker' IN ('pending_content_suggestions','unexpected_suggestions_view')
+         THEN last_observation->>'blocker' END AS readback_blocker
       FROM comind_drb_write_test.operations
       WHERE state <> 'resolved' ORDER BY opened_at, operation_id LIMIT 101`,
   );

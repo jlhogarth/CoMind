@@ -24,7 +24,7 @@ test('Docs adapter sends exact tab and revision and distinguishes a hard rejecti
     sent = { url, init };
     return response;
   });
-  response = Response.json({ documentId, revisionId: 'revision-1', tabs: [{
+  response = Response.json({ documentId, revisionId: 'revision-1', suggestionsViewMode: 'SUGGESTIONS_INLINE', tabs: [{
     tabProperties: { tabId }, documentTab: { body: { content: [{ paragraph: {
       elements: [{ textRun: { content: 'left' } }, { textRun: { content: 'right\n' } }],
     } }] } },
@@ -33,6 +33,7 @@ test('Docs adapter sends exact tab and revision and distinguishes a hard rejecti
     revision: 'revision-1', tabIds: [tabId], tabText: ['leftright\n'],
   });
   assert.equal(sent.url.searchParams.get('includeTabsContent'), 'true');
+  assert.equal(sent.url.searchParams.get('suggestionsViewMode'), 'SUGGESTIONS_INLINE');
 
   const write = { volumeId: documentId, tabId, revision: 'revision-1', entry: 'entry' };
   response = Response.json({ error: { status: 'FAILED_PRECONDITION' } }, { status: 400 });
@@ -275,7 +276,17 @@ test('PostgreSQL journal preserves failures, survives replacement, and fences re
     async append() { assert.fail('Successor reconciliation is read-only'); },
   };
   assert.equal((await triggerRunBookWrite(successorRequest, verifiedSuccessor, journal)).reason, 'active_destination_not_ready');
+  assert.equal((await evidence('hard-refusal')).last_observation.target, 'successor');
+  assert.equal((await evidence('hard-refusal')).last_observation.kind, 'unavailable');
   await admin.query("UPDATE comind_drb_test.runbook_binding SET volume_id='successor'");
+  const unavailableSuccessor = { ...verifiedSuccessor, async read(id) {
+    if (id === 'successor') throw new Error('private provider failure');
+    return verifiedSuccessor.read(id);
+  } };
+  assert.equal((await triggerRunBookWrite(successorRequest, unavailableSuccessor, journal)).reason, 'successor_readback_unavailable');
+  assert.equal((await inspect('hard-refusal')).first_failure, 'provider_refusal');
+  assert.equal((await evidence('hard-refusal')).last_observation.target, 'successor');
+  assert.equal((await evidence('hard-refusal')).last_observation.kind, 'unavailable');
   assert.equal((await triggerRunBookWrite(successorRequest, verifiedSuccessor, journal)).state, 'reconciled');
   const destination = await admin.query(
     "SELECT reason, resolved_volume_id, resolved_tab_id FROM comind_drb_write_test.operations WHERE operation_id='hard-refusal'",
@@ -383,3 +394,40 @@ for (const [kind, expected] of [
     assert.equal(resolved.state, 'reconciled');
   });
 }
+
+
+test('suggested-only marker never resolves or dispatches, even across retry', async () => {
+  const { journal, inspect } = memoryJournal();
+  await triggerRunBookWrite(appMode, {
+    async read() { return snapshot(''); },
+    async append() { return { state: 'uncertain', reason: 'acknowledgment_unknown' }; },
+  }, journal);
+  let content = { content: exactEntry, suggestedInsertionIds: ['fixture-pending'] };
+  let mode = 'SUGGESTIONS_INLINE';
+  const writer = createGoogleRunBookWriter(documentId, tabId, async () => 'fixture', async (url, init) => {
+    assert.equal(init.method, 'GET', 'suggested content must never be replayed');
+    assert.equal(url.searchParams.get('suggestionsViewMode'), 'SUGGESTIONS_INLINE');
+    return Response.json({ documentId, revisionId: 'rev-suggestion', suggestionsViewMode: mode,
+      tabs: [{ tabProperties: { tabId }, documentTab: { body: { content: [{ paragraph: {
+        elements: [{ textRun: content }],
+      } }] } } }] });
+  });
+  for (const action of ['reconcile', 'retry']) {
+    const result = await triggerRunBookWrite({ ...appMode, mode: action }, writer, journal);
+    assert.equal(result.reason, 'readback_unavailable');
+    assert.equal(inspect().state, 'uncertain');
+    assert.equal(inspect().attempts, 1);
+    assert.equal(inspect().last_observation.blocker, 'pending_content_suggestions');
+    assert.equal(inspect().last_observation.revision, 'rev-suggestion');
+    assert.ok(!JSON.stringify(inspect().last_observation).includes('fixture-pending'));
+  }
+  content = { content: exactEntry, suggestedDeletionIds: ['fixture-delete'] };
+  assert.equal((await triggerRunBookWrite({ ...appMode, mode: 'reconcile' }, writer, journal)).reason, 'readback_unavailable');
+  mode = 'PREVIEW_WITH_SUGGESTIONS_ACCEPTED';
+  content = { content: exactEntry };
+  assert.equal((await triggerRunBookWrite({ ...appMode, mode: 'reconcile' }, writer, journal)).reason, 'readback_unavailable');
+  assert.equal(inspect().last_observation.blocker, 'unexpected_suggestions_view');
+  mode = 'SUGGESTIONS_INLINE';
+  assert.equal((await triggerRunBookWrite({ ...appMode, mode: 'reconcile' }, writer, journal)).state, 'reconciled');
+  assert.equal(inspect().attempts, 1);
+});

@@ -23,3 +23,9 @@ To hold the writer, clear the Test writer switch or hold the shared readiness bi
 ## Review correction (#667)
 
 T1 reversible isolated development. Implements the December 30 review: classified conflict evidence, explicit exhausted retry disposition, and reduced incident exposure. Existing incident rows are preserved; unknown past observations remain null, not reconstructed. The migration adds nullable evidence and an initially empty distinct conflict history, without enabling credentials or touching #555. The dedicated writer role alone can query the private journal; anonymous, authenticated, scheduler, console and service roles must fail the same listing and raw metadata queries. Full PostgreSQL 17 acceptance is required before T2. Rollback by leaving the writer disabled and retaining evidence; do not drop incident columns or replay uncertain writes. No new infrastructure or live scopes.
+
+## Independent review follow-up
+
+The Docs read explicitly requests `SUGGESTIONS_INLINE` and requires the matching response mode. Pending insertion/deletion suggestions anywhere in the inspected body (including nested cells and child tabs) make readback unavailable; neither a proposed entry nor a proposed deletion can authorize reconciliation or replay. The hold records the observed revision and a bounded blocker classification, not suggestion IDs or content. Resolve the suggestions outside this writer through the authorized document workflow, then read back again. The API's default mode is privilege-dependent: https://developers.google.com/workspace/docs/api/how-tos/suggestions. No suggestion is accepted or rejected by this writer.
+
+A refused successor readiness check, unavailable successor read or confirmed absence updates the durable last observation with the attempted target and explicit hold reason. A definitive original refusal still permits later read-only successor reconciliation; no replay is authorized by those outcomes.

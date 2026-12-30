@@ -18,11 +18,25 @@ export interface WriteRecord extends WriteOperation {
   first_failure: string | null;
 }
 
+// Only bounded, classified provider observations are journaled. Never store document text.
+export interface ReadEvidence {
+  kind: 'present' | 'absent' | 'unavailable' | 'duplicate_exact' | 'duplicate_divergent'
+    | 'incomplete_markers' | 'divergent_content' | 'wrong_tab';
+  target: 'original' | 'successor' | 'recovery';
+  volumeId: string;
+  tabId: string;
+  revision: string | null;
+  revisionDigest: string | null;
+  starts: number;
+  ends: number;
+  exact: number;
+}
+
 export interface WriteJournalSlot {
   record: WriteRecord;
   withReadyVolume<T>(volumeId: string, dispatch: () => Promise<T>): Promise<T | null>;
   update(state: WriteState, reason: string, attempts: number, providerStatus?: number,
-    resolvedTarget?: { volumeId: string; tabId: string }): Promise<void>;
+    resolvedTarget?: { volumeId: string; tabId: string }, evidence?: ReadEvidence): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -73,14 +87,22 @@ export function createRunBookWriteJournal(pool: Pool): WriteJournal {
               throw error;
             }
           },
-          async update(state, reason, attempts, providerStatus, resolvedTarget) {
+          async update(state, reason, attempts, providerStatus, resolvedTarget, evidence) {
             const updated = await db.query(
               `UPDATE comind_drb_write_test.operations SET
-                 state=$2, reason=$3, attempts=$4, provider_status=$5, updated_at=now(),
+                 state=$2, reason=$3, attempts=$4, provider_status=coalesce($5, provider_status), updated_at=now(),
                  resolved_volume_id=$6, resolved_tab_id=$7,
-                 first_failure=coalesce(first_failure, CASE WHEN $2 IN ('refused','uncertain') THEN $3 END)
+                 first_failure=coalesce(first_failure, CASE WHEN $2 IN ('refused','uncertain') THEN $3 END),
+                 last_observation=coalesce($8::jsonb, last_observation),
+                 first_conflict=coalesce(first_conflict, CASE WHEN $8::jsonb->>'kind' IN
+                   ('duplicate_exact','duplicate_divergent','incomplete_markers','divergent_content','wrong_tab')
+                   THEN $8::jsonb END),
+                 conflict_history=CASE WHEN $8::jsonb->>'kind' IN
+                   ('duplicate_exact','duplicate_divergent','incomplete_markers','divergent_content','wrong_tab')
+                   AND NOT conflict_history @> jsonb_build_array($8::jsonb)
+                   THEN conflict_history || jsonb_build_array($8::jsonb) ELSE conflict_history END
                WHERE operation_id=$1`,
-              [id, state, reason, attempts, providerStatus ?? null, resolvedTarget?.volumeId ?? null, resolvedTarget?.tabId ?? null],
+              [id, state, reason, attempts, providerStatus ?? null, resolvedTarget?.volumeId ?? null, resolvedTarget?.tabId ?? null, evidence ? JSON.stringify(evidence) : null],
             );
             if (updated.rowCount !== 1) throw new Error('RunBook write journal update lost');
           },
@@ -100,4 +122,17 @@ export function createRunBookWriteJournal(pool: Pool): WriteJournal {
       }
     },
   };
+}
+
+// The command's default listing deliberately omits private owner/payload/target references,
+// digests and raw revision IDs. Full evidence remains in the dedicated writer journal.
+export async function listUnresolvedRunBookWrites(pool: Pool) {
+  const pending = await pool.query(
+    `SELECT operation_id, state, reason, first_failure, provider_status, attempts, opened_at, updated_at,
+       first_conflict->>'kind' AS first_conflict_kind,
+       last_observation->>'kind' AS last_observation_kind
+      FROM comind_drb_write_test.operations
+      WHERE state <> 'resolved' ORDER BY opened_at, operation_id LIMIT 101`,
+  );
+  return { unresolved: pending.rows.slice(0, 100), more: pending.rows.length > 100 };
 }

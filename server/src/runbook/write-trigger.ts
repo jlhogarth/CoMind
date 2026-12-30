@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { planApprovalInterruption } from '../continuous-excellence/approval-interruption.js';
-import type { WriteJournal, WriteOperation } from './write-journal.js';
+import type { ReadEvidence, WriteJournal, WriteOperation } from './write-journal.js';
 
 export interface WriteSnapshot {
   revision: string;
@@ -42,13 +42,34 @@ function entryText(text: string, marker: string, end: string) {
   return `${marker}\n${body}\n${end}`;
 }
 
-function observe(snapshot: WriteSnapshot, wantedTab: string, marker: string, end: string, entry: string) {
-  if (!snapshot.revision || !snapshot.tabIds.includes(wantedTab)) return 'unavailable';
-  const starts = snapshot.tabText.reduce((n, tab) => n + tab.split(marker).length - 1, 0);
-  const ends = snapshot.tabText.reduce((n, tab) => n + tab.split(end).length - 1, 0);
-  if (!starts && !ends) return 'absent';
+function unavailable(target: ReadEvidence['target'], volumeId: string, tabId: string): ReadEvidence {
+  return { kind: 'unavailable', target, volumeId, tabId, revision: null, revisionDigest: null, starts: 0, ends: 0, exact: 0 };
+}
+
+function observe(snapshot: WriteSnapshot, wantedTab: string, marker: string, end: string, entry: string,
+  target: ReadEvidence['target'], volumeId: string): ReadEvidence {
+  const revision = typeof snapshot.revision === 'string' && snapshot.revision ? snapshot.revision : null;
+  const evidence = { ...unavailable(target, volumeId, wantedTab),
+    // Keep a strictly bounded opaque revision in the private journal. Hash all revisions
+    // for comparison; never store malformed or arbitrary provider strings verbatim.
+    revision: revision && /^[A-Za-z0-9_-]{1,256}$/.test(revision) ? revision : null,
+    revisionDigest: revision ? createHash('sha256').update(revision).digest('hex') : null,
+  };
+  if (!revision || snapshot.tabIds.length !== snapshot.tabText.length
+    || new Set(snapshot.tabIds).size !== snapshot.tabIds.length || !snapshot.tabIds.includes(wantedTab)) return evidence;
+  const count = (needle: string) => snapshot.tabText.reduce((n, tab) => n + tab.split(needle).length - 1, 0);
+  const starts = count(marker), ends = count(end), exact = count(entry);
   const text = snapshot.tabText[snapshot.tabIds.indexOf(wantedTab)];
-  return starts === 1 && ends === 1 && text?.includes(entry) ? 'present' : 'conflict';
+  const kind: ReadEvidence['kind'] = !starts && !ends ? 'absent'
+    : starts !== ends ? 'incomplete_markers'
+    : starts > 1 ? (exact === starts ? 'duplicate_exact' : 'duplicate_divergent')
+    : exact === 1 ? (text.includes(entry) ? 'present' : 'wrong_tab')
+    : 'divergent_content';
+  return { ...evidence, kind, starts, ends, exact };
+}
+
+function conflict(evidence: ReadEvidence) {
+  return !['present', 'absent', 'unavailable'].includes(evidence.kind);
 }
 
 export async function triggerRunBookWrite(
@@ -70,8 +91,8 @@ export async function triggerRunBookWrite(
 
   return journal.withOperation<WriteResult>(op, async (slot, created) => {
     const { record } = slot;
-    const hold = async (reason: string, state: 'refused' | 'uncertain' = 'uncertain') => {
-      await slot.update(state, reason, record.attempts);
+    const hold = async (reason: string, state: 'refused' | 'uncertain' = 'uncertain', evidence?: ReadEvidence, attempts = record.attempts) => {
+      await slot.update(state, reason, attempts, undefined, undefined, evidence);
       return { state, reason };
     };
     if (record.payload_digest !== op.payload_digest
@@ -87,11 +108,14 @@ export async function triggerRunBookWrite(
       await slot.clear();
       return { state: 'refused', reason: 'no_pending_operation' };
     }
-    const readUnavailable = () => {
-      if (record.reason && !retryableReasons.has(record.reason)) {
-        return { state: record.state as 'refused' | 'uncertain', reason: record.reason };
+    const readUnavailable = (evidence = unavailable('original', record.volume_id, record.tab_id)) => {
+      if (record.attempts >= 2 && (!record.reason || retryableReasons.has(record.reason))) {
+        return hold('retry_exhausted_readback_unavailable', 'uncertain', evidence);
       }
-      return hold('readback_unavailable');
+      if (record.reason && !retryableReasons.has(record.reason)) {
+        return hold(record.reason, record.state === 'refused' ? 'refused' : 'uncertain', evidence);
+      }
+      return hold('readback_unavailable', 'uncertain', evidence);
     };
 
     let snapshot: WriteSnapshot;
@@ -100,23 +124,25 @@ export async function triggerRunBookWrite(
     } catch {
       return readUnavailable();
     }
-    const observation = observe(snapshot, record.tab_id, marker, end, entry);
-    if (observation === 'present') {
+    const observation = observe(snapshot, record.tab_id, marker, end, entry, 'original', record.volume_id);
+    if (observation.kind === 'present') {
       if (created || (!record.attempts && !record.first_failure)) await slot.clear();
       else {
         if (!record.first_failure) await slot.update('uncertain', 'acknowledgment_unknown', record.attempts);
-        await slot.update('resolved', 'verified_present', record.attempts);
+        await slot.update('resolved', 'verified_present', record.attempts, undefined, undefined, observation);
       }
       return { state: 'reconciled' };
     }
-    if (observation === 'conflict') return hold('marker_conflict', 'refused');
-    if (observation === 'unavailable') return readUnavailable();
+    if (conflict(observation)) return hold('marker_conflict_' + observation.kind, 'refused', observation);
+    if (observation.kind === 'unavailable') return readUnavailable(observation);
+    if (record.attempts >= 2) return hold('retry_exhausted_absent', 'uncertain', observation);
 
     if (request.mode === 'reconcile') {
       // A confirmed single refusal can be resolved by evidence of an authorized
       // recovery in the successor. An unknown outcome still belongs to its first target.
       if (!originalTarget && record.state === 'refused' && record.attempts === 1
-        && record.reason === record.first_failure && ['provider_refusal', 'active_destination_not_ready'].includes(record.reason ?? '')) {
+        && ['provider_refusal', 'active_destination_not_ready'].includes(record.first_failure ?? '')
+        && (record.reason === record.first_failure || record.reason?.startsWith('successor_marker_conflict_'))) {
         let successor;
         try {
           successor = await slot.withReadyVolume(op.volume_id, () => provider.read(op.volume_id));
@@ -124,15 +150,18 @@ export async function triggerRunBookWrite(
           return { state: 'uncertain', reason: 'successor_readback_unavailable' };
         }
         if (!successor) return { state: 'refused', reason: 'active_destination_not_ready' };
-        const known = observe(successor, op.tab_id, marker, end, entry);
-        if (known === 'present') {
+        const known = observe(successor, op.tab_id, marker, end, entry, 'successor', op.volume_id);
+        if (known.kind === 'present') {
           await slot.update('resolved', 'verified_on_successor', record.attempts, undefined,
-            { volumeId: op.volume_id, tabId: op.tab_id });
+            { volumeId: op.volume_id, tabId: op.tab_id }, known);
           return { state: 'reconciled' };
         }
-        if (known === 'conflict') return { state: 'refused', reason: 'successor_marker_conflict' };
+        if (conflict(known)) return hold('successor_marker_conflict_' + known.kind, 'refused', known);
+        return hold(record.reason ?? 'provider_refusal', 'refused', known);
       }
-      return { state: 'uncertain', reason: 'verified_absent' };
+      // Keep definitive refusals eligible for read-only successor reconciliation.
+      if (record.state === 'refused' && record.reason) return hold(record.reason, 'refused', observation);
+      return hold(record.reason && record.reason !== 'append_pending' ? record.reason : 'acknowledgment_unknown', 'uncertain', observation);
     }
 
     if (!created) {
@@ -149,8 +178,8 @@ export async function triggerRunBookWrite(
       });
       if (request.mode !== 'retry' || !plan.affectedActionAllowed) {
         const reason = record.reason ?? record.first_failure ?? 'acknowledgment_unknown';
-        if (record.state === 'pending') return hold(reason === 'append_pending' ? 'acknowledgment_unknown' : reason);
-        return { state: record.state, reason };
+        if (record.state === 'pending') return hold(reason === 'append_pending' ? 'acknowledgment_unknown' : reason, 'uncertain', observation);
+        return hold(reason, record.state, observation);
       }
     }
 
@@ -159,7 +188,7 @@ export async function triggerRunBookWrite(
     if (recovering && !record.first_failure && record.attempts) {
       await slot.update('uncertain', 'acknowledgment_unknown', record.attempts);
     }
-    await slot.update('pending', 'append_pending', attempts);
+    await slot.update('pending', 'append_pending', attempts, undefined, undefined, observation);
     let result: ProviderWrite;
     try {
       result = await slot.withReadyVolume(op.volume_id, () => provider.append({
@@ -169,24 +198,28 @@ export async function triggerRunBookWrite(
       result = { state: 'uncertain', reason: 'acknowledgment_unknown' };
     }
     if (result.state !== 'accepted') {
-      await slot.update(result.state, result.reason, attempts, result.status);
-      return { state: result.state, reason: result.reason };
+      const reason = attempts >= 2 ? 'retry_exhausted_' + result.reason : result.reason;
+      await slot.update(result.state, reason, attempts, result.status);
+      return { state: result.state, reason };
     }
     if (!recovering) {
       await slot.clear();
       return { state: 'saved' };
     }
 
+    let readback = unavailable('recovery', op.volume_id, op.tab_id);
     try {
-      const readback = await provider.read(op.volume_id);
-      if (observe(readback, op.tab_id, marker, end, entry) === 'present') {
-        await slot.update('resolved', 'verified_present', attempts);
-        return { state: 'reconciled' };
-      }
+      readback = observe(await provider.read(op.volume_id), op.tab_id, marker, end, entry, 'recovery', op.volume_id);
     } catch {
       // An accepted recovery write still needs independent readback to close the incident.
     }
-    await slot.update('uncertain', 'recovery_readback_unconfirmed', attempts);
-    return { state: 'uncertain', reason: 'recovery_readback_unconfirmed' };
+    if (readback.kind === 'present') {
+      await slot.update('resolved', 'verified_present', attempts, undefined, undefined, readback);
+      return { state: 'reconciled' };
+    }
+    if (conflict(readback)) return hold('marker_conflict_' + readback.kind, 'refused', readback, attempts);
+    const reason = (attempts >= 2 ? 'retry_exhausted_' : 'recovery_')
+      + (readback.kind === 'absent' ? 'absent' : 'readback_unavailable');
+    return hold(reason, 'uncertain', readback, attempts);
   });
 }

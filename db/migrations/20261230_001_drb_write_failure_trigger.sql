@@ -31,6 +31,12 @@ create table if not exists comind_drb_write_test.operations (
   check (resolved_volume_id is null or state = 'resolved')
 );
 
+-- Additive and rerunnable; existing incident rows retain their original history.
+alter table comind_drb_write_test.operations
+  add column if not exists first_conflict jsonb,
+  add column if not exists last_observation jsonb,
+  add column if not exists conflict_history jsonb not null default '[]'::jsonb;
+
 create or replace function comind_drb_write_test.preserve_operation()
 returns trigger language plpgsql set search_path = pg_catalog as $$
 begin
@@ -44,6 +50,9 @@ begin
     or row(new.operation_id, new.owner_ref, new.payload_ref, new.payload_digest, new.volume_id, new.tab_id, new.opened_at)
        is distinct from row(old.operation_id, old.owner_ref, old.payload_ref, old.payload_digest, old.volume_id, old.tab_id, old.opened_at)
     or (old.first_failure is not null and new.first_failure is distinct from old.first_failure)
+    or (old.first_conflict is not null and new.first_conflict is distinct from old.first_conflict)
+    or jsonb_typeof(new.conflict_history) <> 'array'
+    or not (new.conflict_history @> old.conflict_history)
     or new.attempts not between old.attempts and old.attempts + 1 then
     raise exception 'RunBook operation history cannot be rewritten';
   end if;
@@ -67,6 +76,20 @@ revoke all on function comind_drb_write_test.lock_ready_volume(text) from public
 grant execute on function comind_drb_write_test.lock_ready_volume(text) to comind_runbook_write_test;
 
 revoke all on table comind_drb_write_test.operations from public, anon, authenticated;
+-- Supabase/default privilege configurations can grant service or viewer roles access.
+-- Revoke explicit grants if those roles exist; never alter #555's own schema.
+do $$
+declare other_role text;
+begin
+  foreach other_role in array array['comind_runbook_scheduler_login','comind_runbook_console_login','service_role'] loop
+    if exists (select 1 from pg_roles where rolname = other_role) then
+      execute format('revoke all on schema comind_drb_write_test from %I', other_role);
+      execute format('revoke all on table comind_drb_write_test.operations from %I', other_role);
+      execute format('revoke all on function comind_drb_write_test.lock_ready_volume(text) from %I', other_role);
+    end if;
+  end loop;
+end
+$$;
 grant usage on schema comind_drb_write_test to comind_runbook_write_test;
 grant select, insert, update, delete on table comind_drb_write_test.operations to comind_runbook_write_test;
 

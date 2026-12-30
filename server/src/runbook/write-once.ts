@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { GoogleAuth } from 'google-auth-library';
 import { Pool } from 'pg';
 import { createGoogleRunBookWriter, docsWriteScope } from './write-google.js';
-import { createRunBookWriteJournal } from './write-journal.js';
+import { createRunBookWriteJournal, listUnresolvedRunBookWrites } from './write-journal.js';
 import { triggerRunBookWrite } from './write-trigger.js';
 
 async function main() {
@@ -33,12 +33,7 @@ async function main() {
     );
     if (!role.rows[0]?.ok) throw new Error('Test writer role mismatch');
     if (mode === 'list') {
-      const pending = await pool.query(
-        `SELECT operation_id, owner_ref, payload_ref, state, reason, first_failure, provider_status, attempts, opened_at, updated_at
-          FROM comind_drb_write_test.operations
-          WHERE state <> 'resolved' ORDER BY opened_at, operation_id LIMIT 101`,
-      );
-      console.log(JSON.stringify({ unresolved: pending.rows.slice(0, 100), more: pending.rows.length > 100 }));
+      console.log(JSON.stringify(await listUnresolvedRunBookWrites(pool)));
       return;
     }
     if ((mode !== 'append' && mode !== 'retry' && mode !== 'reconcile')

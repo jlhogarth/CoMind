@@ -4,9 +4,8 @@ import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { Pool } from 'pg';
 import { createGoogleRunBookWriter } from '../dist/runbook/write-google.js';
-import { createRunBookWriteJournal } from '../dist/runbook/write-journal.js';
+import { createRunBookWriteJournal, listUnresolvedRunBookWrites } from '../dist/runbook/write-journal.js';
 import { triggerRunBookWrite } from '../dist/runbook/write-trigger.js';
 
 const documentId = 'synthetic_volume';
@@ -59,6 +58,7 @@ test('operation references reject query strings before the journal or provider i
 
 const connectionString = process.env.DRB_WRITE_TEST_ADMIN_URL;
 test('PostgreSQL journal preserves failures, survives replacement, and fences retries', { skip: !connectionString }, async t => {
+  const { Pool } = await import('pg');
   const url = new URL(connectionString);
   assert.ok(['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/drb_write_test' && !url.search);
   const admin = new Pool({ connectionString });
@@ -69,6 +69,9 @@ test('PostgreSQL journal preserves failures, survives replacement, and fences re
     if not exists (select 1 from pg_roles where rolname='anon') then create role anon nologin; end if;
     if not exists (select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if;
   end $$`);
+  for (const role of ['comind_runbook_scheduler_login', 'comind_runbook_console_login', 'service_role']) {
+    await admin.query(`CREATE ROLE ${role} NOLOGIN NOINHERIT`);
+  }
   await admin.query(`create schema comind_drb_test;
     create table comind_drb_test.runbook_binding(singleton boolean primary key, volume_id text not null);
     insert into comind_drb_test.runbook_binding values (true, 'synthetic_volume')`);
@@ -83,6 +86,17 @@ test('PostgreSQL journal preserves failures, survives replacement, and fences re
   t.after(() => pool.end());
   assert.equal((await pool.query('SELECT current_user')).rows[0].current_user, 'comind_runbook_write_test');
   await assert.rejects(pool.query('CREATE TABLE comind_drb_write_test.other_data (id int)'), /permission denied/);
+  for (const role of ['anon', 'authenticated', 'comind_runbook_scheduler_login', 'comind_runbook_console_login', 'service_role']) {
+    const client = await admin.connect();
+    try {
+      await client.query(`SET ROLE ${role}`);
+      await assert.rejects(listUnresolvedRunBookWrites(client), /permission denied/);
+      await assert.rejects(client.query('SELECT payload_ref, first_conflict FROM comind_drb_write_test.operations'), /permission denied/);
+    } finally {
+      await client.query('RESET ROLE');
+      client.release();
+    }
+  }
   const journal = createRunBookWriteJournal(pool);
   const inspect = async operation => (await admin.query(
     'SELECT state,attempts,reason,first_failure FROM comind_drb_write_test.operations WHERE operation_id=$1', [operation],
@@ -217,7 +231,40 @@ test('PostgreSQL journal preserves failures, survives replacement, and fences re
       const snapshot = await duplicate.read();
       return { ...snapshot, tabText: [snapshot.tabText[0].replaceAll(request.operationId, 'other')] };
     },
-  }, journal)).reason, 'marker_conflict');
+  }, journal)).reason, 'marker_conflict_duplicate_exact');
+
+  const evidence = async id => (await admin.query(
+    'SELECT first_conflict, last_observation, conflict_history FROM comind_drb_write_test.operations WHERE operation_id=$1', [id],
+  )).rows[0];
+  const held = await evidence('other');
+  assert.equal(held.first_conflict.kind, 'duplicate_exact');
+  assert.equal(held.first_conflict.revision, 'r3');
+  assert.equal(held.first_conflict.exact, 2);
+  assert.deepEqual(held.conflict_history, [held.first_conflict]);
+  assert.equal(held.first_conflict.volumeId, documentId);
+  assert.equal((await inspect('retry-limit')).reason, 'retry_exhausted_absent');
+  const list = await listUnresolvedRunBookWrites(pool);
+  const listed = list.unresolved.find(row => row.operation_id === 'other');
+  assert.equal(listed.first_conflict_kind, 'duplicate_exact');
+  for (const key of ['owner_ref', 'payload_ref', 'payload_digest', 'first_conflict', 'last_observation', 'conflict_history', 'volume_id', 'tab_id']) {
+    assert.equal(Object.hasOwn(listed, key), false);
+  }
+  await assert.rejects(pool.query("UPDATE comind_drb_write_test.operations SET first_conflict=NULL WHERE operation_id='other'"),
+    /history cannot be rewritten/);
+  await assert.rejects(pool.query("UPDATE comind_drb_write_test.operations SET conflict_history='[]' WHERE operation_id='other'"),
+    /history cannot be rewritten/);
+
+  // A new divergent revision is retained alongside the first exact-duplicate conflict.
+  const otherEntry = '[RUNBOOK-OP:other]\nSynthetic entry\n[/RUNBOOK-OP:other]';
+  const changed = { ...duplicate, async read() {
+    return { revision: 'r3b', tabIds: [tabId], tabText: [otherEntry.replace('Synthetic entry', 'different')] };
+  } };
+  assert.equal((await triggerRunBookWrite({ ...request, operationId: 'other', mode: 'retry' }, changed, journal)).reason,
+    'marker_conflict_divergent_content');
+  const after = await evidence('other');
+  assert.equal(after.first_conflict.revision, 'r3');
+  assert.equal(after.last_observation.revision, 'r3b');
+  assert.equal(after.conflict_history.length, 2);
 
   const successorRequest = { ...appMode, operationId: 'hard-refusal', mode: 'reconcile', volumeId: 'successor' };
   const verifiedSuccessor = {
@@ -237,3 +284,102 @@ test('PostgreSQL journal preserves failures, survives replacement, and fences re
     reason: 'verified_on_successor', resolved_volume_id: 'successor', resolved_tab_id: tabId,
   });
 });
+
+// Deterministic state-machine fixtures run without credentials or a PostgreSQL service.
+// Real PostgreSQL assertions above verify the same journal and role boundary in CI.
+function memoryJournal() {
+  let record;
+  const journal = {
+    async withOperation(op, run) {
+      const created = !record;
+      record ??= { ...op, attempts: 0, state: 'pending', reason: null, first_failure: null };
+      return run({
+        record: { ...record },
+        async withReadyVolume(_volume, action) { return action(); },
+        async update(state, reason, attempts, _status, _target, evidence) {
+          Object.assign(record, { state, reason, attempts });
+          if (['refused', 'uncertain'].includes(state)) record.first_failure ??= reason;
+          if (evidence) {
+            record.last_observation = evidence;
+            if (!['present', 'absent', 'unavailable'].includes(evidence.kind)) record.first_conflict ??= evidence;
+          }
+        },
+        async clear() { record = undefined; },
+      }, created);
+    },
+  };
+  return { journal, inspect: () => record };
+}
+const exactEntry = '[RUNBOOK-OP:a-1]\nSynthetic entry\n[/RUNBOOK-OP:a-1]';
+const snapshot = (text, revision = 'rev-observed') => ({ revision, tabIds: [tabId], tabText: [text] });
+for (const [kind, observed] of [
+  ['duplicate_exact', exactEntry + '\n' + exactEntry],
+  ['duplicate_divergent', exactEntry + '\n' + exactEntry.replace('Synthetic entry', 'private divergent text')],
+  ['incomplete_markers', '[RUNBOOK-OP:a-1]'],
+  ['divergent_content', exactEntry.replace('Synthetic entry', 'private divergent text')],
+]) {
+  test('precise conflict hold: ' + kind, async () => {
+    const { journal, inspect } = memoryJournal();
+    const result = await triggerRunBookWrite(appMode, {
+      async read() { return snapshot(observed); },
+      async append() { assert.fail('ambiguous marker must not dispatch'); },
+    }, journal);
+    assert.deepEqual(result, { state: 'refused', reason: 'marker_conflict_' + kind });
+    const first = inspect().first_conflict;
+    assert.equal(first.kind, kind);
+    assert.equal(first.revision, 'rev-observed');
+    assert.match(first.revisionDigest, /^[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(first).includes('private divergent text'));
+    const later = await triggerRunBookWrite({ ...appMode, mode: 'reconcile' }, {
+      async read() { return snapshot(exactEntry, 'rev-corrected'); },
+      async append() { assert.fail('reconcile is read-only'); },
+    }, journal);
+    assert.equal(later.state, 'reconciled');
+    assert.equal(inspect().first_conflict.revision, 'rev-observed');
+    assert.equal(inspect().last_observation.revision, 'rev-corrected');
+  });
+}
+test('exact marker on wrong tab is held, unsafe revision is fingerprinted only', async () => {
+  const { journal, inspect } = memoryJournal();
+  const result = await triggerRunBookWrite(appMode, {
+    async read() { return { revision: 'unsafe revision?secret=fixture', tabIds: [tabId, 't.other'], tabText: ['', exactEntry] }; },
+    async append() { assert.fail('wrong tab must not dispatch'); },
+  }, journal);
+  assert.equal(result.reason, 'marker_conflict_wrong_tab');
+  assert.equal(inspect().first_conflict.revision, null);
+  assert.match(inspect().first_conflict.revisionDigest, /^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(inspect().first_conflict).includes('secret=fixture'));
+});
+for (const [kind, expected] of [
+  ['absent', 'retry_exhausted_absent'],
+  ['unavailable', 'retry_exhausted_readback_unavailable'],
+  ['divergent', 'marker_conflict_divergent_content'],
+]) {
+  test('second dispatch accepted but recovery readback is ' + kind, async () => {
+    const { journal, inspect } = memoryJournal();
+    let writes = 0;
+    const provider = {
+      async read() {
+        if (writes === 2) {
+          if (kind === 'unavailable') throw new Error('private provider error');
+          if (kind === 'divergent') return snapshot(exactEntry.replace('Synthetic entry', 'different'), 'rev-2');
+        }
+        return snapshot('', 'rev-' + writes);
+      },
+      async append() { return ++writes === 1 ? { state: 'uncertain', reason: 'acknowledgment_unknown' } : { state: 'accepted' }; },
+    };
+    await triggerRunBookWrite(appMode, provider, journal);
+    const outcome = await triggerRunBookWrite({ ...appMode, mode: 'retry' }, provider, journal);
+    assert.equal(outcome.reason, expected);
+    assert.equal(inspect().attempts, 2);
+    assert.equal(inspect().last_observation.target, 'recovery');
+    assert.equal(inspect().first_failure, 'acknowledgment_unknown');
+    await triggerRunBookWrite({ ...appMode, mode: 'retry' }, provider, journal);
+    assert.equal(writes, 2);
+    const resolved = await triggerRunBookWrite({ ...appMode, mode: 'reconcile' }, {
+      async read() { return snapshot(exactEntry, 'rev-visible'); },
+      async append() { assert.fail('read-only resolution'); },
+    }, journal);
+    assert.equal(resolved.state, 'reconciled');
+  });
+}

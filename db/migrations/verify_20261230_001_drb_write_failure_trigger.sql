@@ -1,10 +1,16 @@
 do $$
 begin
+  if (select count(*) from information_schema.columns
+      where table_schema='comind_drb_write_test' and table_name='operations'
+      and column_name in ('first_conflict','last_observation','conflict_history') and data_type='jsonb') <> 3 then
+    raise exception 'RunBook conflict evidence columns are missing';
+  end if;
   if exists (
     select 1 from pg_roles
-    where rolname in ('anon', 'authenticated', 'comind_runbook_scheduler_login', 'comind_runbook_console_login')
+    where rolname in ('anon', 'authenticated', 'comind_runbook_scheduler_login', 'comind_runbook_console_login', 'service_role')
       and (has_schema_privilege(oid, 'comind_drb_write_test', 'USAGE')
         or has_table_privilege(oid, 'comind_drb_write_test.operations', 'SELECT,INSERT,UPDATE,DELETE')
+        or has_any_column_privilege(oid, 'comind_drb_write_test.operations', 'SELECT,INSERT,UPDATE')
         or has_function_privilege(oid, 'comind_drb_write_test.lock_ready_volume(text)', 'EXECUTE'))
   ) then
     raise exception 'RunBook write journal grants are too broad';

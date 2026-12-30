@@ -40,3 +40,13 @@ git diff --check
 - Rollback: do not assemble/enable candidate binding, revert isolated #646 changes, preserve canonical records and predecessor evidence, retain established route. No live state/migration to undo. After future rollout use existing scope revocation/stop and independent receipt reconciliation first. Do not erase receipts.
 
 This extends [#600 process capture](https://github.com/jlhogarth/CoMind/blob/fed353f112e7e64d3683eef9aca37d6ae89b620b/docs/runbook/NCAP-PROCESS-CAPTURE.md), not a second process owner. Repeat six-stage method: identify exact authoritative owner, bind/verify, observe same native identity, reconcile canonical effect, independent review, existing return/receipt.
+
+## Hosted verification preparation
+The existing recovery job now uses a sparse checkout of the exact #601 revision,
+verifies the source SHA-256 and runs the seven Node contract tests after the
+existing Python suite. No additional job, new artifact, cache, provider call,
+or credential. This does not deploy the native observer; the owning PR remains
+separate. The existing recovery-job wall-clock timeout remains unchanged.
+The GitHub Actions paid budget was observed at USD 0 with paid usage blocked on
+Dec 30. Included shared artifact capacity for the preexisting claim/consume
+jobs remains unverified; hold the new hosted run pending that preflight.

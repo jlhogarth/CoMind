@@ -30,6 +30,25 @@ jobs:
           python-version: "3.12"
       - run: python3 -m pip install -r scripts/governance_outcomes/requirements.txt
       - run: python3 -m unittest discover -s scripts/governance_outcomes -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Retrieve exact native observer fixture
+        uses: actions/checkout@v4
+        with:
+          repository: jlhogarth/CoMind
+          ref: fed353f112e7e64d3683eef9aca37d6ae89b620b
+          path: .native-observer
+          sparse-checkout: scripts/ncap_native_mcp_adapter.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify native observer digest and governed recovery contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          adapter="$GITHUB_WORKSPACE/.native-observer/scripts/ncap_native_mcp_adapter.mjs"
+          printf '%s  %s\n' 95bcdfc8020af82e04c23b599ef52970dc3ae8aa22f83728a2aae3b65046c124 "$adapter" | sha256sum -c -
+          COMIND_NCAP_ADAPTER_PATH="$adapter" node --test scripts/governance_outcomes/native_recovery.test.mjs
   claim:
     if: github.event_name == 'pull_request' && github.event.pull_request.number == 647
     permissions:

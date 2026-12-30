@@ -92,3 +92,13 @@ The independent artifact trial on #647 uses the ephemeral job token only for the
 The first live [signed machine run](https://github.com/jlhogarth/CoMind/actions/runs/48955743035) verified 401 for anonymous and wrong-audience calls, 200 after enrollment, two accepted handoffs and 403 after grant shutdown. To exercise a deliberate interruption in isolated Test, the separate interrupt.ts entry records the first claim and exits before the first provider read. No request field can turn this mode on. Deploy it only to the empty-grant Test endpoint for this check. Read back the interrupted claim, then replace that build with the normal index.ts entry and verify all files. A subsequent admitted request can reclaim after the original 100-second lease. Expect two root claims, one provider outcome for each PR and exactly one accepted handoff per child. Revoke the grant and check the projection again. The normal entrypoint is always index.ts. Use the private journal to distinguish a controlled interruption from unexpected replay.
 
 For an approved live window, add the literal marker `[gov646-machine-proof]` to the draft #647 description before the Test revision is submitted. Remove the marker after the run. It only selects jobs. It grants no access. All future live checks still require an independently reviewed, expiring run grant. A skipped job cannot establish live acceptance.
+
+## Native recovery integration boundary
+
+Reuse the #600 native Tasks observer with the existing #643 admission and
+lease projection, rather than implementing another retry/poll/queue stack.
+See [the integration methodology and verification](../provenance/2026-12-30-governed-native-recovery.md).
+The isolated candidate adapter has no live broker, release or authentication
+authority. Keep the existing governed route held until the canonical native
+association, scoped identity, independent reviewer and original conversation
+consumer readback are accepted.

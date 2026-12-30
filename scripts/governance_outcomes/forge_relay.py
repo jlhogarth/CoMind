@@ -80,3 +80,36 @@ def propose(enrollment, output, review, destination, delivery, *, now):
         return ("eligible for outbox", dict(proposal, key=key))
     except (AttributeError, KeyError, TypeError, ValueError):
         return hold("incomplete or invalid evidence")
+
+
+def propose_recovered(enrollment, output, review, destination, delivery, *,
+                      native_binding, native_candidate, now):
+    """#646 recovery path into the existing return proposal; no new outbox.
+
+    native_binding must come from the independent canonical broker readback.
+    native_candidate is metadata from the trusted observer, never authority.
+    The canonical stored author output and independent review remain mandatory.
+    """
+    keys = ("task", "origin", "revision", "request", "grant", "author_run",
+            "reviewer_run", "epoch", "native_task_id", "native_server_id",
+            "native_principal")
+    try:
+        if (native_binding.get("scope") != "test"
+                or native_binding.get("exact_readback") is not True
+                or set(native_candidate) != set(keys) | {"digest"}
+                or any(native_binding[k] != native_candidate[k] for k in keys)
+                or any(native_binding[k] != enrollment[k] for k in
+                       ("task", "origin", "revision", "request", "grant", "author_run", "reviewer_run"))
+                or not all(_uuid(native_binding[k]) for k in ("request", "grant"))
+                or any(not isinstance(native_binding[k], str) or
+                       not 0 < len(native_binding[k]) <= 512 for k in
+                       ("native_task_id", "native_server_id", "native_principal"))
+                or type(native_binding["epoch"]) is not int
+                or type(native_candidate["epoch"]) is not int
+                or native_binding["epoch"] != output["epoch"]
+                or native_binding["grant"] != output["grant"]
+                or native_candidate["digest"] != output["digest"]):
+            return ("hold", "native candidate not reconciled to canonical artifact")
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return ("hold", "missing native binding or candidate")
+    return propose(enrollment, output, review, destination, delivery, now=now)

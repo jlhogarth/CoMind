@@ -3,7 +3,7 @@ import hashlib
 import json
 import unittest
 
-from forge_relay import propose
+from forge_relay import propose, propose_recovered
 
 
 class TestForgeRelay(unittest.TestCase):
@@ -71,3 +71,39 @@ class TestForgeRelay(unittest.TestCase):
                 with self.subTest(name=name, change=change):
                     self.assertEqual(self.call(**{name: source | change})[0], "hold")
         self.assertEqual(self.call(delivery=None)[0], "hold")
+
+    def test_native_recovery_requires_canonical_output_and_review(self):
+        binding = dict(task=self.task, origin=self.origin, revision=self.grant["revision"],
+                       request="00000000-0000-4000-8000-000000000003",
+                       grant="00000000-0000-4000-8000-000000000004",
+                       author_run=101, reviewer_run=102, epoch=2,
+                       native_task_id="synthetic-native-id", native_server_id="fixture-server",
+                       native_principal="fixture-owner")
+        candidate = binding | dict(digest=self.digest)
+        verified = binding | dict(scope="test", exact_readback=True)
+        def call(**changes):
+            args = dict(enrollment=self.grant | dict(request=binding["request"], grant=binding["grant"]),
+                        output=self.output | dict(grant=binding["grant"]), review=self.review,
+                        destination=self.dest, delivery=self.delivery, now=self.now,
+                        native_binding=verified, native_candidate=candidate)
+            return propose_recovered(**(args | changes))
+        self.assertEqual(call(), self.call())
+        for changes in [
+            dict(native_binding=None),
+            dict(native_binding=verified | dict(exact_readback=False)),
+            dict(native_candidate=candidate | dict(native_task_id="other")),
+            dict(native_candidate=candidate | dict(epoch=3)),
+            dict(native_candidate=candidate | dict(digest="c"*64)),
+            dict(native_candidate=candidate | dict(origin=self.task)),
+            dict(output=None),
+            dict(review=None),
+            dict(review=self.review | dict(verdict="HOLD")),
+            dict(enrollment=self.grant | dict(revoked=True, request=binding["request"], grant=binding["grant"])),
+            dict(output=self.output | dict(grant=self.task)),
+            dict(delivery=self.delivery | dict(state="pending")),
+        ]:
+            with self.subTest(changes=changes):
+                self.assertEqual(call(**changes)[0], "hold")
+        delivered = self.delivery | dict(state="delivered", occurrences=1,
+                                         message_id="readback", digest=self.digest)
+        self.assertEqual(call(delivery=delivered), ("already delivered", self.key))

@@ -48,5 +48,11 @@ existing Python suite. No additional job, new artifact, cache, provider call,
 or credential. This does not deploy the native observer; the owning PR remains
 separate. The existing recovery-job wall-clock timeout remains unchanged.
 The GitHub Actions paid budget was observed at USD 0 with paid usage blocked on
-Dec 30. Included shared artifact capacity for the preexisting claim/consume
-jobs remains unverified; hold the new hosted run pending that preflight.
+Dec 30. Fresh signed-in GitHub billing overview: USD 0.74 of USD 18 included compute used,
+0 GB of 2 GB included Actions storage used, and USD 0 billable Actions usage.
+The existing account paid Actions budget is USD 0 with usage blocked. Standard
+public-repository runners are free per GitHub official billing documentation.
+The matching PR workflows use standard Ubuntu runners; machine enrollment and
+issuer markers are absent from the PR. Proceed with ordinary synthetic CI once,
+no paid budget change. Read back exact head workflows and post-run usage; stop
+on any quota failure, never auto-enable billing.

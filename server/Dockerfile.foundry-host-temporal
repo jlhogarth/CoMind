@@ -9,7 +9,7 @@ RUN test "$TARGETARCH" = amd64 \
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends util-linux \
+    && apt-get install -y --no-install-recommends curl util-linux \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=fetch /usr/local/bin/temporal /usr/local/bin/temporal
 COPY scripts/foundry-host-temporal.sh /usr/local/bin/foundry-host-temporal

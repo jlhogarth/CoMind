@@ -7,14 +7,16 @@ import { NativeConnection, Runtime, Worker } from '@temporalio/worker';
 import type { QueryFunction } from '../db.js';
 import {
   FOUNDRY_HOST_DRAIN_MS, FOUNDRY_HOST_NAMESPACE, createHostedFoundryPool, hostedFoundryConfiguration,
-  hostedFoundryTaskQueue, hostedFoundryWorkflowId, waitForHostedFoundryPrerequisite,
+  hostedFoundryTaskQueue, hostedFoundryWorkflowId, readFoundryGceMetadata, waitForHostedFoundryPrerequisite,
 } from './foundry-host-config.js';
 import {
   executeHostedFoundryTestTask, verifyHostedFoundryAdmission, verifyHostedFoundryDatabase, verifyHostedFoundryRevision,
 } from './foundry-host-task.js';
 
 async function main(): Promise<void> {
-  const config = hostedFoundryConfiguration(process.env);
+  const gce = process.env.FOUNDRY_HOST_PROVIDER === 'gce' && process.env.FOUNDRY_HOST_TEST_ONLY === 'true'
+    && process.env.FOUNDRY_HOST_TEST_ENABLED === 'true' ? await readFoundryGceMetadata() : undefined;
+  const config = hostedFoundryConfiguration(process.env, Date.now(), gce);
   const { binding, address, cutoff, stopAt } = config;
   const workflowId = hostedFoundryWorkflowId(binding.taskId);
   const taskQueue = hostedFoundryTaskQueue(binding.taskId);

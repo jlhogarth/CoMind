@@ -11,6 +11,34 @@ const SHA = /^[0-9a-f]{40}$/;
 const KNOWN_SHARED_PROJECTS = new Set(['sbgfuanxiqepcoboxzcl', 'jpcfudugfavyqwkehbjf']);
 const KNOWN_SHARED_RAILWAY = new Set(['f9371d64-57a4-4b2e-8665-84fe040ef90c', 'b10f2849-a859-48f1-9613-c731c38e2f33']);
 
+const GCE_METADATA = 'http://169.254.169.254/computeMetadata/v1/';
+const GCE_TEST_NAME = 'comind-foundry-569-test';
+const GCE_TEST_PROJECT = 'comind-518105';
+const GCE_TEST_PROJECT_NUMBER = '522091904893';
+
+export type FoundryGceMetadata = {
+  project: string; instance: string; instanceId: string; zone: string; machineType: string;
+  serviceAccount: string; revision: string;
+};
+
+export async function readFoundryGceMetadata(): Promise<FoundryGceMetadata> {
+  const paths = {
+    project: 'project/project-id', instance: 'instance/name', instanceId: 'instance/id',
+    zone: 'instance/zone', machineType: 'instance/machine-type',
+    serviceAccount: 'instance/service-accounts/default/email', revision: 'instance/attributes/comind-foundry-revision',
+  } as const;
+  const entries = await Promise.all(Object.entries(paths).map(async ([name, path]) => {
+    const response = await fetch(GCE_METADATA + path, {
+      headers: { 'Metadata-Flavor': 'Google' }, redirect: 'error', signal: AbortSignal.timeout(1500),
+    });
+    if (!response.ok || response.headers.get('Metadata-Flavor') !== 'Google') {
+      throw new Error('Cannot verify Google Compute Engine metadata');
+    }
+    return [name, (await response.text()).trim()] as const;
+  }));
+  return Object.fromEntries(entries) as FoundryGceMetadata;
+}
+
 export type HostedFoundryBinding = FoundryTerminalTestBinding & {
   grantId: string;
   supabaseProjectRef: string;
@@ -99,21 +127,34 @@ export function hostedFoundryWorkflowId(taskId: string): string {
   return 'foundry-ops-001-hosted-' + taskId;
 }
 
-export function hostedFoundryConfiguration(env: NodeJS.ProcessEnv, now = Date.now()) {
-  if (env.FOUNDRY_HOST_TEST_ONLY !== 'true' || env.FOUNDRY_HOST_ALLOW_PAID_MODELS !== 'false'
-      || env.FOUNDRY_HOST_TEST_ENABLED !== 'true'
-      || !env.RAILWAY_ENVIRONMENT_ID || env.RAILWAY_ENVIRONMENT_NAME !== 'test'
-      || env.RAILWAY_ENVIRONMENT_ID !== env.FOUNDRY_HOST_EXPECTED_ENVIRONMENT_ID
-      || !UUID.test(env.RAILWAY_ENVIRONMENT_ID) || KNOWN_SHARED_RAILWAY.has(env.RAILWAY_ENVIRONMENT_ID)
-      || env.DATABASE_URL || env.OPENAI_API_KEY) {
-    throw new Error('Foundry requires a dedicated Railway Test environment and no default database or paid model credential');
+export function hostedFoundryConfiguration(env: NodeJS.ProcessEnv, now = Date.now(), gce?: FoundryGceMetadata) {
+  const provider = env.FOUNDRY_HOST_PROVIDER ?? 'railway';
+  const common = env.FOUNDRY_HOST_TEST_ONLY === 'true' && env.FOUNDRY_HOST_ALLOW_PAID_MODELS === 'false'
+    && env.FOUNDRY_HOST_TEST_ENABLED === 'true' && !env.DATABASE_URL && !env.OPENAI_API_KEY;
+  if (provider === 'railway') {
+    if (!common || !env.RAILWAY_ENVIRONMENT_ID || env.RAILWAY_ENVIRONMENT_NAME !== 'test'
+        || env.RAILWAY_ENVIRONMENT_ID !== env.FOUNDRY_HOST_EXPECTED_ENVIRONMENT_ID
+        || !UUID.test(env.RAILWAY_ENVIRONMENT_ID) || KNOWN_SHARED_RAILWAY.has(env.RAILWAY_ENVIRONMENT_ID)) {
+      throw new Error('Foundry requires a dedicated Railway Test environment and no default database or paid model credential');
+    }
+  } else if (provider === 'gce') {
+    if (!common || !gce || gce.project !== GCE_TEST_PROJECT || gce.instance !== GCE_TEST_NAME
+        || !/^[1-9][0-9]{0,19}$/.test(gce.instanceId) || gce.instanceId !== env.FOUNDRY_HOST_EXPECTED_GCE_INSTANCE_ID
+        || !new RegExp(`^projects/${GCE_TEST_PROJECT_NUMBER}/zones/us-central1-[a-z]$`).test(gce.zone)
+        || gce.machineType !== `projects/${GCE_TEST_PROJECT_NUMBER}/machineTypes/e2-micro`
+        || gce.serviceAccount !== `${GCE_TEST_NAME}@${GCE_TEST_PROJECT}.iam.gserviceaccount.com`) {
+      throw new Error('Foundry requires the verified dedicated Google Compute Engine Test instance');
+    }
+  } else {
+    throw new Error('Unsupported Foundry Test host provider');
   }
   const binding = readHostedFoundryBinding(env.FOUNDRY_HOST_BINDING ?? '');
-  if (env.RAILWAY_GIT_COMMIT_SHA !== binding.headSha) {
+  if ((provider === 'gce' ? gce?.revision : env.RAILWAY_GIT_COMMIT_SHA) !== binding.headSha) {
     throw new Error('Deployed Foundry revision differs from the exact approved revision');
   }
   const address = env.FOUNDRY_HOST_TEMPORAL_ADDRESS ?? '';
-  if (!/^foundry-ops-001-temporal(?:-[a-z0-9-]+)?\.railway\.internal:7233$/.test(address)) {
+  if (provider === 'gce' ? address !== '127.0.0.1:7233'
+    : !/^foundry-ops-001-temporal(?:-[a-z0-9-]+)?\.railway\.internal:7233$/.test(address)) {
     throw new Error('Foundry requires the dedicated private Temporal endpoint');
   }
   const stopAt = env.FOUNDRY_HOST_TEST_STOP_AT ?? '';

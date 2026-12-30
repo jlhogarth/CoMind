@@ -60,7 +60,7 @@ jobs:
         working-directory: server
         run: npm ci --no-audit --no-fund && npm run build
       - name: Verify the hosted readiness window
-        run: node --test server/test/foundry-host-admission-window.test.mjs
+        run: node --test server/test/foundry-host-admission-window.test.mjs server/test/foundry-host-gce-config.test.mjs
       - name: Install canonical Foundry substrate on the isolated service
         shell: bash
         run: |

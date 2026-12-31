@@ -41,8 +41,8 @@ def main():
             time.sleep(15)
             continue
         if item.get("recorded"):
-            print("Existing receipt, no repeated submission", item["digest"])
-            return
+            # A prior verdict must pass the same signed checks and HOLD handling.
+            break
         if not item.get("wait"):
             if item["digest"] != sha(item["body"].encode()):
                 raise ValueError("recovered output mismatch")
@@ -55,12 +55,18 @@ def main():
     else:
         raise TimeoutError("no authenticated signed decision within review window")
     verdict, findings = adjudicate(item, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"], qualification, task)
-    try:
-        receipt = invoke("review", task=task, digest=item["digest"], verdict=verdict, findings=findings)
-    except OSError:
-        receipt = invoke("inspect", task=task)
+    receipt = item
+    if not item.get("recorded"):
+        try:
+            receipt = invoke("review", task=task, digest=item["digest"], verdict=verdict, findings=findings)
+        except OSError:
+            # Reconcile a possibly committed write. Never resubmit on uncertainty.
+            receipt = invoke("inspect", task=task)
     for result in (receipt, invoke("inspect", task=task)):
-        if not result.get("recorded") or result.get("digest") != item["digest"] or result.get("verdict") != verdict:
+        if (result.get("recorded") is not True or result.get("verdict") != verdict
+                or result.get("findings") != findings
+                or any(result.get(k) != item[k] for k in
+                       ("task", "author", "body", "digest", "brief", "evidence", "ballot"))):
             raise RuntimeError("PROOF decision unconfirmed")
     print("Private independent review verified", item["digest"], verdict)
     if verdict != "ACCEPT":

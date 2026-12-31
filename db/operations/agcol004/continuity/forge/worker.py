@@ -36,18 +36,10 @@ def invoke(action, **fields):
         return json.load(response)
 
 
-def status_only(action="status", task=None, legacy_standby=False):
+def status_only(action="status", task=None):
     fields = {} if task is None else {"task": task}
-    try:
-        state = invoke(action, **fields)
-    except HTTPError as error:
-        if error.code != 400 or not legacy_standby or task is not None:
-            raise
-        # Migration preflight only: read old broker identity, never act on the old task.
-        state = invoke(action, task=TASK)
-        if state.get("task") != TASK or state.get("admitted") is not False:
-            raise ValueError("legacy admission must be closed")
-        state = dict(state, task=None)
+    # v5 must answer without a task. Never mask a rollback with a legacy retry.
+    state = invoke(action, **fields)
     if state.get("identity") != "verified" or type(state.get("admitted")) is not bool:
         raise ValueError("host identity check failed")
     if state["admitted"]:
@@ -76,8 +68,8 @@ def recover_claim(task):
 
 def run(mode):
     if mode == "standby":
-        result = status_only(legacy_standby=True)
-        print("FORGE hosted worker authenticated for the exact task. Admission:", result["admitted"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"])
+        result = status_only()
+        print("FORGE authenticated through task-independent status. Admission:", result["admitted"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"])
         return
     from qualify_work import qualify_envelope
     task = None

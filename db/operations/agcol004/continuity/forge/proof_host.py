@@ -10,7 +10,7 @@ from worker import invoke, status_only
 
 def main():
     qualify()  # Frozen historical benchmark, never a fresh-task admission.
-    status = status_only("review_status", legacy_standby=True)
+    status = status_only("review_status")
     print("PROOF Test identity verified", os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"],
           "admitted", status["admitted"], flush=True)
     if os.environ["LIVE_REVIEW"] != "true":

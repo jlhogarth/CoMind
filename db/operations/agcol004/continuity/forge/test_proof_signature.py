@@ -25,15 +25,14 @@ class AdmissionStatus(unittest.TestCase):
             with self.assertRaises(ValueError):
                 status_only()
         err = HTTPError("https://test.invalid",400,"bad",{},None)
-        with patch("worker.invoke", side_effect=[err, dict(identity="verified", task=p.TASK, admitted=False)]) as call:
-            self.assertEqual(status_only(legacy_standby=True)["task"], None)
-            self.assertEqual(call.call_args_list[-1].kwargs, {"task":p.TASK})
-        with patch("worker.invoke", side_effect=[err, dict(identity="verified", task=p.TASK, admitted=True)]):
-            with self.assertRaises(ValueError):
-                status_only(legacy_standby=True)
-        with patch("worker.invoke", side_effect=err):
-            with self.assertRaises(HTTPError):
-                status_only()
+        for action in ("status", "review_status"):
+            with patch("worker.invoke", side_effect=err) as call:
+                with self.assertRaises(HTTPError):
+                    status_only(action)
+                call.assert_called_once_with(action)
+            with patch("worker.invoke", return_value=dict(identity="verified",task=p.TASK,admitted=False)):
+                with self.assertRaises(ValueError):
+                    status_only(action)
 
     def test_historical_qualification_cannot_admit_fresh_task(self):
         packet = (p.HERE / "qualification.json").read_bytes()

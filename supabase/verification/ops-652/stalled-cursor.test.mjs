@@ -11,6 +11,8 @@ const migrations = await Promise.all([
   '20261230062535_ops_652_detect_stalled_cursor.sql',
 ].map(name => load('../../migrations/' + name)));
 
+const idleSQL = await load('../../migrations/20261231033523_ops_652_bound_idle_scans.sql');
+
 for (const staged of [false, true]) {
   test(`detects a silent stall and preserves execution state with the ${staged ? 'staged' : 'installed'} inspector`, async t => {
     const db = new PGlite();
@@ -21,9 +23,20 @@ for (const staged of [false, true]) {
     await db.exec(await load('fixture.sql'));
     for (const migration of migrations.slice(0, staged ? 3 : 2)) await db.exec(migration);
     await db.exec(migrations[3]);
+    await db.exec(idleSQL);
     await db.exec(migrations[3]);
+    await db.exec(idleSQL);
     const ids = await rows("select jobid from cron.job where jobname <> 'ops-652-watch' order by jobid");
     const [blocked, running] = ids.map(x => x.jobid);
+    await rows("insert into cron.job_run_details(jobid,command,status) select $1, 'select 1', 'succeeded' from generate_series(1,300)",[running]);
+    await rows("select ops_guard.inspect()");
+    const [idle] = await rows("select cursor_id,empty_through,fault from ops_guard.health where job=$1",[blocked]);
+    assert.equal(idle.fault,null);
+    assert.equal(idle.cursor_id,0);
+    assert.equal(idle.empty_through,236);
+    assert.equal((await rows("select cursor_id from ops_guard.health where job=$1",[running]))[0].cursor_id,256);
+    await rows("select ops_guard.inspect()");
+    assert.equal((await rows("select cursor_id from ops_guard.health where job=$1",[running]))[0].cursor_id,300);
     const [held] = await rows("select cron.schedule('operator-held','* * * * *','select 1') as job");
     const [recent] = await rows("select cron.schedule('recent-completion','* * * * *','select 1') as job");
     const insertRun = async (job, status, time) => (await rows(

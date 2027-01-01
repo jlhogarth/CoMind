@@ -1,0 +1,18 @@
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS build
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json ./
+RUN --mount=type=secret,id=npm_ca \
+    if [ -f /run/secrets/npm_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/npm_ca; fi; \
+    npm ci --ignore-scripts --no-audit --no-fund
+COPY src/runbook/lifecycle.ts src/runbook/lifecycle-google.ts src/runbook/lifecycle-recovery.ts src/runbook/lifecycle-recovery-once.ts ./src/runbook/
+RUN npm run build \
+    && node -e "const fs = require('node:fs'); const p = require('./package.json'); for (const name of Object.keys(p.dependencies)) if (!['google-auth-library', 'pg', 'zod'].includes(name)) delete p.dependencies[name]; delete p.devDependencies; fs.writeFileSync('package.json', JSON.stringify(p))" \
+    && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+WORKDIR /app
+COPY --from=build /app/package.json ./
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/node_modules ./node_modules
+USER node
+ENTRYPOINT ["node", "dist/runbook/lifecycle-recovery-once.js"]

@@ -3,11 +3,6 @@ on:
   schedule:
     - cron: '7 9 * * 1'
       timezone: America/Indiana/Indianapolis
-  push:
-    branches: [main]
-    paths: ['scripts/pro_terms/**', '.github/workflows/drb-004-runbook-test.yml']
-  pull_request:
-    paths: ['scripts/pro_terms/**', '.github/workflows/drb-004-runbook-test.yml']
   workflow_dispatch:
     inputs:
       google_project:
@@ -22,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: drb-004-test-runbook${{ github.event_name == 'pull_request' && github.ref || '' }}
+  group: drb-004-test-runbook
   cancel-in-progress: false
 
 jobs:
@@ -47,7 +42,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
-          node --test test/runbook-lifecycle.test.mjs test/runbook-lifecycle-live.test.mjs
+          node --test test/runbook-lifecycle.test.mjs test/runbook-lifecycle-live.test.mjs test/runbook-lifecycle-recovery.test.mjs test/runbook-binding-postgres.test.mjs
       - name: Select RunBook Google Cloud project
         id: runbook-google
         env:
@@ -79,61 +74,7 @@ jobs:
         working-directory: server
         env:
           DRB_RUNBOOK_SCHEDULER: test
-          DRB_RUNBOOK_GOOGLE_DOC_ID: 1FSDEuwFWxPIVE3i8M0rERBxOVD21wSGIsam1gR774Xk
           DRB_RUNBOOK_GOOGLE_CREDENTIALS_FILE: ${{ steps.google.outputs.credentials_file_path }}
           DRB_RUNBOOK_DATABASE_URL: ${{ secrets.DRB_RUNBOOK_DATABASE_URL }}
           DRB_RUNBOOK_DATABASE_CA: ${{ secrets.DRB_RUNBOOK_DATABASE_CA }}
         run: node dist/runbook/lifecycle-once.js
-
-  pro-terms:
-    if: github.event_name != 'workflow_dispatch' || inputs.google_project != 'comind-518105'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read
-      issues: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: python -m unittest discover -s scripts/pro_terms
-      - name: Exercise the local reviewer on a synthetic Pro change
-        if: github.event_name == 'pull_request'
-        run: python scripts/pro_terms/check_reviewer.py
-      - name: Compare official Pro terms
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python scripts/pro_terms/watch.py prepare
-      - uses: actions/upload-artifact@v4
-        with:
-          name: official-pro-terms-${{ github.run_attempt }}
-          path: |
-            snapshot.json
-            report.json
-          retention-days: 90
-          if-no-files-found: error
-
-  publish-pro-terms:
-    needs: pro-terms
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/pro_terms
-      - uses: actions/download-artifact@v4
-        with:
-          name: official-pro-terms-${{ github.run_attempt }}
-      - name: Notify and advance the verified observation
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/pro_terms/watch.py publish

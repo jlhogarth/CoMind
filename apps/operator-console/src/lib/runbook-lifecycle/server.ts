@@ -15,6 +15,7 @@ type LifecycleStatus = {
   state: typeof states[number];
   scheduled_receipt_id: string | null;
   latest: Receipt | null;
+  recovery?: Partial<Record<"receipt" | "failure", Pick<Receipt, "id" | "observed_at" | "size">>>;
 };
 
 export function parseRunBookLifecycleStatus(data: unknown): LifecycleStatus {
@@ -31,6 +32,18 @@ export function parseRunBookLifecycleStatus(data: unknown): LifecycleStatus {
     || !["blocked", "ready_for_review"].includes(latest.rollover)
     || (latest.units !== null && (!Number.isSafeInteger(latest.units) || latest.units < 0))
     || !Number.isSafeInteger(latest.policy_version))) throw new Error("Invalid RunBook receipt");
+  if (value.recovery !== undefined) {
+    if (!value.recovery || typeof value.recovery !== "object" || Array.isArray(value.recovery)) {
+      throw new Error("Invalid RunBook recovery status");
+    }
+    for (const [kind, entry] of Object.entries(value.recovery)) {
+      const sizes = kind === "receipt" ? ["below_review", "review", "escalation"]
+        : kind === "failure" ? ["invalid", "unavailable"] : [];
+      if (!entry || typeof entry.id !== "string" || !isDate(entry.observed_at) || !sizes.includes(entry.size)) {
+        throw new Error("Invalid RunBook recovery receipt");
+      }
+    }
+  }
   return value;
 }
 

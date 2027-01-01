@@ -26,5 +26,38 @@ class WatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cursor(MARK + "broken")
 
+
+class SourceContinuityTests(unittest.TestCase):
+    def test_only_paid_404_with_prior_and_live_reset_coverage_is_tolerated(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        from urllib.error import HTTPError
+        from watch import snapshot
+
+        def fetch(req, timeout):
+            if ARTICLES['paid'] in req.full_url:
+                raise HTTPError(req.full_url, code, 'unavailable', {}, None)
+            response = BytesIO(('<h1>Codex</h1><p>' + content * 60 + '</p>').encode())
+            response.url = req.full_url
+            return response
+
+        prior = {'paid': ['original verified provision']}
+        with patch('watch.urlopen', fetch):
+            content = 'paid reset '
+            code = 404
+            held = []
+            self.assertEqual(snapshot(prior, held)['paid'], prior['paid'])
+            self.assertEqual(held, ['paid'])
+            with self.assertRaises(HTTPError):
+                snapshot(None, [])
+            code = 403
+            with self.assertRaises(HTTPError):
+                snapshot(prior, [])
+            code = 404
+            content = 'other terms '
+            with self.assertRaises(HTTPError):
+                snapshot(prior, [])
+
+
 if __name__ == "__main__":
     unittest.main()

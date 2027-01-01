@@ -141,12 +141,18 @@ test('isolated PostgreSQL 17 reader privilege and HTTP proof',{skip:!raw},async(
   for (const file of [
     '20261110_001_drb_004_live_runbook.sql', 'verify_20261110_001_drb_004_live_runbook.sql',
     '20261112_001_drb_004_hosted_roles.sql', 'verify_20261112_001_drb_004_hosted_roles.sql',
+    '20261224_001_drb_004_recovery.sql', 'verify_20261224_001_drb_004_recovery.sql',
   ]) {
     await admin.query(await readFile(new URL('../../db/migrations/' + file, import.meta.url), 'utf8'));
   }
   const due = (await admin.query('SELECT public.comind_runbook_lifecycle_due_at(now()) AS due')).rows[0].due.toISOString();
   const monitored = { volumeId: 'isolated-scheduled-doc', scheduledFor: due };
   await admin.query('INSERT INTO comind_drb_test.runbook_binding(volume_id) VALUES ($1)', [monitored.volumeId]);
+  for (const file of [
+    '20261227_001_drb_004_binding_fence.sql', 'verify_20261227_001_drb_004_binding_fence.sql',
+  ]) {
+    await admin.query(await readFile(new URL('../../db/migrations/' + file, import.meta.url), 'utf8'));
+  }
   const schedulerPassword = randomBytes(24).toString('hex');
   await admin.query(`ALTER ROLE comind_runbook_scheduler_login LOGIN PASSWORD '${schedulerPassword}'`);
   const schedulerUrl = new URL(raw);
@@ -157,7 +163,12 @@ test('isolated PostgreSQL 17 reader privilege and HTTP proof',{skip:!raw},async(
   try {
     await verifyRunBookSchedulerIdentity(schedulerPool);
     await assert.rejects(verifyRunBookSchedulerIdentity(admin), /scheduler database identity rejected/);
-    const scheduledLedger = createLifecycleLedger(schedulerPool, 'scheduled');
+    const held = (await schedulerPool.query('SELECT * FROM comind_drb_test.scheduler_binding()')).rows[0];
+    assert.deepEqual(held, {volume_id: monitored.volumeId, generation: '1', monitor_ready: false, due_at: new Date(due)});
+    await admin.query('UPDATE comind_drb_test.runbook_binding SET monitor_ready = true');
+    const bound = (await schedulerPool.query('SELECT * FROM comind_drb_test.scheduler_binding()')).rows[0];
+    assert.deepEqual(bound, {volume_id: monitored.volumeId, generation: '2', monitor_ready: true, due_at: new Date(due)});
+    const scheduledLedger = createLifecycleLedger(schedulerPool, 'scheduled', bound.generation);
     const evaluateScheduled = () => runLifecycleCheck(monitored, scheduledLedger, async () => ({
       snapshot: { documentId: monitored.volumeId, tabs: [{ tabId: 't.0', body: { content: [{ endIndex: 338885 }] } }] },
     }));
@@ -165,6 +176,37 @@ test('isolated PostgreSQL 17 reader privilege and HTTP proof',{skip:!raw},async(
     assert.deepEqual(scheduled, scheduledReplay);
     await assert.rejects(scheduledLedger.record({ ...scheduled.evaluation, volumeId: 'wrong-volume' }),
       error => error.code === '22023');
+    await assert.rejects(schedulerPool.query('SELECT * FROM comind_drb_test.record_scheduler_receipt($1::jsonb)',
+      [JSON.stringify(scheduled.evaluation)]), error => error.code === '42501');
+    // A real second database connection must not change binding while the fenced
+    // writer transaction has its share lock, even when replaying a valid receipt.
+    const writer = await schedulerPool.connect();
+    const rotator = await admin.connect();
+    try {
+      await writer.query('BEGIN');
+      const replay = await writer.query(
+        'SELECT * FROM comind_drb_test.record_bound_scheduler_receipt($1::jsonb, $2::bigint)',
+        [JSON.stringify(scheduled.evaluation), bound.generation],
+      );
+      assert.equal(replay.rows[0].id, scheduled.eventId);
+      await rotator.query('BEGIN');
+      await rotator.query("SET LOCAL lock_timeout = '250ms'");
+      await assert.rejects(rotator.query('UPDATE comind_drb_test.runbook_binding SET monitor_ready = false'),
+        error => error.code === '55P03');
+    } finally {
+      await rotator.query('ROLLBACK');
+      rotator.release();
+      await writer.query('ROLLBACK');
+      writer.release();
+    }
+    await admin.query('UPDATE comind_drb_test.runbook_binding SET monitor_ready = false');
+    await assert.rejects(scheduledLedger.record(scheduled.evaluation), error => error.code === '22023');
+    await admin.query('UPDATE comind_drb_test.runbook_binding SET monitor_ready = true');
+    const resumed = (await schedulerPool.query('SELECT * FROM comind_drb_test.scheduler_binding()')).rows[0];
+    assert.equal(resumed.generation, '4');
+    await assert.rejects(scheduledLedger.record(scheduled.evaluation), error => error.code === '22023');
+    const newestLedger = createLifecycleLedger(schedulerPool, 'scheduled', resumed.generation);
+    assert.equal((await newestLedger.record(scheduled.evaluation)).eventId, scheduled.eventId);
   } finally {
     await schedulerPool.end();
   }

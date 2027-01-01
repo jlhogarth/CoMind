@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGoogleRunBookReader } from '../dist/runbook/lifecycle-google.js';
 import { evaluateLifecycle } from '../dist/runbook/lifecycle.js';
-import { getRunBookSchedulerConfig, runDueRunBookCheck, runGitHubRunBookCheck } from '../dist/runbook/lifecycle-scheduler.js';
+import { getRunBookSchedulerConfig, runDueRunBookCheck, runGitHubRunBookCheck, runBoundGitHubCheck } from '../dist/runbook/lifecycle-scheduler.js';
 
 const due = '2026-11-09T14:00:00.000Z';
 const volumeId = 'synthetic-runbook';
@@ -39,7 +39,7 @@ test('scheduler stays off unless explicitly bound to CoMind Test', () => {
   assert.equal(getRunBookSchedulerConfig({}), null);
   assert.throws(() => getRunBookSchedulerConfig({ DRB_RUNBOOK_SCHEDULER: 'test' }), /requires/);
   const binding = {
-    DRB_RUNBOOK_SCHEDULER: 'test', DRB_RUNBOOK_GOOGLE_DOC_ID: volumeId,
+    DRB_RUNBOOK_SCHEDULER: 'test',
     DRB_RUNBOOK_GOOGLE_CREDENTIALS_FILE: 'synthetic-auth.json',
   };
   for (const database of ['postgres://test@localhost/postgres?sslmode=verify-full',
@@ -101,4 +101,30 @@ test('manual dispatch checks the binding without consuming the automatic due slo
   assert.equal(scheduled.receiptId, 'synthetic-receipt');
   assert.deepEqual(await execute('schedule', deniedRead), scheduled);
   assert.equal(writes, 1);
+});
+
+test('both manual and scheduled runs resolve a fresh database volume for each tick', async () => {
+  let generation = '1', volume = 'synthetic-first', ready = false;
+  const readBinding = async () => ({ volume_id: volume, generation, monitor_ready: ready, due_at: new Date(due) });
+  const reads = [], writes = [];
+  const ledgerFor = gen => ({
+    find: async () => null,
+    record: async evaluation => { writes.push([gen, evaluation.volumeId]); return {eventId:'synthetic-receipt', evaluation}; }
+  });
+  const readerFor = id => async () => {
+    reads.push(id);
+    return {snapshot:{documentId:id,tabs:[{tabId:'t.0',body:{content:[{endIndex:2}]}}]}};
+  };
+  const run = event => runBoundGitHubCheck(event,readBinding,ledgerFor,readerFor);
+  await assert.rejects(run('schedule'), /not ready/);
+  assert.equal((await run('workflow_dispatch')).receiptId, null);
+  assert.deepEqual(writes, []);
+  volume = 'synthetic-second'; generation = '2'; ready = true;
+  await run('schedule');
+  assert.deepEqual(reads, ['synthetic-first','synthetic-second']);
+  assert.deepEqual(writes, [['2','synthetic-second']]);
+  await assert.rejects(runBoundGitHubCheck('workflow_dispatch',readBinding,ledgerFor,id => async () => {
+    const result = await readerFor(id)(); generation = '3'; return result;
+  }), /changed during observation/);
+  assert.throws(() => getRunBookSchedulerConfig({DRB_RUNBOOK_SCHEDULER:'test',DRB_RUNBOOK_GOOGLE_DOC_ID:'synthetic-first'}), /retired/);
 });

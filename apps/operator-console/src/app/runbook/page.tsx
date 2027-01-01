@@ -48,6 +48,13 @@ export default async function RunBookPage() {
             <h2>{stateLabels[status.state]}</h2>
             <p>Due slot {eastern.format(new Date(status.due_at))} Eastern</p>
             {status.scheduled_receipt_id && <p>Scheduled receipt <code>{status.scheduled_receipt_id}</code></p>}
+            {status.recovery?.receipt && (
+              <p>Cloud Run recovery receipt <code>{status.recovery.receipt.id}</code> at{" "}
+                {eastern.format(new Date(status.recovery.receipt.observed_at))} Eastern</p>
+            )}
+            {status.recovery?.failure && (
+              <p>Cloud Run recovery measurement failed. Receipt <code>{status.recovery.failure.id}</code></p>
+            )}
             {latest ? (
               <>
                 <h2>{latest.trigger === "probe" ? "Latest observation · manual Test probe" : "Latest scheduled observation"}</h2>

@@ -21,8 +21,9 @@ async function find(queryable: Pool | PoolClient, ref: string): Promise<Lifecycl
   return row ? { eventId: row.id, evaluation: row.details } : null;
 }
 
-export function createLifecycleLedger(pool: Pool, scope: 'isolated' | 'scheduled'): LifecycleLedger {
+export function createLifecycleLedger(pool: Pool, scope: 'isolated' | 'scheduled', generation?: string): LifecycleLedger {
   if (scope === 'scheduled') {
+    if (!generation || !/^[1-9][0-9]*$/.test(generation)) throw new Error('RunBook binding generation required');
     return {
       async find(slot) {
         const { rows } = await pool.query<{ id: string; details: LifecycleEvaluation }>(
@@ -33,7 +34,7 @@ export function createLifecycleLedger(pool: Pool, scope: 'isolated' | 'scheduled
       },
       async record(evaluation) {
         const { rows } = await pool.query<{ id: string; details: LifecycleEvaluation }>(
-          'SELECT * FROM comind_drb_test.record_scheduler_receipt($1::jsonb)', [JSON.stringify(evaluation)],
+          'SELECT * FROM comind_drb_test.record_bound_scheduler_receipt($1::jsonb, $2::bigint)', [JSON.stringify(evaluation), generation],
         );
         if (!rows[0]?.id) throw new Error('RunBook lifecycle receipt was not created');
         return { eventId: rows[0].id, evaluation: rows[0].details };

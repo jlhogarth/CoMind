@@ -41,3 +41,35 @@ class EvidenceTests(unittest.TestCase):
                     dict(ok, impact=" "), dict(ok, before="Same header", after="Same header")]:
             with self.assertRaises(ValueError):
                 compare(old, new, lambda: lambda *_: bad)
+
+    def test_review_requires_same_baseline_article_and_both_snapshots(self):
+        import json
+        from unittest.mock import patch
+        from watch import change_id, load_review
+        old = dict.fromkeys(ARTICLES, self.old)
+        new = dict(old, codex=self.new)
+        identity = change_id("codex", self.old, self.new)
+        evidence = dict(before=self.b["B1"], after=self.a["A1"], impact="Pro allowance doubled.")
+        entry = dict(article="codex", rationale="higher limit", change_id=identity, findings=[evidence])
+        data = dict(prior="12:1", source_pairs={"codex": identity}, entries=[entry])
+        with patch("watch.Path.read_text", return_value=json.dumps(data)):
+            decisions = load_review("12:1", old, new)
+            self.assertEqual(load_review("12:2", old, new), {})
+            for earlier, later in [(dict(old, codex=["different"]), new),
+                                   (old, dict(new, codex=self.new + ["new context"]))]:
+                self.assertEqual(load_review("12:1", earlier, later), {})
+        self.assertEqual(compare(old, new, decisions=decisions), [("codex", evidence)])
+        # An unseen change still needs a conclusive review.
+        with self.assertRaises(ValueError):
+            compare(old, dict(new, codex=["30 units"]), lambda: lambda *_: {"change": None},
+                    decisions=decisions)
+        decisions[identity]["findings"][0]["after"] = "An invented quote"
+        with self.assertRaises(ValueError):
+            compare(old, new, decisions=decisions)
+
+    def test_reviewed_text_cannot_be_unmodified_context_or_too_long(self):
+        from watch import verify_finding
+        for bad in ["Same header", "word " * 26]:
+            with self.assertRaises(ValueError):
+                verify_finding("codex", self.old, self.new + [bad],
+                               dict(before=self.b["B1"], after=bad, impact="unsupported"))

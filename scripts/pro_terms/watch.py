@@ -182,27 +182,72 @@ def local_reviewer():
     return review
 
 
-def compare(old, new, get_reviewer=local_reviewer):
+def change_id(key, before, after):
+    # Include both sides and context. A review has no authority over a later edit.
+    return hashlib.sha256(json.dumps([key, before, after], ensure_ascii=False).encode()).hexdigest()
+
+
+def load_review(prior, old, new):
+    """Read the scoped editorial review submitted with the PR for a blocked observation."""
+    data = json.loads(Path(__file__).with_name("review.json").read_text())
+    if data["prior"] != prior:
+        return {}
+    decisions = {}
+    for entry in data["entries"]:
+        key = entry["article"]
+        if data["source_pairs"][key] != change_id(key, old[key], new[key]):
+            continue
+        identity = entry["change_id"]
+        if identity in decisions or not entry["rationale"].strip() or not isinstance(entry["findings"], list):
+            raise ValueError("Invalid source review")
+        decisions[identity] = entry
+    return decisions
+
+
+def verify_finding(key, before, after, finding):
+    if set(finding) != {"before", "after", "impact"}:
+        raise ValueError("Incomplete evidence")
+    for field, lines, opposite in (("before", before, after), ("after", after, before)):
+        quote = finding[field]
+        if (not isinstance(quote, str) or not quote.strip() or len(quote.split()) > 25
+                or quote not in "\n".join(lines) or quote in "\n".join(opposite)):
+            raise ValueError(f"Unverified {field} evidence: {key}")
+    if not isinstance(finding["impact"], str) or not finding["impact"].strip():
+        raise ValueError("Unsupported policy delta")
+
+
+def compare(old, new, get_reviewer=local_reviewer, *, decisions=None, trace=None):
     if set(old) != set(ARTICLES) or set(new) != set(ARTICLES):
         raise ValueError("Incomplete source set")
     review = None
     alerts = []
     for key in ARTICLES:
         for before, after in hunks(old[key], new[key]):
-            if review is None:
-                review = get_reviewer()
-            verdict = review(key, before, after)
-            if verdict.get("change") is False:
-                continue
-            if verdict.get("change") is not True:
-                raise ValueError(f"Inconclusive policy comparison: {key}")
-            for name, lines in [("before", before), ("after", after)]:
-                quote = verdict[name]
-                if not isinstance(quote, str) or not quote.strip() or quote not in "\n".join(lines) or len(quote.split()) > 25:
-                    raise ValueError(f"Unverified {name} evidence: {key}")
-            if verdict["before"] == verdict["after"] or not isinstance(verdict["impact"], str) or not verdict["impact"].strip():
-                raise ValueError("Unsupported policy delta")
-            alerts.append((key, verdict))
+            identity = change_id(key, before, after)
+            entry = (decisions or {}).get(identity)
+            if entry is not None:
+                if entry["article"] != key:
+                    raise ValueError("Wrong article in source review")
+                findings = entry["findings"]
+            else:
+                if review is None:
+                    review = get_reviewer()
+                try:
+                    verdict = review(key, before, after)
+                except ValueError as exc:
+                    raise ValueError(f"Review blocked for {key} {identity}: {exc}") from exc
+                if verdict.get("change") is False:
+                    findings = []
+                elif verdict.get("change") is True:
+                    findings = [{k: v for k, v in verdict.items() if k != "change"}]
+                else:
+                    raise ValueError(f"Inconclusive policy comparison: {key} {identity}")
+            for finding in findings:
+                verify_finding(key, before, after, finding)
+                alerts.append((key, finding))
+            if trace is not None:
+                trace.append(dict(article=key, change_id=identity, method="reviewed" if entry else "model",
+                                  findings=len(findings)))
     return alerts
 
 
@@ -236,12 +281,13 @@ def prepare(sources_only=False):
             old = json.loads((Path(tmp) / "snapshot.json").read_text())
     new = snapshot(old, unavailable)
     Path("snapshot.json").write_text(json.dumps(new, sort_keys=True))
+    trace = []
     if prior and not sources_only:
-        alerts = compare(old, new)
+        alerts = compare(old, new, decisions=load_review(prior, old, new), trace=trace)
     if sources_only:
         print(f"Source check only. Verified {len(new) - len(unavailable)} live articles. Held: {unavailable}.")
         return
-    Path("report.json").write_text(json.dumps({"prior": prior, "alerts": alerts, "unavailable": unavailable}))
+    Path("report.json").write_text(json.dumps({"prior": prior, "alerts": alerts, "unavailable": unavailable, "comparisons": trace}))
     print(f"Verified {len(new) - len(unavailable)} live official sources. Held: {unavailable}. Prior observation: {prior}. Material changes: {len(alerts)}")
 
 

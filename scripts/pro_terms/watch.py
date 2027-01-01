@@ -137,7 +137,28 @@ def resolve_selection(result, previous, revised):
         if not isinstance(ref, str) or ref not in choices:
             raise ValueError(f"Unverified {field} reference")
         verdict[field] = choices[ref]
+    # For an otherwise identical threshold, derive the direction and both
+    # quantities from the selected source text, never from generated figures.
+    impact = numeric_impact(verdict["before"], verdict["after"])
+    if impact and isinstance(verdict["impact"], str) and verdict["impact"].strip():
+        verdict["impact"] = impact
     return verdict
+
+
+def numeric_impact(before, after):
+    pattern = re.compile(r"(?<![\w.,+-])(?:\d+(?:\.\d+)?)%(?!\w)")
+    left, right = list(pattern.finditer(before)), list(pattern.finditer(after))
+    if len(left) != 1 or len(right) != 1 or pattern.sub("", before) != pattern.sub("", after):
+        return None
+    a, b = left[0], right[0]
+    if before[:a.start()] != after[:b.start()] or a.group() == b.group():
+        return None
+    limit = re.search(r"\b(below|under|above|less than|more than|at least|at most) $",
+                      before[:a.start()], re.I)
+    if not limit:
+        return None
+    relation = limit.group(1).lower()
+    return f"The condition changed from {relation} {a.group()} to {relation} {b.group()}."
 
 
 def local_reviewer():

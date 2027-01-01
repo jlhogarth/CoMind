@@ -73,3 +73,13 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_finding("codex", self.old, self.new + [bad],
                                dict(before=self.b["B1"], after=bad, impact="unsupported"))
+
+    def test_numeric_explanation_uses_source_values_only_for_same_condition(self):
+        from watch import numeric_impact
+        a = "Eligible at least 20.5% of the time."
+        b = "Eligible at least 35% of the time."
+        self.assertEqual(numeric_impact(a, b),
+                         "The condition changed from at least 20.5% to at least 35%.")
+        for other in [a, "Eligible at most 35% of the time.", b + " Other 10%.",
+                      "Eligible at least 35% of the balance."]:
+            self.assertIsNone(numeric_impact(a, other))

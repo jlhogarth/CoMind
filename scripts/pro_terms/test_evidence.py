@@ -38,7 +38,7 @@ class EvidenceTests(unittest.TestCase):
         new = dict(old, codex=self.new)
         ok = resolve_selection(self.change, self.b, self.a)
         for bad in [dict(change=None), dict(ok, after="Pro gives 21 units."),
-                    dict(ok, impact=" "), dict(ok, before="Same header", after="Same header")]:
+                    dict(ok, impact=" "), dict(ok, impact="practical effect on Pro users"), dict(ok, before="Same header", after="Same header")]:
             with self.assertRaises(ValueError):
                 compare(old, new, lambda: lambda *_: bad)
 

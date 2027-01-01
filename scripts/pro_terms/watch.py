@@ -159,8 +159,10 @@ def local_reviewer():
         'Return {"change":false} for no material change or {"change":null} for ambiguity. '
         'For a definite change, select exactly one previous B identifier and one revised A identifier '
         'that directly support the same specific policy change. Do not generate quotations. '
-        'Use {"change":true,"before":"B1","after":"A1","impact":"practical effect on Pro users"} '
-        'with the actual identifiers and a specific impact. Never guess a missing reference.'
+        'Return four JSON fields for a change: "change" set to true, "before" set to the B identifier, '
+        '"after" set to the A identifier, and "impact" explaining in one sentence what Pro users can '
+        'do differently now. Include the old and new figures for a changed numerical threshold. '
+        'Never guess a missing reference.'
     )
 
     def review(key, before, after):
@@ -212,7 +214,9 @@ def verify_finding(key, before, after, finding):
         if (not isinstance(quote, str) or not quote.strip() or len(quote.split()) > 25
                 or quote not in "\n".join(lines) or quote in "\n".join(opposite)):
             raise ValueError(f"Unverified {field} evidence: {key}")
-    if not isinstance(finding["impact"], str) or not finding["impact"].strip():
+    impact = finding["impact"]
+    if (not isinstance(impact, str) or not impact.strip()
+            or impact.strip().lower().rstrip(".") == "practical effect on pro users"):
         raise ValueError("Unsupported policy delta")
 
 

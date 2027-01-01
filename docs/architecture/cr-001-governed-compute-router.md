@@ -21,7 +21,7 @@ The router does not replace the Cognitive Router, provider registry, rate cards,
 
 A more capable route is not automatically a better route. A route is eligible only when it satisfies capability, quality, latency, data sensitivity, authority, and economic-evidence requirements.
 
-Among eligible routes, the router chooses the lowest normalized estimated cost. Equal-cost ties prefer `LOCAL`, then `API_BATCH`, then `API_REALTIME`, then `CHAT_WORK`.
+Prefer sufficient local execution, then verified text-only Instant when suitable. Rank other eligible routes by marginal cash. Equal-cost ties prefer batch, real-time API, then shared work.
 
 Under GOV-DEV-016, API routes now require an explicitly sourced, scoped benefit observation no older than one hour relative to the decision. An actually available grant must cover the entire estimated request, remain unexpired, and have a verified block on paid fallback. If the benefit is documented exhausted or inapplicable, an explicit separate cash authorization is required. Unknown, stale, wrong-scope, partial, or expired benefit evidence blocks API routing. Verified covered credits give a zero *estimated marginal cash* ranking for that request, while gross provider usage, grant consumption and actual out-of-pocket charges remain separate. Local still wins a zero-cost tie. This is a deterministic routing check, not a provider-level hard spending stop or a substitute for atomic FinOps reservation and balance recheck immediately before dispatch.
 
@@ -51,9 +51,22 @@ Critical work or any request explicitly marked as requiring human approval fails
 
 - browser operation;
 - authenticated UI operation;
-- active human interaction.
+- active human interaction;
+- an explicitly bounded Codex, reasoning, Voice, image or verified Instant task.
 
 This prevents Work credits from becoming a general-purpose compute substitute for API or local execution.
+
+## Shared capacity and private FinOps evidence (#578)
+
+Build from server with `npm run build`. Run the read-only `server/scripts/compute-capacity.sql` against CoMind Test with an authorized private reader. Keep the returned report JSON outside Git and public artifacts. Load it at Operator Console → Compute capacity. For offline use run `node test/capacity-export.mjs` from apps/operator-console with private input and output paths outside the checkout. No private data is built into the deployed route.
+
+Use `npm run --silent compute:preflight` from server with JSON on stdin containing `request` (ComputeRoutingRequest) and `report` (the private export). The CLI sets the decision time, ignores request-supplied meter data, and holds unverified credit routes. Exit 0 indicates a recommendation, 2 a hold, 1 invalid input. Execution still requires the existing provider-specific gate and atomic reservation. Interactive planning assumes a verified spillover stop only for simulation. Never treat a scenario as authorization.
+
+The existing private Test journal holds scoped usage observations tagged finops-capacity and v1. Each source observation has a stable ID and UTC time. Preserve prior rows. Take the refresh from the rendered provider meter. On redemption, plan change or a reset, invalidate the old reading and start a new window only after provider readback. Manual redemption requires a nonexpired saved reset and below 80% remaining, or below 100% during the final 48 hours. Assistant redemption additionally uses its own enabled setting and a 10% or lower balance. Recommendations never purchase or redeem resets.
+
+Shared capacity readings expire after one hour or at refresh. Subtract outstanding reservations and the maximum workload estimate including any evidenced speed multiplier. Protect 60 points for discretionary work, 30 for routine administration, 15 for engineering and 5 for essential acceptance and recovery. Only continuity can consume the final reserve. Predicted early depletion defers administrative and discretionary activity. Forecast only from two comparable readings at least an hour apart. Accelerated work requires documented economic justification, scoped approval, both multipliers and a time improvement. A client step limit is insufficient proof of a provider billing stop.
+
+Use four complete weekly Test reporting intervals. Compare verified delays, accepted work, administrative overhead and displaced spending with the monthly tier difference. Do not treat CI counts as subscription consumption, grant drawdown as cash spending or unknown coverage as zero. Re-evaluate before changing any tier.
 
 ## Inputs
 
@@ -91,7 +104,7 @@ This output is intended to become durable FinOps routing evidence in a later dat
 
 1. Bind router inputs to existing provider/rate-card and budget-authority read models.
 2. Add usage telemetry so estimated and actual route cost can be reconciled.
-3. Add Operator Console projection for route, savings, and blocked decisions.
+3. Extend the private capacity view with measured savings only when attributable evidence exists.
 4. Add API Batch job submission adapter behind the existing provider-neutral execution contract.
 5. Add local execution descriptors for owned server/GPU capacity.
 6. Add Work-credit telemetry only when an authoritative usage source is available.

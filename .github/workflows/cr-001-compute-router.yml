@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'server/src/compute-router.ts'
+      - 'server/src/shared-capacity.ts'
+      - 'server/scripts/compute-preflight.mjs'
+      - 'server/scripts/compute-capacity.sql'
       - 'server/test/compute-router.test.mjs'
       - 'docs/architecture/cr-001-governed-compute-router.md'
       - '.github/workflows/cr-001-compute-router.yml'

@@ -105,6 +105,62 @@ def hunks(old, new):
         yield before, after
 
 
+def excerpts(lines, other, prefix):
+    """Build bounded, verbatim choices from changed text on just one side."""
+    choices = {}
+    for line in lines:
+        if line in other:
+            continue
+        # Prefer sentence boundaries and keep original internal whitespace.
+        for sentence in re.split(r"(?<=[.!?])\s+", line.strip()):
+            words = list(re.finditer(r"\S+", sentence))
+            for start in range(0, len(words), 25):
+                end = min(start + 25, len(words))
+                quote = sentence[words[start].start():words[end - 1].end()]
+                if quote not in "\n".join(other) and re.search(r"\w", quote):
+                    choices[f"{prefix}{len(choices) + 1}"] = quote
+    return choices
+
+
+def resolve_selection(result, previous, revised):
+    if not isinstance(result, dict):
+        raise ValueError("Invalid policy decision")
+    if result.get("change") is not True:
+        if set(result) != {"change"}:
+            raise ValueError("Conflicting policy decision")
+        return result
+    if set(result) != {"change", "before", "after", "impact"}:
+        raise ValueError("Incomplete policy decision")
+    verdict = dict(result)
+    for field, choices in (("before", previous), ("after", revised)):
+        ref = result[field]
+        if not isinstance(ref, str) or ref not in choices:
+            raise ValueError(f"Unverified {field} reference")
+        verdict[field] = choices[ref]
+    # For an otherwise identical threshold, derive the direction and both
+    # quantities from the selected source text, never from generated figures.
+    impact = numeric_impact(verdict["before"], verdict["after"])
+    if impact and isinstance(verdict["impact"], str) and verdict["impact"].strip():
+        verdict["impact"] = impact
+    return verdict
+
+
+def numeric_impact(before, after):
+    pattern = re.compile(r"(?<![\w.,+-])(?:\d+(?:\.\d+)?)%(?!\w)")
+    left, right = list(pattern.finditer(before)), list(pattern.finditer(after))
+    if len(left) != 1 or len(right) != 1 or pattern.sub("", before) != pattern.sub("", after):
+        return None
+    a, b = left[0], right[0]
+    if before[:a.start()] != after[:b.start()] or a.group() == b.group():
+        return None
+    limit = re.search(r"\b(below|under|above|less than|more than|at least|at most) $",
+                      before[:a.start()], re.I)
+    if not limit:
+        return None
+    relation = limit.group(1).lower()
+    return f"The condition changed from {relation} {a.group()} to {relation} {b.group()}."
+
+
 def local_reviewer():
     subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
                     "--index-url", "https://download.pytorch.org/whl/cpu", "torch==2.8.0"], check=True)
@@ -121,13 +177,20 @@ def local_reviewer():
         "ChatGPT Pro included Work or Codex allowances, reset terms, or API grant eligibility or amount. "
         "Ignore unrelated Chat limits, editorial edits and changes solely to other tiers. "
         "Do not infer a policy reversal from deleted wording alone. Return JSON only. "
-        'For no material change use {"change":false}. Otherwise use {"change":true,"before":"short exact '
-        'substring of previous text","after":"short exact substring of revised text","impact":"one sentence '
-        'explaining the practical effect for the affected Pro tier(s)"}. For ambiguity use {"change":null}.'
+        'Return {"change":false} for no material change or {"change":null} for ambiguity. '
+        'For a definite change, select exactly one previous B identifier and one revised A identifier '
+        'that directly support the same specific policy change. Do not generate quotations. '
+        'Return four JSON fields for a change: "change" set to true, "before" set to the B identifier, '
+        '"after" set to the A identifier, and "impact" explaining in one sentence what Pro users can '
+        'do differently now. Include the old and new figures for a changed numerical threshold. '
+        'Never guess a missing reference.'
     )
 
     def review(key, before, after):
-        prompt = json.dumps({"article": ARTICLES[key], "previous": before, "revised": after})
+        previous = excerpts(before, after, "B")
+        revised = excerpts(after, before, "A")
+        prompt = json.dumps({"article": ARTICLES[key], "previous": previous, "revised": revised},
+                            ensure_ascii=False)
         tokens = tok.apply_chat_template([{"role": "system", "content": instruction},
                                          {"role": "user", "content": prompt}],
                                         add_generation_prompt=True, return_tensors="pt")
@@ -137,31 +200,79 @@ def local_reviewer():
             output = model.generate(tokens, max_new_tokens=220, do_sample=False,
                                     pad_token_id=tok.eos_token_id)
         raw = tok.decode(output[0, tokens.shape[-1]:], skip_special_tokens=True).strip()
-        return json.loads(raw.removeprefix("```json").removesuffix("```").strip())
+        result = json.loads(raw.removeprefix("```json").removesuffix("```").strip())
+        return resolve_selection(result, previous, revised)
     return review
 
 
-def compare(old, new, get_reviewer=local_reviewer):
+def change_id(key, before, after):
+    # Include both sides and context. A review has no authority over a later edit.
+    return hashlib.sha256(json.dumps([key, before, after], ensure_ascii=False).encode()).hexdigest()
+
+
+def load_review(prior, old, new):
+    """Read the scoped editorial review submitted with the PR for a blocked observation."""
+    data = json.loads(Path(__file__).with_name("review.json").read_text())
+    if data["prior"] != prior:
+        return {}
+    decisions = {}
+    for entry in data["entries"]:
+        key = entry["article"]
+        if data["source_pairs"][key] != change_id(key, old[key], new[key]):
+            continue
+        identity = entry["change_id"]
+        if identity in decisions or not entry["rationale"].strip() or not isinstance(entry["findings"], list):
+            raise ValueError("Invalid source review")
+        decisions[identity] = entry
+    return decisions
+
+
+def verify_finding(key, before, after, finding):
+    if set(finding) != {"before", "after", "impact"}:
+        raise ValueError("Incomplete evidence")
+    for field, lines, opposite in (("before", before, after), ("after", after, before)):
+        quote = finding[field]
+        if (not isinstance(quote, str) or not quote.strip() or len(quote.split()) > 25
+                or quote not in "\n".join(lines) or quote in "\n".join(opposite)):
+            raise ValueError(f"Unverified {field} evidence: {key}")
+    impact = finding["impact"]
+    if (not isinstance(impact, str) or not impact.strip()
+            or impact.strip().lower().rstrip(".") == "practical effect on pro users"):
+        raise ValueError("Unsupported policy delta")
+
+
+def compare(old, new, get_reviewer=local_reviewer, *, decisions=None, trace=None):
     if set(old) != set(ARTICLES) or set(new) != set(ARTICLES):
         raise ValueError("Incomplete source set")
     review = None
     alerts = []
     for key in ARTICLES:
         for before, after in hunks(old[key], new[key]):
-            if review is None:
-                review = get_reviewer()
-            verdict = review(key, before, after)
-            if verdict.get("change") is False:
-                continue
-            if verdict.get("change") is not True:
-                raise ValueError(f"Inconclusive policy comparison: {key}")
-            for name, lines in [("before", before), ("after", after)]:
-                quote = verdict[name]
-                if not quote.strip() or quote not in "\n".join(lines) or len(quote.split()) > 25:
-                    raise ValueError(f"Unverified {name} evidence: {key}")
-            if verdict["before"] == verdict["after"] or not verdict["impact"].strip():
-                raise ValueError("Unsupported policy delta")
-            alerts.append((key, verdict))
+            identity = change_id(key, before, after)
+            entry = (decisions or {}).get(identity)
+            if entry is not None:
+                if entry["article"] != key:
+                    raise ValueError("Wrong article in source review")
+                findings = entry["findings"]
+            else:
+                if review is None:
+                    review = get_reviewer()
+                try:
+                    verdict = review(key, before, after)
+                except ValueError as exc:
+                    raise ValueError(f"Review blocked for {key} {identity}: {exc}") from exc
+                if verdict.get("change") is False:
+                    findings = []
+                elif verdict.get("change") is True:
+                    findings = [{k: v for k, v in verdict.items() if k != "change"}]
+                else:
+                    raise ValueError(f"Inconclusive policy comparison: {key} {identity}")
+            for finding in findings:
+                verify_finding(key, before, after, finding)
+                alerts.append((key, finding))
+            if trace is not None:
+                trace.append(dict(article=key, change_id=identity, method="reviewed" if entry else "model",
+                                  findings=len(findings)))
     return alerts
 
 
@@ -195,12 +306,13 @@ def prepare(sources_only=False):
             old = json.loads((Path(tmp) / "snapshot.json").read_text())
     new = snapshot(old, unavailable)
     Path("snapshot.json").write_text(json.dumps(new, sort_keys=True))
+    trace = []
     if prior and not sources_only:
-        alerts = compare(old, new)
+        alerts = compare(old, new, decisions=load_review(prior, old, new), trace=trace)
     if sources_only:
         print(f"Source check only. Verified {len(new) - len(unavailable)} live articles. Held: {unavailable}.")
         return
-    Path("report.json").write_text(json.dumps({"prior": prior, "alerts": alerts, "unavailable": unavailable}))
+    Path("report.json").write_text(json.dumps({"prior": prior, "alerts": alerts, "unavailable": unavailable, "comparisons": trace}))
     print(f"Verified {len(new) - len(unavailable)} live official sources. Held: {unavailable}. Prior observation: {prior}. Material changes: {len(alerts)}")
 
 

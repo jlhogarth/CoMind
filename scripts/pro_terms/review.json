@@ -1,0 +1,136 @@
+{
+  "prior": "47979184078:1",
+  "source_pairs": {
+    "pro": "f9921ce96914cf25ae836eac7dd12a8f54d5c2530dad153af8f840c89e811ea7",
+    "codex": "d111040cbc3a01f78085bb8bf422eb0915d470033de283db0cf88d0082931249",
+    "shared": "04100eb71e4e5c091a496dd6e32e2b8e7965f47aa74fbc9a0c5269d7c51c0352",
+    "banked": "cf2f0f0660022073cf46aa44c8e1272ed25ab8020c079c3815fe2d15c86278d2",
+    "api": "408b7ce0832069d25a2cc0356986d31739ddd74b4f157efcd7c66a1956a34ec4"
+  },
+  "entries": [
+    {
+      "article": "pro",
+      "change_id": "b625c79da5aa7c2f737b939c75ac36122137afdcbc82ff3e4213ecd5d7c69453",
+      "rationale": "Pro now specifies a shared weekly allowance. The October increase and the Pro 200 price are restated, not new increases.",
+      "findings": [
+        {
+          "before": "These message limits are separate from your Work and Codex allowance.",
+          "after": "All three tiers include a weekly usage allowance shared across ChatGPT and Codex.",
+          "impact": "Plan Pro use against a shared weekly ChatGPT and Codex allowance. This does not imply a change in the subscription price."
+        }
+      ]
+    },
+    {
+      "article": "codex",
+      "change_id": "76984fa3d2ab0392423e6763680495e0ec96d9aa48eec9ee3412d72ac8007a8f",
+      "rationale": "Chat and Work navigation and workspace rollout. Shared consumption is addressed separately.",
+      "findings": []
+    },
+    {
+      "article": "codex",
+      "change_id": "248b789c431fb07220f718aaf9c77171058045fc71d6071460e131ad2525c01f",
+      "rationale": "Sites already counted as Codex usage. The added shared-pool explanation is covered by the Pro allowance finding.",
+      "findings": []
+    },
+    {
+      "article": "codex",
+      "change_id": "786d3c7d6c98c05182817975ec35a2a92dd9e2467d7ef1c93c82487a07c428a8",
+      "rationale": "Restates the shared allowance and weekly Pro period. Instant text remains exempt. The distinct Voice change is addressed below.",
+      "findings": []
+    },
+    {
+      "article": "codex",
+      "change_id": "94e076464de44f4668cf1adfdc8451b11825d4c4ac1170d9c6ecbdf4d1c60ae7",
+      "rationale": "Troubleshooting, failed-task and support wording. No new Pro allowance or refund entitlement.",
+      "findings": []
+    },
+    {
+      "article": "codex",
+      "change_id": "ffbf7b8ea8cd06e7a40b1275706cf3aa61e1e5339ee47120cd853d4c1df7f579",
+      "rationale": "Context compaction troubleshooting only.",
+      "findings": []
+    },
+    {
+      "article": "codex",
+      "change_id": "84f05e307f4646c530c7d8bfd89ab9826f02ec0a0e6f3155e195ec6d05db8dd2",
+      "rationale": "Shared usage changes the treatment of Voice and images. The reset date now depends on restoration of the weekly allowance.",
+      "findings": [
+        {
+          "before": "ChatGPT file uploads, image generation, and voice have separate usage limits, reset periods, and banners.",
+          "after": "If you have shared usage, image generation, Voice, and Codex tasks count toward one allowance.",
+          "impact": "On shared usage plans including Pro, reserve capacity for Voice and image generation alongside Codex. File uploads still have separate limits."
+        },
+        {
+          "before": "Using a full banked reset refreshes your 5-hour and weekly Codex usage windows and changes your weekly reset date.",
+          "after": "Your weekly reset date can change if the weekly allowance is restored.",
+          "impact": "Check whether the weekly allowance was restored before relying on a new weekly reset date."
+        }
+      ]
+    },
+    {
+      "article": "codex",
+      "change_id": "b437178b88b2700d0a6215691b4aad952a577c96d67a9648d9b79169e1f92fe2",
+      "rationale": "New support examples, Instant text fallback and expired Business grants. Instant text exemption already appeared in the shared usage guide.",
+      "findings": []
+    },
+    {
+      "article": "shared",
+      "change_id": "04100eb71e4e5c091a496dd6e32e2b8e7965f47aa74fbc9a0c5269d7c51c0352",
+      "rationale": "Clarifies the shared pool and Instant exception. The earlier reset guide already describes a weekly-only Pro allowance. Avoid duplicate notice.",
+      "findings": []
+    },
+    {
+      "article": "banked",
+      "change_id": "c1dbb7929884c5e6c9d8e1394b03c298739cac4f90d15b331891909f883ba46d",
+      "rationale": "The removed offer text alone cannot establish a policy reversal. The explicit purchase pause in the next passage supplies affirmative evidence.",
+      "findings": []
+    },
+    {
+      "article": "banked",
+      "change_id": "4ac41512c1da838a8edbded7c4eb49188ebfb2ee2df710e59c6088af497af3ef",
+      "rationale": "The provider explicitly pauses purchases and introduces a final 48-hour eligibility exception. Assistant redemption has a separate threshold.",
+      "findings": [
+        {
+          "before": "On desktop, Use reset redeems a reset saved in Available, while Buy an instant reset opens a separate paid offer.",
+          "after": "Purchases of instant resets are paused.",
+          "impact": "Do not count on buying an instant reset. Saved resets remain distinct from paid purchases."
+        },
+        {
+          "before": "To use a banked reset from Usage settings, at least one allowance it covers must have less than 80% remaining.",
+          "after": "In the last 48 hours before the reset expires, you can use it if any covered allowance is below 100%.",
+          "impact": "In Usage settings, a covered allowance below 100% can qualify in the last 48 hours before expiry. The normal threshold is below 80%."
+        }
+      ]
+    },
+    {
+      "article": "banked",
+      "change_id": "d7d6ff6aa7ff6c57dc50a842e74eda625a90ea7b7a8c55bbe22e3237b0df1ab2",
+      "rationale": "Business grant expiry, billing navigation and refund clarification. No additional Pro reset change.",
+      "findings": []
+    },
+    {
+      "article": "api",
+      "change_id": "338730bde78fd516b164e134bc35f875016f205b7279fc911825be8434920f15",
+      "rationale": "Seven-day eligibility remains seven days. Punctuation and numeral changes only.",
+      "findings": []
+    },
+    {
+      "article": "api",
+      "change_id": "62722fc0be3c8eeed27ff4613f05ee32c8b0e8b5af04764f8b4dcd3beef71cc6",
+      "rationale": "Billing menu separator changed.",
+      "findings": []
+    },
+    {
+      "article": "api",
+      "change_id": "4d3565db7b2e4ee64b3d80a38fafcea50ff211190235f41d562668847af7c746",
+      "rationale": "Credit order, cancellation and subscription rules unchanged. Editorial edits only.",
+      "findings": []
+    },
+    {
+      "article": "api",
+      "change_id": "3332f5cf874531bf4feb8e472a0bc645d98ca65cfb4122bbfe63985853c1ad82",
+      "rationale": "Support and credit verification guidance. No change to grant amount or Pro eligibility.",
+      "findings": []
+    }
+  ]
+}

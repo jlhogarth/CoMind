@@ -3,12 +3,27 @@ from datetime import date
 from unittest import TestCase, mock
 from urllib.error import HTTPError
 import os
+from pathlib import Path
 import report as r
 
 END = date(2026, 12, 11)
 
 
 class ReportTests(TestCase):
+    def test_project_scope_is_masked_in_both_workflow_steps(self):
+        workflow = (Path(__file__).resolve().parents[2] /
+                    '.github/workflows/weekly-compute.yml').read_text()
+        self.assertEqual(workflow.count('PROJECT_IDS: ${{ secrets.COMIND_FINOPS_PROJECT_IDS }}'), 2)
+        self.assertNotIn('vars.COMIND_FINOPS_PROJECT_IDS', workflow)
+
+    def test_missing_or_malformed_project_scope_never_fetches_org_data(self):
+        fetch = mock.Mock(side_effect=AssertionError('unscoped fetch'))
+        for projects in ([], [''], ['proj_fixture', ''], ['*'], [' proj_fixture']):
+            with self.subTest(projects=projects):
+                self.assertIsNone(r.org_buckets(END, 'costs', projects, 'fixture',
+                                                r.COST_GROUPS, fetch))
+        fetch.assert_not_called()
+
     def test_dates(self):
         for offset in range(7):
             self.assertEqual(r.friday(END+r.DAY*offset), END)
@@ -84,6 +99,27 @@ class ReportTests(TestCase):
         self.assertIn('“1000_tokens” | 2 | 2',rendered)
         self.assertIn('(unattributed)',rendered)
         self.assertTrue(notes)
+
+    def test_list_amount_rollout_boundary_and_zero_are_not_missing(self):
+        base = dict(project_id='proj_fixture', amount=dict(currency='usd', value='0.04'))
+        for missing in (base, dict(base, list_amount=None)):
+            self.assertIsNone(r.cost_event(missing, r.COST_GROUPS)['list_usd'])
+        row = r.cost_event(dict(base, list_amount=dict(currency='usd', value='0')), r.COST_GROUPS)
+        self.assertEqual(row['list_usd'], r.Decimal('0'))
+        # Week starting Dec 11 predates the documented field rollout even if
+        # the provider happens to supply a value. A complete later week is zero.
+        rows, notes = r.native_cost_rows(date(2026, 12, 25), [[row], [row]])
+        self.assertIn('| OpenAI list-price cost, USD (before discounts/incentives) | unknown | 0 | n/a |', rows)
+        self.assertTrue(notes)
+        rows, _ = r.native_cost_rows(date(2027, 1, 1), [[row], [row]])
+        self.assertIn('| OpenAI list-price cost, USD (before discounts/incentives) | 0 | 0 | 0 (flat) |', rows)
+
+    def test_list_amount_invalid_currency_or_nonfinite_fails_closed(self):
+        base = dict(project_id='proj_fixture', amount=dict(currency='usd', value='0.04'))
+        for invalid in (dict(currency='eur', value='1'), dict(currency='usd', value='NaN')):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    r.cost_event(dict(base, list_amount=invalid), r.COST_GROUPS)
 
     def test_expanded_grouping_fallback_only_on_400(self):
         def fetch(url,args,token):

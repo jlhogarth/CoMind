@@ -49,8 +49,19 @@ jobs:
           adapter="$GITHUB_WORKSPACE/.native-observer/scripts/ncap_native_mcp_adapter.mjs"
           printf '%s  %s\n' 95bcdfc8020af82e04c23b599ef52970dc3ae8aa22f83728a2aae3b65046c124 "$adapter" | sha256sum -c -
           COMIND_NCAP_ADAPTER_PATH="$adapter" node --test scripts/governance_outcomes/native_recovery.test.mjs
+      - name: Verify offline replacement and successor receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          trial="$(mktemp -d "$RUNNER_TEMP/gov646-fixture.XXXXXX")"
+          trap 'rm -rf "$trial"' EXIT
+          for phase in claim recover consume consume audit; do
+            python3 scripts/governance_outcomes/hosted_trial.py "$phase" "$trial" --fixture
+          done
+  # The historical live chain is not a routine CI fixture. Select only with
+  # reviewed owner enrollment; the runtime still rejects stale/closed targets.
   claim:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 647
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 647 && github.event.pull_request.head.repo.full_name == github.repository && github.actor_id == '83435038' && (contains(github.event.pull_request.body, '[gov646-live-chain-proof]') || contains(github.event.pull_request.body, '[gov646-machine-proof]'))
     permissions:
       contents: read
       pull-requests: read

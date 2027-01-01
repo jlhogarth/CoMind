@@ -102,3 +102,16 @@ The isolated candidate adapter has no live broker, release or authentication
 authority. Keep the existing governed route held until the canonical native
 association, scoped identity, independent reviewer and original conversation
 consumer readback are accepted.
+
+
+## 2027-01-01: Keep routine recovery CI independent of historical live PRs
+
+The previous live trial enrolled #620, #628 and #644. The first two have closed and the third no longer has the expected stacked base. The exact-head rejection is correct; routine recovery CI must not depend on those historical PR lifecycles. No changes to independent issuance, reviewer, real Foundry or conversation-return authority are made here.
+
+- Default recovery job runs the existing Python and native adapter tests, plus a five-process offline trial: durable claim, actual process exit, successor recovery with pause/resume, two separately launched consumers, then audit. Synthetic GitHub responses use disjoint identifiers, the same exact-head inspector and durable SQLite execution. The final receipt is explicitly labeled `synthetic-contract-only`; fixture journals cannot be consumed as live journals. No GitHub API credentials, model inference, artifacts or paid services are used by the added step.
+- Existing historical live jobs are selected only by the existing PR #647 owner on the same repository with the explicit `[gov646-live-chain-proof]` or `[gov646-machine-proof]` marker. Before live claim, all enrolled PRs must remain open, same-repository and correctly stacked. Invalid enrollment stops before a durable assignment. Selection is not an authority grant. A fresh live chain requires explicit owner enrollment; never substitute synthetic evidence for independent live acceptance.
+- Local verification from repository root: `python3 -m unittest discover -s scripts/governance_outcomes -p 'test_*.py' -v` (45 passed); `COMIND_NCAP_ADAPTER_PATH=/path/to/pinned/adapter node --test scripts/governance_outcomes/native_recovery.test.mjs` (7 passed, adapter SHA-256 95bcdfc8020af82e04c23b599ef52970dc3ae8aa22f83728a2aae3b65046c124). The new Python tests cover independent process boundaries, scope isolation, stale/closed chain and wrong-base rejection, and duplicate claims/consumption.
+- Hosted acceptance: inspect the workflow on the exact new PR head; ordinary recovery must pass and live jobs must be skipped without the explicit marker. This is not a live execution claim. Cost boundary: standard included runner only, no new artifact footprint from this change; keep existing $0 paid Actions stop. Hosted billing itself is separate from test results.
+- Rollback: revert this atomic change on the existing branch, leaving historic receipts intact. The legacy live chain will again be a routine CI dependency until replaced. Do not rewrite prior run records or handoffs.
+
+Reusable gate: distinguish **runtime mechanism**, **provider boundary** and **governed live outcome**. Test the mechanism with disjoint synthetic inputs, verify actual provider observations separately, then accept only a fresh independently authorized live outcome. Preserve failure evidence and scope labels at each gate.

@@ -10,6 +10,7 @@ import sys
 import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from urllib.parse import urlparse
 
@@ -56,12 +57,25 @@ class Article(HTMLParser):
             self.parts.append(data)
 
 
-def snapshot():
+def snapshot(previous=None, unavailable=None):
     result = {}
     for key, slug in ARTICLES.items():
         url = ROOT + slug
         req = Request(url, headers={"User-Agent": "CoMind-Pro-Terms-Watch/1.0"})
-        with urlopen(req, timeout=30) as response:
+        try:
+            page_response = urlopen(req, timeout=30)
+        except HTTPError as exc:
+            # Keep retrying the retired URL without treating its removal as a policy change.
+            if (key != "paid" or exc.code != 404 or urlparse(exc.url).hostname != "help.openai.com"
+                    or not previous or not previous.get(key) or unavailable is None
+                    or not any("paid reset" in line.lower() for line in result.get("banked", []))):
+                raise
+            result[key] = previous[key]
+            unavailable.append(key)
+            print(f"::warning::HTTP 404 for {url}. Retaining previous paid article. "
+                  "Current paid reset references are monitored in the resets article.")
+            continue
+        with page_response as response:
             if urlparse(response.url).hostname != "help.openai.com":
                 raise ValueError("Unexpected article host")
             html = response.read(3_000_001)
@@ -168,9 +182,9 @@ def cursor(body):
     return match[1]
 
 
-def prepare():
-    new = snapshot()
-    Path("snapshot.json").write_text(json.dumps(new, sort_keys=True))
+def prepare(sources_only=False):
+    old = None
+    unavailable = []
     prior = cursor(issue_body())
     alerts = []
     if prior:
@@ -179,9 +193,15 @@ def prepare():
             gh("run", "download", prior_run, "--repo", os.environ["GITHUB_REPOSITORY"],
                "--name", f"official-pro-terms-{attempt}", "--dir", tmp)
             old = json.loads((Path(tmp) / "snapshot.json").read_text())
+    new = snapshot(old, unavailable)
+    Path("snapshot.json").write_text(json.dumps(new, sort_keys=True))
+    if prior and not sources_only:
         alerts = compare(old, new)
-    Path("report.json").write_text(json.dumps({"prior": prior, "alerts": alerts}))
-    print(f"Verified {len(new)} official sources. Prior observation: {prior}. Material changes: {len(alerts)}")
+    if sources_only:
+        print(f"Source check only. Verified {len(new) - len(unavailable)} live articles. Held: {unavailable}.")
+        return
+    Path("report.json").write_text(json.dumps({"prior": prior, "alerts": alerts, "unavailable": unavailable}))
+    print(f"Verified {len(new) - len(unavailable)} live official sources. Held: {unavailable}. Prior observation: {prior}. Material changes: {len(alerts)}")
 
 
 def safe_text(value):
@@ -219,6 +239,9 @@ def publish():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["prepare", "publish"])
+    parser.add_argument("operation", choices=["prepare", "publish", "sources"])
     args = parser.parse_args()
-    (prepare if args.operation == "prepare" else publish)()
+    if args.operation == "publish":
+        publish()
+    else:
+        prepare(sources_only=args.operation == "sources")

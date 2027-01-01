@@ -67,10 +67,15 @@ def propose(enrollment, output, review, destination, delivery, *, now):
         count = delivery["occurrences"]
         state = delivery.get("state")
         if (state == "delivered" and count == 1 and delivery.get("message_id")
-                and delivery.get("digest") == artifact):
+                and delivery.get("digest") == artifact
+                and delivery.get("independent") is True
+                and _uuid(delivery.get("destination"))):
+            # Consumer readback of actual destination, never requested routing.
+            if delivery["destination"] != origin:
+                return ("alternate delivered", key)
             return ("already delivered", key)
         if (state != "absent" or count != 0 or delivery.get("message_id")
-                or delivery.get("digest") is not None):
+                or delivery.get("digest") is not None or delivery.get("destination") is not None):
             return hold("pending or ambiguous delivery; reconcile before retry")
         if (enrollment.get("active") is not True or enrollment.get("paused") is not False
                 or enrollment.get("revoked") is not False

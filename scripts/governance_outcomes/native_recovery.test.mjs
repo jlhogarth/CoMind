@@ -144,7 +144,7 @@ def run(r,d):
     return propose_recovered(enrollment,out,r,dest,d,native_binding=b,native_candidate=c,now=now)
 print(json.dumps([run(None,delivery),run(review,delivery),
     run(review,dict(delivery,state="delivered",occurrences=1,message_id="synthetic-readback",
-                    digest=digest))]))
+                    digest=digest,destination=b["origin"],independent=True))]))
 `;
   const proc = spawnSync('python3', ['-c', program], {
     cwd:fileURLToPath(new URL('.', import.meta.url)), input:JSON.stringify(input), encoding:'utf8',

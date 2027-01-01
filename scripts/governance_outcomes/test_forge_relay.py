@@ -2,8 +2,19 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import unittest
+import tempfile
+import os
+from multiprocessing import Process
+from runtime import database
+from persistence import save, restore
 
 from forge_relay import propose, propose_recovered
+
+
+def accepted_then_interrupted(path, receipt):
+    with database(path) as db:
+        save(db, "synthetic-return", receipt)
+    os._exit(75)
 
 
 class TestForgeRelay(unittest.TestCase):
@@ -39,14 +50,45 @@ class TestForgeRelay(unittest.TestCase):
 
     def test_delivery_not_repeated_even_after_expiry(self):
         delivered = self.delivery | dict(state="delivered", occurrences=1, message_id="readback",
-                                         digest=self.digest)
+                                         digest=self.digest, destination=self.origin, independent=True)
         expired = self.grant | dict(expires_at=self.now, revoked=True)
         self.assertEqual(self.call(delivery=delivered, enrollment=expired),
                          ("already delivered", self.key))
 
+    def test_alternate_delivery_never_counts_as_original_or_retries(self):
+        alternate = self.delivery | dict(state="delivered", occurrences=1, message_id="readback",
+                                          digest=self.digest, destination=self.task, independent=True)
+        self.assertEqual(self.call(delivery=alternate), ("alternate delivered", self.key))
+        for change in [dict(destination=None), dict(independent=False), dict(occurrences=2),
+                       dict(state="background_completed"), dict(state="restart_recovered")]:
+            self.assertEqual(self.call(delivery=alternate | change)[0], "hold")
+        self.assertEqual(self.call(delivery=self.delivery | dict(state="background_completed"))[0], "hold")
+        self.assertEqual(self.call(output={"state":"candidate-signal"}, review=None)[0], "hold")
+        # Already accepted alternate output is terminal for this key, even if
+        # authority later expires; remediation needs a distinct owner decision.
+        expired = self.grant | dict(expires_at=self.now, revoked=True)
+        self.assertEqual(self.call(delivery=alternate, enrollment=expired), ("alternate delivered", self.key))
+
+    def test_restart_after_alternate_acceptance_reconciles_same_receipt(self):
+        receipt = self.delivery | dict(state="delivered", occurrences=1, message_id="readback",
+                                       digest=self.digest, destination=self.task, independent=True)
+        with tempfile.TemporaryDirectory() as path:
+            p = Process(target=accepted_then_interrupted, args=(path, receipt))
+            p.start()
+            p.join(10)
+            self.assertEqual(p.exitcode, 75)
+            db = database(path)
+            try:
+                token = save(db, "synthetic-return", receipt)
+                self.assertEqual(self.call(delivery=restore(db, "synthetic-return", token)),
+                                 ("alternate delivered", self.key))
+                self.assertEqual(db.execute("select count(*) from persistence_journal").fetchone()[0], 1)
+            finally:
+                db.close()
+
     def test_changed_digest_cannot_replay_a_completed_task(self):
         delivered = self.delivery | dict(state="delivered", occurrences=1, message_id="readback",
-                                         digest=self.digest)
+                                         digest=self.digest, destination=self.origin, independent=True)
         changed = "c" * 64
         self.assertEqual(self.call(delivery=delivered, output=self.output | dict(digest=changed),
                                    review=self.review | dict(digest=changed))[0], "hold")
@@ -105,5 +147,5 @@ class TestForgeRelay(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(call(**changes)[0], "hold")
         delivered = self.delivery | dict(state="delivered", occurrences=1,
-                                         message_id="readback", digest=self.digest)
+                                         message_id="readback", digest=self.digest, destination=self.origin, independent=True)
         self.assertEqual(call(delivery=delivered), ("already delivered", self.key))

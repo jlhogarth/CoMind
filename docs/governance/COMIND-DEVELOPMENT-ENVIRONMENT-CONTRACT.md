@@ -321,3 +321,11 @@ Version 1.7 incorporates Joseph's December 11, 2026 directive as GOV-DEV-017. Ve
 ---
 
 End of CoMind Development Environment Contract v1.7.
+
+## Evidence routing and rollover (#555)
+
+Keep code, CI results and technical logs in jlhogarth/CoMind and GitHub Actions. Link to the exact run or artifact and preserve required evidence before artifact expiry. Keep structured operational events and FinOps receipts in the owning PostgreSQL database (Supabase or Neon). Use private Drive folders 00–09 for specifications, briefings and milestone summaries. Resolve the active RunBook from section 20 of the Canonical Development Journal and Evidence Registry. Volume 02 is current at adoption. Record a decision, result, evidence link and next action once per material change. This supersedes any instruction to copy raw logs, routine checks or unchanged status into Docs.
+
+Review at 300,000 UTF-16 units. At 750,000, stage a successor and verify revision, archive, access, handoff and affected readers and writers. Hold triggers and drain work. Switch the existing Test monitor binding in one transaction conditional on the expected volume, generation and held state. Reconcile the register and mirror under revision checks. Resume only after agreement and a successful read-only probe. On mismatch hold, preserve history and reconcile before retry. Never resume writes to an archive. A scheduled receipt and independent Console readback establish acceptance.
+
+For reversible pointer maintenance, check the owner, affected consumers and rollback path. Reuse current evidence. Involve another lane only for a shared dependency, conflicting change or authority boundary. Preserve L4A, retention, privacy, cost and release controls.

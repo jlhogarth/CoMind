@@ -21,3 +21,9 @@ test('PostgreSQL 17: real migrations, previous fixture, fence reapply, grants, s
     assert.equal((await db.query('select count(*)::int as n from comind_drb_test.runbook_binding')).rows[0].n,0);
   } finally { await db.close(); }
 });
+
+test('DRB-004 workflow uses the runtime binding without a static Docs target', async () => {
+  const workflow = await readFile(new URL('../../.github/workflows/drb-004-runbook-test.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /node dist\/runbook\/lifecycle-once\.js/);
+  assert.doesNotMatch(workflow, /DRB_RUNBOOK_GOOGLE_DOC_ID|docs\.google(?:apis)?\.com\//);
+});

@@ -8,7 +8,7 @@ const registry = JSON.parse(readFileSync(file, 'utf8'));
 const clone = () => structuredClone(registry);
 
 test('current live registry validates without claiming universal automation', () => {
-  assert.deepEqual(validateRegistry(registry), { routes: 17, provenScenarios: 5, automated: 0 });
+  assert.deepEqual(validateRegistry(registry), { routes: 18, provenScenarios: 5, automated: 0 });
 });
 
 test('GitHub source evidence survives branch deletion by pinning an immutable commit', () => {

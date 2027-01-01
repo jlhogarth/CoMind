@@ -1,3 +1,4 @@
+import { capacityRejections, type Capacity, type WorkPlan } from './shared-capacity.js';
 export type ComputeRoute = 'LOCAL' | 'API_BATCH' | 'API_REALTIME' | 'CHAT_WORK';
 export type RiskTier = 'low' | 'medium' | 'high' | 'critical';
 export type DataSensitivity = 'public' | 'internal' | 'confidential' | 'restricted';
@@ -26,6 +27,13 @@ export interface RouteCapability {
 
 export interface ComputeRoutingRequest {
   taskClass: string;
+  capacity?: Capacity;
+  workPlan?: WorkPlan;
+  // A client step limit is not a provider billing stop.
+  browserMeter?: 'unmetered' | {
+    authorizedUsd: number; providerHardCapUsd: number; evidenceRef: string;
+    observedAt: string; autoRechargeBlocked: boolean;
+  };
   requiresBrowser: boolean;
   requiresAuthenticatedUi: boolean;
   requiresHumanInteraction: boolean;
@@ -86,7 +94,16 @@ function validateRequest(request: ComputeRoutingRequest): void {
   if (!Number.isFinite(Date.parse(request.decisionAt)) || !/^\d{4}-\d\d-\d\dT/.test(request.decisionAt)) {
     throw new Error('invalid_decisionAt');
   }
+  if (!Object.hasOwn(SENSITIVITY_RANK, request.dataSensitivity)
+      || !['low', 'medium', 'high', 'critical'].includes(request.riskTier)
+      || [request.requiresBrowser, request.requiresAuthenticatedUi, request.requiresHumanInteraction,
+          request.humanApprovalGranted, request.humanApprovalRequired, request.additionalCashApproved,
+          request.deferredAllowed, request.bulkWork].some(value => typeof value !== 'boolean'))
+    throw new Error('invalid_governance_inputs');
   for (const [route, capability] of Object.entries(request.routes)) {
+    if (!Object.hasOwn(ROUTE_TIE_BREAK, route) || !Object.hasOwn(SENSITIVITY_RANK, capability.maxSensitivity)
+        || typeof capability.available !== 'boolean' || typeof capability.sufficient !== 'boolean')
+      throw new Error('invalid_compute_route');
     if (!Number.isFinite(capability.qualityScore) || capability.qualityScore < 0 || capability.qualityScore > 100) {
       throw new Error(`invalid_qualityScore:${route}`);
     }
@@ -102,7 +119,7 @@ function validateRequest(request: ComputeRoutingRequest): void {
 
 function creditRejectionReasons(capability: RouteCapability, request: ComputeRoutingRequest): string[] {
   const evidence = capability.creditBenefit;
-  if (!evidence || !evidence.sourceReference.trim() || !evidence.scopeVerified ||
+  if (!evidence || !evidence.sourceReference.trim() || evidence.scopeVerified !== true ||
       !Number.isFinite(Date.parse(evidence.observedAt)) ||
       Date.parse(evidence.observedAt) > Date.parse(request.decisionAt) ||
       Date.parse(request.decisionAt) - Date.parse(evidence.observedAt) > 60 * 60 * 1000) {
@@ -115,7 +132,7 @@ function creditRejectionReasons(capability: RouteCapability, request: ComputeRou
         Date.parse(evidence.expiresAt) <= Date.parse(request.decisionAt)) {
       return ['benefit_insufficient_or_expired'];
     }
-    if (!evidence.paidFallbackBlocked) return ['paid_fallback_not_blocked'];
+    if (evidence.paidFallbackBlocked !== true) return ['paid_fallback_not_blocked'];
     return [];
   }
   if (evidence.state === 'verified_exhausted' || evidence.state === 'not_applicable') {
@@ -143,8 +160,21 @@ function routeRejectionReasons(route: ComputeRoute, capability: RouteCapability,
     if (request.maxLatencySeconds < 86_400) reasons.push('latency_too_low_for_batch_window');
   }
 
-  if (route === 'CHAT_WORK' && !interactiveUiRequired) {
-    reasons.push('chat_work_not_required');
+  if (route === 'CHAT_WORK') {
+    if (!interactiveUiRequired && !request.workPlan) reasons.push('chat_work_not_required');
+    if (request.requiresBrowser || request.requiresAuthenticatedUi) {
+      const meter = request.browserMeter;
+      if (meter !== 'unmetered') {
+        const age = meter ? Date.parse(request.decisionAt) - Date.parse(meter.observedAt) : NaN;
+        if (!meter || request.additionalCashApproved !== true || meter.autoRechargeBlocked !== true ||
+            !meter.evidenceRef?.trim() || !Number.isFinite(age) || age < 0 || age > 3600000 ||
+            !Number.isFinite(meter.authorizedUsd) || !Number.isFinite(meter.providerHardCapUsd) ||
+            meter.providerHardCapUsd <= 0 || meter.providerHardCapUsd > meter.authorizedUsd)
+          reasons.push('enforced_browser_budget_required');
+      }
+    }
+    if (interactiveUiRequired && request.workPlan?.surface === 'instant_text') reasons.push('instant_cannot_operate_ui');
+    reasons.push(...capacityRejections(request.capacity, request.workPlan, request.decisionAt));
   }
 
   if (route !== 'LOCAL') {
@@ -152,6 +182,8 @@ function routeRejectionReasons(route: ComputeRoute, capability: RouteCapability,
     if (capability.estimatedCostUsd === null) reasons.push('normalized_cost_estimate_required');
   }
 
+  if ((route === 'API_BATCH' || route === 'API_REALTIME') && request.workPlan?.acceleration)
+    reasons.push('accelerated_chat_not_api_authority');
   if (route === 'API_BATCH' || route === 'API_REALTIME') {
     reasons.push(...creditRejectionReasons(capability, request));
   }
@@ -198,8 +230,11 @@ export function routeCompute(request: ComputeRoutingRequest): ComputeRoutingDeci
   }
 
   candidates.sort((a, b) => {
-    const aCost = a.capability.creditBenefit?.state === 'verified_available' ? 0 : (a.capability.estimatedCostUsd ?? 0);
-    const bCost = b.capability.creditBenefit?.state === 'verified_available' ? 0 : (b.capability.estimatedCostUsd ?? 0);
+    if (a.route === 'LOCAL' || b.route === 'LOCAL') return ROUTE_TIE_BREAK[a.route] - ROUTE_TIE_BREAK[b.route];
+    const aCost = (a.route === 'CHAT_WORK' || a.capability.creditBenefit?.state === 'verified_available') ? 0 : (a.capability.estimatedCostUsd ?? 0);
+    const bCost = (b.route === 'CHAT_WORK' || b.capability.creditBenefit?.state === 'verified_available') ? 0 : (b.capability.estimatedCostUsd ?? 0);
+    if (request.workPlan?.surface === 'instant_text' && (a.route === 'CHAT_WORK' || b.route === 'CHAT_WORK'))
+      return a.route === 'CHAT_WORK' ? -1 : 1;
     if (aCost !== bCost) return aCost - bCost;
     return ROUTE_TIE_BREAK[a.route] - ROUTE_TIE_BREAK[b.route];
   });
@@ -212,7 +247,7 @@ export function routeCompute(request: ComputeRoutingRequest): ComputeRoutingDeci
   ];
 
   if (selected.route === 'API_BATCH') rationale.push('Deferred bulk processing is allowed and the latency budget accommodates the batch completion window.');
-  if (selected.route === 'CHAT_WORK') rationale.push('Interactive browser, authenticated UI, or human participation makes ChatGPT Work materially necessary.');
+  if (selected.route === 'CHAT_WORK') rationale.push('The requested surface passed capacity, priority and personal credit checks. Recheck before execution.');
   if (selected.route === 'LOCAL') rationale.push('Local capability is sufficient, so no metered external route is justified.');
   if ((selected.route === 'API_BATCH' || selected.route === 'API_REALTIME') &&
       selected.capability.creditBenefit?.state === 'verified_available') {

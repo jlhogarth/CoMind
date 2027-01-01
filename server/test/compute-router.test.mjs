@@ -18,6 +18,7 @@ function request(overrides = {}) {
   return {
     taskClass: 'test',
     requiresBrowser: false,
+    browserMeter: 'unmetered',
     requiresAuthenticatedUi: false,
     requiresHumanInteraction: false,
     deferredAllowed: false,
@@ -56,8 +57,16 @@ test('selects API_REALTIME for synchronous hosted reasoning', () => {
   assert.equal(decision.selectedRoute, 'API_REALTIME');
 });
 
-test('selects CHAT_WORK only when interactive UI capability is required', () => {
-  const decision = routeCompute(request({ requiresBrowser: true, requiresAuthenticatedUi: true }));
+const capacity = (remainingPct = 86) => ({
+  current: { accountRef: 'synthetic', sourceRef: 'test-settings', windowRef: 'sample',
+    remainingPct, observedAt: '2026-11-22T09:00:00Z', refreshAt: '2026-11-26T09:00:00Z' },
+  savedResets: 0, earliestExpiry: null, assistantResetEnabled: false, awaitingResetReadback: false,
+});
+const workPlan = { workload: 'engineering', surface: 'codex', standardMaxPoints: 1,
+  reservedPoints: 0, paidFallbackBlocked: true };
+
+test('selects CHAT_WORK for interactive UI with verified shared headroom', () => {
+  const decision = routeCompute(request({ requiresBrowser: true, requiresAuthenticatedUi: true, capacity: capacity(), workPlan }));
   assert.equal(decision.selectedRoute, 'CHAT_WORK');
 });
 
@@ -158,4 +167,103 @@ test('covered credit is selected before an authorized cash route if both qualify
   const d = routeCompute(request({ requiredQualityScore: 85, deferredAllowed: true, bulkWork: true,
     maxLatencySeconds: 86400, additionalCashApproved: true, routes }));
   assert.equal(d.selectedRoute, 'API_REALTIME');
+});
+
+import { capacityStatus, band } from '../dist/shared-capacity.js';
+
+function interactive(data, plan = workPlan) {
+  return routeCompute(request({requiresBrowser:true, capacity:data, workPlan:plan}));
+}
+test('weekly bands include exact lower boundaries and protect the reserve after reservations', () => {
+  assert.deepEqual([100,60,59.9,30,29,15,14,5,4,0,-1].map(band),
+    ['normal','normal','prioritize','prioritize','engineering','engineering','essential','essential','continuity','continuity','unknown']);
+  for (const [workload, floor] of Object.entries({discretionary:60,administration:30,engineering:15,acceptance:5,recovery:5,continuity:0})) {
+    const plan = {...workPlan, workload, reservedPoints:2};
+    assert.equal(interactive(capacity(floor+3),plan).status,'ROUTED');
+    assert.equal(interactive(capacity(floor+2.9),plan).status,'BLOCKED');
+  }
+});
+test('all shared surfaces require fresh sourced capacity, a bound and blocked spillover', () => {
+  for (const surface of ['codex','reasoning','image','voice']) {
+    const plan = {...workPlan,surface};
+    assert.equal(interactive(undefined,plan).status,'BLOCKED');
+    assert.equal(interactive(capacity(), {...plan,paidFallbackBlocked:false}).status,'BLOCKED');
+    assert.equal(interactive(capacity(), {...plan,standardMaxPoints:0}).status,'BLOCKED');
+    assert.equal(interactive(capacity(),plan).status,'ROUTED');
+  }
+  for (const mutation of [{sourceRef:''},{remainingPct:NaN},{remainingPct:101},{observedAt:'2026-11-21T09:00:00Z'},
+    {observedAt:'2026-11-22T09:02:00Z'},{refreshAt:'2026-11-22T09:01:00Z'}]) {
+    const data=capacity(); Object.assign(data.current,mutation);
+    assert.equal(interactive(data).status,'BLOCKED');
+  }
+  assert.equal(interactive({...capacity(),awaitingResetReadback:true}).status,'BLOCKED');
+});
+test('Instant requires text-only enforcement and cannot operate UI, local still wins', () => {
+  const plan={...workPlan,workload:'administration',surface:'instant_text',instantOnly:true,standardMaxPoints:0};
+  assert.equal(interactive(capacity(),plan).status,'BLOCKED');
+  const r=request({workPlan:plan});
+  assert.equal(routeCompute(r).selectedRoute,'LOCAL');
+  r.routes.LOCAL.sufficient=false;
+  assert.equal(routeCompute(r).selectedRoute,'CHAT_WORK');
+  r.workPlan={...plan,instantOnly:false};
+  assert.notEqual(routeCompute(r).selectedRoute,'CHAT_WORK');
+});
+test('acceleration requires explicit authority and time benefit, charges multiplier against headroom', () => {
+  const acceleration={includedMultiplier:8,creditMultiplier:6,standardSeconds:60,acceleratedSeconds:15,
+    approved:true,justification:'time-critical recovery',rateSource:'tested rate'};
+  for (const delta of [{approved:false},{rateSource:''},{justification:''},{acceleratedSeconds:61},{includedMultiplier:NaN}]) {
+    assert.equal(interactive(capacity(),{...workPlan,acceleration:{...acceleration,...delta}}).status,'BLOCKED');
+  }
+  assert.equal(interactive(capacity(37),{...workPlan,acceleration}).status,'BLOCKED');
+  assert.equal(interactive(capacity(38),{...workPlan,acceleration}).status,'ROUTED');
+});
+test('reset eligibility distinguishes manual, expiry exception and assistant settings', () => {
+  const view=(n,expiry='2026-11-25T09:01:00Z',enabled=true)=>capacityStatus({...capacity(n),savedResets:1,
+    earliestExpiry:expiry,assistantResetEnabled:enabled},request().decisionAt);
+  assert.equal(view(80).manualReset,false);
+  assert.equal(view(79).manualReset,true);
+  assert.equal(view(99,'2026-11-24T09:01:00Z').manualReset,true);
+  assert.equal(view(100,'2026-11-24T09:01:00Z').manualReset,false);
+  assert.equal(view(10).assistantReset,true);
+  assert.equal(view(10,undefined,false).assistantReset,false);
+  assert.equal(view(11).assistantReset,false);
+  assert.equal(view(5,'2026-11-22T09:01:00Z').manualReset,false);
+});
+test('forecast rejects changed windows, identity, increases, short intervals and protects priority work', () => {
+  const data=capacity(70);
+  data.previous={...data.current,remainingPct:80,observedAt:'2026-11-21T21:00:00Z'};
+  const status=capacityStatus(data,request().decisionAt);
+  assert.equal(status.pointsPerDay,20);
+  assert.equal(status.beforeRefresh,true);
+  assert.equal(interactive(data,{...workPlan,workload:'administration'}).status,'BLOCKED');
+  for (const change of [{accountRef:'other'},{windowRef:'restart'},{remainingPct:50},{observedAt:'2026-11-22T08:59:00Z'}]) {
+    assert.equal(capacityStatus({...data,previous:{...data.previous,...change}},request().decisionAt).pointsPerDay,null);
+  }
+});
+test('metered browser needs a verified provider ceiling and recharge block even with approved spend', () => {
+  const browserMeter={authorizedUsd:0.5,providerHardCapUsd:0.5,observedAt:'2026-11-22T09:00:00Z',
+    evidenceRef:'test-provider-billing-fence',autoRechargeBlocked:true};
+  const r=request({requiresBrowser:true,capacity:capacity(),workPlan,browserMeter,additionalCashApproved:true});
+  assert.equal(routeCompute(r).selectedRoute,'CHAT_WORK');
+  for(const change of [{autoRechargeBlocked:false},{providerHardCapUsd:0.544},{providerHardCapUsd:NaN},
+    {evidenceRef:''},{observedAt:'2026-11-20T09:00:00Z'}]) {
+    assert.equal(routeCompute({...r,browserMeter:{...browserMeter,...change}}).status,'BLOCKED');
+  }
+  assert.equal(routeCompute({...r,browserMeter:undefined}).status,'BLOCKED');
+  assert.equal(routeCompute({...r,additionalCashApproved:false}).status,'BLOCKED');
+});
+
+import {spawnSync} from 'node:child_process';
+test('normal preflight binds private observations and cannot infer a funding stop from grant or balance',()=>{
+  const run=(input)=>spawnSync(process.execPath,['scripts/compute-preflight.mjs'],{cwd:new URL('../',import.meta.url),input:JSON.stringify(input),encoding:'utf8'});
+  const report={observations:[{...capacity(),grantUsd:100,fundingVerified:false}]};
+  const r=request({workPlan});
+  const ok=run({request:r,report});
+  assert.equal(ok.status,0);
+  assert.equal(JSON.parse(ok.stdout).decision.selectedRoute,'LOCAL');
+  r.routes.LOCAL.sufficient=false;
+  const deny=run({request:r,report});
+  assert.equal(deny.status,2);
+  assert.equal(JSON.parse(deny.stdout).decision.status,'BLOCKED');
+  assert.equal(run({}).status,1);
 });

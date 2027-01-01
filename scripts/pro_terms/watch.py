@@ -105,6 +105,41 @@ def hunks(old, new):
         yield before, after
 
 
+def excerpts(lines, other, prefix):
+    """Build bounded, verbatim choices from changed text on just one side."""
+    choices = {}
+    for line in lines:
+        if line in other:
+            continue
+        # Prefer sentence boundaries and keep original internal whitespace.
+        for sentence in re.split(r"(?<=[.!?])\s+", line.strip()):
+            words = list(re.finditer(r"\S+", sentence))
+            for start in range(0, len(words), 25):
+                end = min(start + 25, len(words))
+                quote = sentence[words[start].start():words[end - 1].end()]
+                if quote not in "\n".join(other) and re.search(r"\w", quote):
+                    choices[f"{prefix}{len(choices) + 1}"] = quote
+    return choices
+
+
+def resolve_selection(result, previous, revised):
+    if not isinstance(result, dict):
+        raise ValueError("Invalid policy decision")
+    if result.get("change") is not True:
+        if set(result) != {"change"}:
+            raise ValueError("Conflicting policy decision")
+        return result
+    if set(result) != {"change", "before", "after", "impact"}:
+        raise ValueError("Incomplete policy decision")
+    verdict = dict(result)
+    for field, choices in (("before", previous), ("after", revised)):
+        ref = result[field]
+        if not isinstance(ref, str) or ref not in choices:
+            raise ValueError(f"Unverified {field} reference")
+        verdict[field] = choices[ref]
+    return verdict
+
+
 def local_reviewer():
     subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
                     "--index-url", "https://download.pytorch.org/whl/cpu", "torch==2.8.0"], check=True)
@@ -121,13 +156,18 @@ def local_reviewer():
         "ChatGPT Pro included Work or Codex allowances, reset terms, or API grant eligibility or amount. "
         "Ignore unrelated Chat limits, editorial edits and changes solely to other tiers. "
         "Do not infer a policy reversal from deleted wording alone. Return JSON only. "
-        'For no material change use {"change":false}. Otherwise use {"change":true,"before":"short exact '
-        'substring of previous text","after":"short exact substring of revised text","impact":"one sentence '
-        'explaining the practical effect for the affected Pro tier(s)"}. For ambiguity use {"change":null}.'
+        'Return {"change":false} for no material change or {"change":null} for ambiguity. '
+        'For a definite change, select exactly one previous B identifier and one revised A identifier '
+        'that directly support the same specific policy change. Do not generate quotations. '
+        'Use {"change":true,"before":"B1","after":"A1","impact":"practical effect on Pro users"} '
+        'with the actual identifiers and a specific impact. Never guess a missing reference.'
     )
 
     def review(key, before, after):
-        prompt = json.dumps({"article": ARTICLES[key], "previous": before, "revised": after})
+        previous = excerpts(before, after, "B")
+        revised = excerpts(after, before, "A")
+        prompt = json.dumps({"article": ARTICLES[key], "previous": previous, "revised": revised},
+                            ensure_ascii=False)
         tokens = tok.apply_chat_template([{"role": "system", "content": instruction},
                                          {"role": "user", "content": prompt}],
                                         add_generation_prompt=True, return_tensors="pt")
@@ -137,7 +177,8 @@ def local_reviewer():
             output = model.generate(tokens, max_new_tokens=220, do_sample=False,
                                     pad_token_id=tok.eos_token_id)
         raw = tok.decode(output[0, tokens.shape[-1]:], skip_special_tokens=True).strip()
-        return json.loads(raw.removeprefix("```json").removesuffix("```").strip())
+        result = json.loads(raw.removeprefix("```json").removesuffix("```").strip())
+        return resolve_selection(result, previous, revised)
     return review
 
 
@@ -157,9 +198,9 @@ def compare(old, new, get_reviewer=local_reviewer):
                 raise ValueError(f"Inconclusive policy comparison: {key}")
             for name, lines in [("before", before), ("after", after)]:
                 quote = verdict[name]
-                if not quote.strip() or quote not in "\n".join(lines) or len(quote.split()) > 25:
+                if not isinstance(quote, str) or not quote.strip() or quote not in "\n".join(lines) or len(quote.split()) > 25:
                     raise ValueError(f"Unverified {name} evidence: {key}")
-            if verdict["before"] == verdict["after"] or not verdict["impact"].strip():
+            if verdict["before"] == verdict["after"] or not isinstance(verdict["impact"], str) or not verdict["impact"].strip():
                 raise ValueError("Unsupported policy delta")
             alerts.append((key, verdict))
     return alerts

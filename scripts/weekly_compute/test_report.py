@@ -100,6 +100,27 @@ class ReportTests(TestCase):
         self.assertIn('(unattributed)',rendered)
         self.assertTrue(notes)
 
+    def test_list_amount_rollout_boundary_and_zero_are_not_missing(self):
+        base = dict(project_id='proj_fixture', amount=dict(currency='usd', value='0.04'))
+        for missing in (base, dict(base, list_amount=None)):
+            self.assertIsNone(r.cost_event(missing, r.COST_GROUPS)['list_usd'])
+        row = r.cost_event(dict(base, list_amount=dict(currency='usd', value='0')), r.COST_GROUPS)
+        self.assertEqual(row['list_usd'], r.Decimal('0'))
+        # Week starting Dec 11 predates the documented field rollout even if
+        # the provider happens to supply a value. A complete later week is zero.
+        rows, notes = r.native_cost_rows(date(2026, 12, 25), [[row], [row]])
+        self.assertIn('| OpenAI list-price cost, USD (before discounts/incentives) | unknown | 0 | n/a |', rows)
+        self.assertTrue(notes)
+        rows, _ = r.native_cost_rows(date(2027, 1, 1), [[row], [row]])
+        self.assertIn('| OpenAI list-price cost, USD (before discounts/incentives) | 0 | 0 | 0 (flat) |', rows)
+
+    def test_list_amount_invalid_currency_or_nonfinite_fails_closed(self):
+        base = dict(project_id='proj_fixture', amount=dict(currency='usd', value='0.04'))
+        for invalid in (dict(currency='eur', value='1'), dict(currency='usd', value='NaN')):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    r.cost_event(dict(base, list_amount=invalid), r.COST_GROUPS)
+
     def test_expanded_grouping_fallback_only_on_400(self):
         def fetch(url,args,token):
             if args['group_by']==list(r.COST_GROUPS):

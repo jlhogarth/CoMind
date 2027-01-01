@@ -32,3 +32,12 @@ Rollback: disable the existing weekly workflow if necessary, preserve all
 receipts, and correct the secret; do not revert to public variable transport.
 No new API key, inference, runner, or service is required. Local synthetic
 verification does not prove actual hosted masking or secure binding.
+
+### January 1, 2027: list-amount verification gate
+Native field support already exists; do not add another billing classifier.
+Two synthetic regression tests distinguish the documented Dec 17 rollout
+boundary, a complete zero list amount, absent/null amounts and invalid currency
+or nonfinite values. The existing PR's hosted test is credential-free and
+does not perform OpenAI reads, write a journal entry or change runtime settings.
+Actual provider availability and secure main cutover must still be verified
+through the existing authorized secret and natural scheduled path.

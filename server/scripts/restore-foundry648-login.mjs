@@ -3,10 +3,16 @@
 // Requires separately verified #672 fixed secret-version consumption and audit controls.
 import pg from 'pg'
 import {readFileSync} from 'node:fs'
-import {makeScramVerifier} from './foundry648-scram.mjs'
+import {makeScramVerifier,credentialDeadline,credentialRoleIsolationSQL} from './foundry648-scram.mjs'
 const roles={
   cm_wf643_issuer:['foundry648.issue_private(uuid,jsonb)','foundry648.proof_exchange(uuid,jsonb)'],
   cm_wf643_proof_signer:['foundry648.proof_exchange(uuid,jsonb)','foundry648.issue_private(uuid,jsonb)']
+}
+// Effective ACLs are checked before and after granting usage. Never infer isolation
+// from a few known object grants; PUBLIC privileges become effective with schema usage.
+async function verifyRoleIsolation(client,role,allowed,restored) {
+  const {rows:[row]}=await client.query(credentialRoleIsolationSQL,[role,allowed,restored])
+  if(!row?.ok)throw Error()
 }
 const role=process.argv[2]
 let phase='input',client
@@ -38,7 +44,7 @@ try {
   `,[admin])
   if(!guard?.ok)throw Error()
   const {rows:approvals}=await client.query(`
-    select a.expires_at deadline from comind_pm.pm_work_items w
+    select to_char(a.expires_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') deadline from comind_pm.pm_work_items w
     join comind_pm.pm_authorizations a on a.work_item_id=w.id
     join comind.cm_foundry_authorization_request r on w.work_key='WF643-FORGE-'||r.task_id::text
     join comind.cm_task t on t.task_id=r.task_id and t.project_id=r.project_id
@@ -64,7 +70,7 @@ try {
     for update of w,r
   `)
   if(approvals.length!==1)throw Error()
-  const deadline=approvals[0].deadline.toISOString()
+  const deadline=credentialDeadline(approvals[0].deadline)
   const [allowed,denied]=roles[role]
   const {rows:[meta]}=await client.query(`
    select rolcanlogin and not rolinherit and rolconnlimit=1
@@ -87,6 +93,7 @@ try {
    from pg_roles pr where pr.rolname=$1
   `,[role,allowed,denied])
   if(!meta?.ok)throw Error()
+  await verifyRoleIsolation(client,role,allowed,false)
   // Values are validated/generated locally. The SCRAM verifier is sensitive too;
   // trusted deployment must verify SQL/audit log redaction before invoking this entry point.
   phase='restore'
@@ -99,6 +106,7 @@ try {
       not has_function_privilege(oid,$4,'execute') as ok from pg_roles where rolname=$1
   `,[role,deadline,allowed,denied])
   if(!check?.ok)throw Error()
+  await verifyRoleIsolation(client,role,allowed,true)
   phase='commit'
   await client.query('commit')
   // Independent TLS login and negative checks are separate from this administrative receipt.

@@ -3,7 +3,7 @@ import {Buffer} from 'node:buffer'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import postgres from 'npm:postgres@3.4.7'
-import {makeScramVerifier} from '../../server/scripts/foundry648-scram.mjs'
+import {makeScramVerifier,credentialDeadline,credentialRoleIsolationSQL} from '../../server/scripts/foundry648-scram.mjs'
 const [host,broker]=Deno.args
 assert.match(host,/^\/tmp\/issuer648\.[a-zA-Z0-9]+$/)
 const forge=broker+'/continuity/forge'
@@ -58,6 +58,8 @@ try {
  for(let i=0;i<2;i++)await exec('../migrations/20261231_648_private_issuer.sql')
  for(let i=0;i<2;i++)await exec(forge+'/private-grant.sql')
  for(let i=0;i<2;i++)await exec('../operations/foundry648_native_clearance.sql')
+ const rolePairs=[['cm_wf643_issuer','foundry648.issue_private(uuid,jsonb)'],['cm_wf643_proof_signer','foundry648.proof_exchange(uuid,jsonb)']]
+ for(const [role,allowed] of rolePairs)assert.equal((await db.unsafe(credentialRoleIsolationSQL,[role,allowed,false]))[0].ok,true)
  await db.unsafe(`create table agcol004.inbox(source_event uuid,digest text,recipient_task uuid,delivered_at timestamptz);
  create table agcol004.delivery_scope(source_event uuid,digest text,recipient_task uuid,recipient_profile uuid);
  create table agcol004.operator_branch(source_event uuid,disposition text);
@@ -65,6 +67,12 @@ try {
  grant usage on schema foundry648 to cm_wf643_issuer,cm_wf643_proof_signer;
  grant execute on function foundry648.proof_exchange(uuid,jsonb) to cm_wf643_proof_signer;
  grant execute on function foundry648.issue_private(uuid,jsonb) to cm_wf643_issuer;`)
+ for(const [role,allowed] of rolePairs)assert.equal((await db.unsafe(credentialRoleIsolationSQL,[role,allowed,true]))[0].ok,true)
+ // A PUBLIC executable in the newly accessible schema must abort provisioning.
+ await db.unsafe('create function foundry648.synthetic_acl_leak() returns integer language sql as $$ select 1 $$; grant execute on function foundry648.synthetic_acl_leak() to public')
+ for(const [role,allowed] of rolePairs)assert.equal((await db.unsafe(credentialRoleIsolationSQL,[role,allowed,true]))[0].ok,false)
+ await db.unsafe('drop function foundry648.synthetic_acl_leak()')
+ console.log('PASS exact effective role ACL before/after restoration and PUBLIC function leak denial')
  // Create the held predecessor fixture, then use the real staging operation.
  const [historical]=await db`select task_id,project_id from comind.cm_task where title like 'WF643-REAL-001%'`
  await db`insert into comind_pm.pm_work_items(work_key,project_id,title,status,metadata)
@@ -78,9 +86,20 @@ try {
  const [{id:work}]=await db`select id from comind_pm.pm_work_items where work_key=${'WF643-FORGE-'+task}`
  const scope={request:row.authorization_request_id,task,target:row.target_ref,work_item:work,completion:'foundry_native_receipt',issue:555,
    author:'FORGE',reviewer:'PROOF',environment:'isolated',authority:'C1',external_usd:0,local_only:true,private_only:true,returns:0}
- const [{id:approval,digest:registration}]=await db`insert into comind_pm.pm_authorizations(work_item_id,authorization_type,decision,scope,authorized_by,authorized_by_type,source_system,source_ref,conditions,expires_at)
- values(${work},'approval','approved','WF643-NATIVE-001','Joseph Hogarth','human','chatgpt','synthetic-approval',${db.json(scope)},now()+interval '50 minutes')
- returning id,encode(sha256(convert_to(conditions::text,'UTF8')),'hex') digest`
+ const [{id:approval,digest:registration,deadline}]=await db`insert into comind_pm.pm_authorizations(work_item_id,authorization_type,decision,scope,authorized_by,authorized_by_type,source_system,source_ref,conditions,expires_at)
+ values(${work},'approval','approved','WF643-NATIVE-001','Joseph Hogarth','human','chatgpt','synthetic-approval',${db.json(scope)},date_trunc('second',now())+interval '50 minutes 0.123456 seconds')
+ returning id,encode(sha256(convert_to(conditions::text,'UTF8')),'hex') digest,
+ to_char(expires_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') deadline`
+ // Reproduce and prevent the millisecond truncation that would shorten the role lifetime.
+ assert.match(deadline,/\.123456Z$/)
+ assert.notEqual(new Date(deadline).toISOString(),deadline)
+ assert.throws(()=>credentialDeadline(deadline+"'"),/invalid approval deadline/)
+ for(const role of ['cm_wf643_issuer','cm_wf643_proof_signer']){
+   await db.unsafe("alter role "+role+" valid until '"+credentialDeadline(deadline)+"'")
+   const [{exact}]=await db`select rolvaliduntil=(select expires_at from comind_pm.pm_authorizations where id=${approval}) exact from pg_roles where rolname=${role}`
+   assert.equal(exact,true)
+ }
+ console.log('PASS exact microsecond approval deadline retained for both role reservations')
  const msg=JSON.stringify({task}),envelope=await sign({task})
  const packet={signer_login:'cm_wf643_proof_signer',founder:'Joseph Hogarth',approval,work_item:work,dispatch_authorized:true,
    issuer_actor:'c4e472cc-fab7-41c9-9a61-7b9ff84d473b',external_usd:0,native_route_verified:true,broker_verified:true,

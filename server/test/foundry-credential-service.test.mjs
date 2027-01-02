@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFoundryCredentialService, createGoogleSecretReader } from '../src/providers/foundry-credential-service.ts';
-const ref = 'projects/comind-518105/secrets/foundry-test-synthetic/versions/1';
+const ref = 'projects/comind-518105/secrets/comind-test-fnd-synthetic/versions/1';
 const request = {attemptId:'attempt-1', agentId:'forge', assignmentId:'task-1', capability:'synthetic', vault:'google'};
 function fixture(overrides={}) {
   const events=[]; const buffer=Buffer.from('synthetic-only');
@@ -22,5 +22,5 @@ test('fallback requires own approval and does not call primary',async()=>{let cl
 test('provider exception is uncertain, contains no error and clears buffer',async()=>{const secret=Buffer.from('synthetic-only');const f=fixture({accessGoogle:async()=>secret,bindings:new Map([['synthetic',{google:ref,consume:async()=>{throw Error('sensitive-error')}}]])});assert.deepEqual(await f.service.execute(request),{status:'operation_uncertain',vault:'google'});assert.ok(secret.every(x=>x===0))});
 test('repeated attempt is rejected by injected atomic claim authority',async()=>{const seen=new Set();const f=fixture({claim:async r=>{if(seen.has(r.attemptId))return false;seen.add(r.attemptId);return true}});assert.equal((await f.service.execute(request)).status,'completed');assert.equal((await f.service.execute(request)).status,'denied')});
 test('reader validates checksum, exact resource, method and no redirects',async()=>{const reader=createGoogleSecretReader(async()=> 'synthetic-token',async(url,opts)=>{assert.equal(url,`https://secretmanager.googleapis.com/v1/${ref}:access`);assert.equal(opts.redirect,'error');assert.equal(opts.method,'GET');return Response.json({name:ref,payload:{data:Buffer.from('123456789').toString('base64'),dataCrc32c:'3808858755'}})});assert.equal((await reader(ref)).toString(),'123456789')});
-test('reader rejects aliases, other projects, production and path injection before token call',async()=>{let count=0;const reader=createGoogleSecretReader(async()=>{count++;return 'synthetic-token'});for(const r of [ref.replace('/1','/latest'),ref.replace('comind-518105','other'),ref.replace('foundry-test-','production-'),ref+'/../2']) await assert.rejects(reader(r),/credential_reference_denied/);assert.equal(count,0)});
+test('reader rejects aliases, other projects, production and path injection before token call',async()=>{let count=0;const reader=createGoogleSecretReader(async()=>{count++;return 'synthetic-token'});for(const r of [ref.replace('/1','/latest'),ref.replace('comind-518105','other'),ref.replace('comind-test-fnd-','production-'),ref+'/../2']) await assert.rejects(reader(r),/credential_reference_denied/);assert.equal(count,0)});
 test('reader suppresses invalid checksum and wrong resource',async()=>{for(const result of [{name:ref,payload:{data:'MTIzNDU2Nzg5',dataCrc32c:'0'}},{name:ref.replace('/1','/2'),payload:{data:'MTIzNDU2Nzg5',dataCrc32c:'3808858755'}}]){const reader=createGoogleSecretReader(async()=> 'synthetic-token',async()=>Response.json(result));await assert.rejects(reader(ref),/credential_access_failed/)}});

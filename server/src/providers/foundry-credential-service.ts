@@ -13,7 +13,7 @@ type Dependencies = Readonly<{
   accessFallback?: (reference: string) => Promise<Buffer>;
 }>;
 export type Receipt = Readonly<{ status: 'completed' | 'denied' | 'vault_unavailable' | 'operation_uncertain'; vault: Vault }>;
-const GOOGLE_REFERENCE = /^projects\/comind-518105\/secrets\/foundry-test-[A-Za-z0-9_-]{1,200}\/versions\/[1-9][0-9]*$/;
+const GOOGLE_REFERENCE = /^projects\/comind-518105\/secrets\/comind-test-fnd-[a-z0-9](?:[a-z0-9-]{0,11}[a-z0-9])?\/versions\/[1-9][0-9]*$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const validId = (value: unknown): value is string => typeof value === 'string' && IDENTIFIER.test(value);
 

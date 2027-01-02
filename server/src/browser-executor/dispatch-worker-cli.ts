@@ -6,10 +6,13 @@ import type { QueryFunction } from '../db.js';
 import { AED_CRP_TEST_RAILWAY_PROJECT, AED_CRP_TEST_RAILWAY_ENVIRONMENT } from '../return-protocol/hosted-test-host.js';
 import { createPlaywrightChatgptHandoffDriver } from './chatgpt-handoff.js';
 import { acquireChatgptProfileLock } from './chatgpt-profile-lock.js';
+import { captureOrigin, readProfileTurn } from './capture-origin.js';
 import { dispatchInput, runCbeDispatch } from './dispatch-worker.js';
 
 async function main() {
   if (process.env.CBE_DISPATCH_TEST_ONLY !== 'true') throw new Error('test_mode_required');
+  const capture = process.argv[4] === '--capture-origin';
+  if (process.argv.length !== (capture ? 5 : 4)) throw new Error('invalid_mode');
   const input = dispatchInput.parse({
     workKey: process.argv[2], eventId: process.argv[3], workerId: process.env.CBE_WORKER_ID,
   });
@@ -49,6 +52,12 @@ async function main() {
       'SELECT current_database() AS database_name'
     )).rows[0]?.database_name;
     if (database !== url.pathname.slice(1)) throw new Error('database_identity_mismatch');
+    if (capture) {
+      const receipt = await captureOrigin(pool, input.workKey, input.eventId,
+        target => readProfileTurn(realProfile, target));
+      console.log(JSON.stringify({status: 'ORIGIN_CAPTURED', ...receipt, wakeAuthorized:false}));
+      return;
+    }
     const result = await runCbeDispatch(input, {
       query,
       async transaction(run) {

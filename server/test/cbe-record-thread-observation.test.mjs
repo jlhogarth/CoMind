@@ -116,5 +116,75 @@ test('isolated SQL: replay, lost acknowledgment, conflicts, rebind, freshness, f
           assert.ok(verifyObservationReceipt(concurrent, (await db.query(observationReadbackSql(concurrent))).rows));
         } finally { await a.end(); await b.end(); }
       }
+      if (pgUrl && !pgliteModule) {
+        const { Pool } = await import('pg');
+        const { captureOrigin } = await import('../dist/browser-executor/capture-origin.js');
+        const { correlateChatgptStall } = await import('../scripts/aed-correlate-chatgpt-stall.mjs');
+        const pool = new Pool({connectionString: pgUrl, max: 4});
+        try {
+          const request = {bindingEventId:f.bindingEventId, previousUserMessageId:randomUUID(),
+            requestSha256:'a'.repeat(64), expectedProgressBy:new Date(Date.now()+60_000).toISOString()};
+          const seed = async (actorType='human') => (await db.query(
+            `SELECT comind_pm.record_runbook_event('COMIND','human_update','test-person','Test intake',
+              $1,$2,NULL,'informational',NULL,NULL,NULL,'chatgpt',$3,$4::jsonb,'[]'::jsonb,clock_timestamp(),false) AS id`,
+            [f.workKey,actorType,randomUUID(),JSON.stringify({aedOriginIntake:request})])).rows[0].id;
+          const turn = {conversationUrl:'https://chatgpt.com/c/'+f.conversationId,
+            previousUserMessageId:request.previousUserMessageId,userMessageId:randomUUID(),
+            digest:request.requestSha256,baselineAssistantMessageId:randomUUID()};
+          const event = await seed();
+          const capture = (read) => captureOrigin(pool,f.workKey,event,read);
+          const unexpected = () => assert.fail('unexpected browser read');
+          await assert.rejects(captureOrigin(pool,f.workKey,await seed('agent'),unexpected),/verified_intake/);
+          for (const bad of [{digest:'b'.repeat(64)},{previousUserMessageId:randomUUID()},
+            {conversationUrl:'https://chatgpt.com/c/'+randomUUID()}]) {
+            await assert.rejects(capture(async()=>({...turn,...bad})),/turn_mismatch/);
+          }
+          await assert.rejects(capture(async()=>{await bind(other); return turn;}),/rebound/);
+          await bind(f);
+          const before = await count();
+          await exec("ALTER TABLE comind_pm.pm_events ADD CONSTRAINT stop_second CHECK (event_type <> 'verification') NOT VALID");
+          await assert.rejects(capture(async()=>turn),/stop_second/);
+          await exec('ALTER TABLE comind_pm.pm_events DROP CONSTRAINT stop_second');
+          assert.equal(await count(),before);
+          const [one,two] = await Promise.all([capture(async()=>turn),capture(async()=>turn)]);
+          assert.deepEqual(one,two);
+          assert.deepEqual(await capture(unexpected),one);
+          assert.equal(await count(),before+2);
+          await assert.rejects(captureOrigin(pool,f.workKey,await seed(),async()=>turn),/stale_or_duplicate/);
+          const delayed = await seed();
+          await seed();
+          await assert.rejects(captureOrigin(pool,f.workKey,delayed,async()=>({...turn,userMessageId:randomUUID()})),/superseded_intake/);
+          const receipts = (await db.query('SELECT * FROM comind_pm.pm_events WHERE id IN ($1,$2)',[one.originId,one.checkpointId])).rows;
+          assert.equal(receipts.length,2);
+          assert.ok(receipts.every(r=>!r.consequential && !r.status_to));
+          const origin = receipts.find(r=>r.id===one.originId);
+          const deadline = receipts.find(r=>r.id===one.checkpointId);
+          const now = new Date(Date.now()+180_000);
+          const time = ms => new Date(+now-ms).toISOString();
+          const snapshot = {
+            originRequest:{...origin.details.aedStallEvidence.data,eventId:origin.id,sourceRef:origin.source_ref,
+              source:origin.source_system,originatorRef:origin.actor,capturedAt:origin.occurred_at.toISOString()},
+            checkpoint:{...deadline.details.aedStallEvidence.data,eventId:deadline.id,sourceRef:deadline.source_ref,
+              recordedAt:deadline.occurred_at.toISOString()},
+            lane:{workKey:f.workKey,status:'in_progress',observedAt:time(0),sourceRef:'test:lane',actionable:true,
+              dependenciesValid:true,waiting:false,blocked:false,mandatoryStop:false,activeLease:false,
+              wakeCondition:null,blocker:null,events:[{id:randomUUID(),at:time(240000),type:'implementation_commit',verified:true,sourceRef:'test:commit'}]},
+            binding:{workKey:f.workKey,status:'active',executionSurface:'chatgpt',bindingEventId:f.bindingEventId,
+              externalConversationId:f.conversationId,registeredConversationUrl:turn.conversationUrl},
+            observations:[90000,5000].map(ms=>({observationId:randomUUID(),observedAt:time(ms),source:'chatgpt_visible_readback',
+              sourceRef:'test:'+ms,conversationId:f.conversationId,bindingEventId:f.bindingEventId,
+              observedConversationUrl:turn.conversationUrl,userMessageId:turn.userMessageId,
+              assistantMessageId:turn.baselineAssistantMessageId,state:'idle'}))
+          };
+          const report=correlateChatgptStall(snapshot,now);
+          assert.equal(report.state,'ready_for_observer_review');
+          assert.equal(report.wakeAuthorized,false);
+          snapshot.lane.waiting=true;
+          assert.equal(correlateChatgptStall(snapshot,now).state,'excluded');
+          snapshot.lane.waiting=false;
+          snapshot.observations[1].state='completed';
+          assert.equal(correlateChatgptStall(snapshot,now).state,'excluded');
+        } finally { await pool.end(); }
+      }
     } finally { if (db.close) await db.close(); else await db.end(); }
   });

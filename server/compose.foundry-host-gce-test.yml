@@ -1,0 +1,57 @@
+services:
+  temporal:
+    image: ${FOUNDRY_GCE_TEMPORAL_IMAGE:?Set the reviewed Temporal image digest}
+    network_mode: host
+    restart: "no"
+    cpus: 0.10
+    mem_limit: 288m
+    memswap_limit: 288m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      FOUNDRY_HOST_PROVIDER: gce
+      FOUNDRY_HOST_TEST_ONLY: "true"
+      FOUNDRY_HOST_EXPECTED_GCE_INSTANCE_ID: ${FOUNDRY_HOST_EXPECTED_GCE_INSTANCE_ID:?Set the verified Compute Engine instance ID}
+      FOUNDRY_HOST_GCE_REVISION: ${FOUNDRY_HOST_GCE_REVISION:?Set the pinned source revision}
+      FOUNDRY_HOST_GCE_HISTORY_MOUNT: /var/lib/temporal
+      FOUNDRY_HOST_TEST_STOP_AT: ${FOUNDRY_HOST_TEST_STOP_AT:?Set the reviewed one-off UTC cutoff}
+      GOMAXPROCS: "1"
+      GOMEMLIMIT: 220MiB
+    volumes:
+      - type: bind
+        source: ${FOUNDRY_GCE_HISTORY_DISK_MOUNT:?Set the verified mounted history disk directory}
+        target: /var/lib/temporal
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, temporal, operator, cluster, health, --address, "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  worker:
+    image: ${FOUNDRY_GCE_WORKER_IMAGE:?Set the reviewed Foundry worker image digest}
+    network_mode: host
+    restart: "no"
+    cpus: 0.15
+    mem_limit: 384m
+    memswap_limit: 384m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      FOUNDRY_HOST_PROVIDER: gce
+      FOUNDRY_HOST_TEST_ONLY: "true"
+      FOUNDRY_HOST_TEST_ENABLED: ${FOUNDRY_HOST_TEST_ENABLED:-false}
+      FOUNDRY_HOST_ALLOW_PAID_MODELS: "false"
+      FOUNDRY_HOST_EXPECTED_GCE_INSTANCE_ID: ${FOUNDRY_HOST_EXPECTED_GCE_INSTANCE_ID:?Set the verified Compute Engine instance ID}
+      FOUNDRY_HOST_TEMPORAL_ADDRESS: 127.0.0.1:7233
+      FOUNDRY_HOST_TEST_STOP_AT: ${FOUNDRY_HOST_TEST_STOP_AT:?Set the reviewed one-off UTC cutoff}
+      FOUNDRY_HOST_BINDING: ${FOUNDRY_HOST_BINDING:-}
+      FOUNDRY_HOST_DB_PASSWORD: ${FOUNDRY_HOST_DB_PASSWORD:-}
+      FOUNDRY_HOST_DB_CA: ${FOUNDRY_HOST_DB_CA:-}
+      NODE_OPTIONS: --max-old-space-size=256

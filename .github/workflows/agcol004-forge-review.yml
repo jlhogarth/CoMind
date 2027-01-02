@@ -1,0 +1,31 @@
+name: Independent FORGE Test review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - '.github/workflows/agcol004-forge-review.yml'
+      - 'db/operations/agcol004/continuity/forge/**'
+permissions:
+  contents: read
+concurrency:
+  group: forge-proof-54002b34
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: (github.event.action != 'labeled' || github.event.label.name == 'foundry-test-forge-admission') && github.repository == 'jlhogarth/CoMind' && github.event.number == 645 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'issue-643-agcol-004'
+    runs-on: ubuntu-latest
+    timeout-minutes: 27
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Deny altered, stale and cross-run reviews
+        run: python3 db/operations/agcol004/continuity/forge/test_proof_signature.py
+      - name: Verify both frozen suites and authenticate PROOF
+        env:
+          LIVE_REVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'foundry-test-forge-admission') }}
+        run: python3 db/operations/agcol004/continuity/forge/proof_host.py

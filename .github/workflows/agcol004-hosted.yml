@@ -1,0 +1,22 @@
+name: Foundry hosted receipt verification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/agcol004-hosted.yml'
+      - 'db/operations/agcol004/continuity/hosted/**'
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'jlhogarth/CoMind' && github.event.pull_request.number == 645 && github.actor_id == '83435038' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'issue-643-agcol-004' && contains(github.event.pull_request.labels.*.name, 'foundry-test-receipt-probe')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Test exact-run read admission, API and MCP parity
+        run: python3 -u db/operations/agcol004/continuity/hosted/verify.py

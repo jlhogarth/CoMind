@@ -1,0 +1,10 @@
+# Private specialist work in Test
+
+Issue #643, T3. WF643-A is a new readiness review with 17 individual private draft tasks. It does not repeat the earlier Platform sessions or consume any BRAND-001 authority. Shared ChatGPT Work is the authoring host. Profile-scoped runs on that host do not establish 17 separate provider processes.
+
+Use the Test migration route. First run BEGIN, work-private.sql, commission-private.sql and verify-work-private.sql together. Verification ends in rollback and expects the initial untouched package. Then apply the first two files transactionally. Commissioning is a one-time delegated operator action. Never give the executing worker that action. Do not auto-renew or reset attempts.
+
+The trusted broker reads agcol004.work_scope joined to comind.cm_foundry_work_lease by task_id for untouched or expired work. Use the exact enrolled role via SET LOCAL ROLE in a transaction, then call agcol004.work_private(task_id). A null result means skip. Keep returned token private. Work only from the returned brief and authorized Test evidence. Submit using that same role with agcol004.work_private(task_id, epoch, token, draft). A draft is text of 80 to 4000 characters. Use bound parameters or escaped SQL literals. No external effects. A successful write atomically closes only the draft task and revokes the grant. The independent operator reads agcol004.private_output and recomputes the UTF8 SHA-256 digest, confirms the completed epoch, role and revoked grant, then reviews quality separately. This table is private, separate from historical discussion.
+
+Operator stop by blocking the exact cm_task or disabling the principal. Revoke the specific grant on cancellation. Reconcile outputs and lease events before any retry. Expired leases allow reclaim up to three claims. Escalate when exhausted. Keep records. On rollback stop the Work schedule, revoke outstanding package grants and revoke execute on the adapter from enrolled roles. No Production, publishing, spend, Board authority or shared credentials.
+

@@ -6,7 +6,7 @@ import {
   ProviderBackedQualityRepairer,
   ProviderBackedQualityVerifier,
 } from './assistant-quality-provider.js';
-import { QueryFunction, query } from './db.js';
+import { ConversationLockRunner, QueryFunction, query, withConversationLock } from './db.js';
 import { env } from './env.js';
 import { CurrentRuntimePaidApiLedger } from './providers/current-runtime-paid-api-ledger.js';
 import { CurrentRuntimeProviderBudgetAuthority } from './providers/current-runtime-provider-budget-authority.js';
@@ -18,6 +18,7 @@ import {
   openAIClientOptions,
 } from './providers/openai.js';
 import { OpenAIInputTokensClient } from './providers/openai-execution.js';
+import { nativeCredentialDigest, withNativeTestBinding } from './providers/ncap-native-runtime.js';
 import { ProviderExecutionRole } from './providers/provider-execution-envelope.js';
 
 import type {
@@ -183,7 +184,10 @@ export function createConfiguredAssistantProvider(
 }
 // Only trusted startup settings can opt into the single-response Test path.
 // Missing authority preserves the existing unbound, fail-closed default.
-export function createServerAssistantProvider(queryFn: QueryFunction): AssistantProvider | null {
+export function createServerAssistantProvider(
+  queryFn: QueryFunction,
+  nativeLock: ConversationLockRunner = withConversationLock
+): AssistantProvider | null {
   if (env.ASSISTANT_PROVIDER === 'disabled' || env.NCAP_TEST_ADMISSION === 'disabled') {
     return createConfiguredAssistantProvider({ queryFn });
   }
@@ -196,7 +200,43 @@ export function createServerAssistantProvider(queryFn: QueryFunction): Assistant
       env.OPENAI_MODEL !== 'gpt-6-luna' || env.OPENAI_MAX_OUTPUT_TOKENS !== 64 ||
       env.OPENAI_REASONING_EFFORT !== 'none' || env.OPENAI_MAX_RETRIES !== 0 ||
       (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== revision)) {
-    throw new Error('Incomplete or conflicting single Test configuration');
+    throw new Error('Incomplete or conflicting NCAP Test configuration');
+  }
+  if (env.NCAP_TEST_ADMISSION === 'native') {
+    const options = providerOptions('root', env.OPENAI_MAX_OUTPUT_TOKENS);
+    const apiKey = requiredRuntimeAuthorityId(env.OPENAI_API_KEY, 'OPENAI_API_KEY');
+    const scope = Object.freeze({
+      conversationId, apiOrganizationId, apiProjectId, revision,
+      bindingId: requiredRuntimeAuthorityId(env.OPENAI_PAID_API_BINDING_ID, 'OPENAI_PAID_API_BINDING_ID'),
+      proposalId: requiredRuntimeAuthorityId(env.OPENAI_PAID_API_PROPOSAL_ID, 'OPENAI_PAID_API_PROPOSAL_ID'),
+      credentialDigest: nativeCredentialDigest(apiKey),
+    });
+    const client = new OpenAI({
+      ...openAIClientOptions(apiKey, options),
+      baseURL: 'https://api.openai.com/v1',
+      organization: apiOrganizationId,
+      project: apiProjectId,
+      fetchOptions: { redirect: 'error' },
+    });
+    return {
+      // The assistant route's canonical generation claim also covers this provider.
+      name: 'openai-governed',
+      generateResponse(request, observer) {
+        return withNativeTestBinding(nativeLock, {
+          listItems: id => client.conversations.items.list(id, { order: 'asc', limit: 100 }),
+        }, scope, request, (lockedQuery, binding, fundingPreflight, atomicAdmission) =>
+          new GovernedOpenAIAssistantProvider({
+            queryFn: lockedQuery,
+            responses: client.responses as unknown as OpenAIResponsesClient,
+            inputTokenCounter: new OpenAIInputTokenCounter(
+              client.responses.inputTokens as unknown as OpenAIInputTokensClient
+            ),
+            fundingPreflight,
+            atomicAdmission,
+            nativeConversationTestBinding: binding,
+          }, options).generateResponse(request, observer));
+      },
+    };
   }
   const provider = createConfiguredAssistantProvider({
     queryFn,

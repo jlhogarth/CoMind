@@ -52,6 +52,7 @@ try {
  console.log('PASS separate reserved role sessions with no PM access (local socket trust only)')
  for(let i=0;i<2;i++)await exec('../migrations/20261231_648_private_issuer.sql')
  for(let i=0;i<2;i++)await exec(forge+'/private-grant.sql')
+ for(let i=0;i<2;i++)await exec('../operations/foundry648_native_clearance.sql')
  await db.unsafe(`create table agcol004.inbox(source_event uuid,digest text,recipient_task uuid,delivered_at timestamptz);
  create table agcol004.delivery_scope(source_event uuid,digest text,recipient_task uuid,recipient_profile uuid);
  create table agcol004.operator_branch(source_event uuid,disposition text);

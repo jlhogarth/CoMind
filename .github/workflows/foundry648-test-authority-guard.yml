@@ -5,6 +5,13 @@ on:
       - 'db/migrations/20261212_648_foundry_operator_control.sql'
       - 'db/migrations/20261224_648_test_approval_guard.sql'
       - 'db/verification/verify_20261212_648_foundry_operator_control.sql'
+      - 'db/operations/foundry648_native_clearance.sql'
+      - 'db/operations/foundry648_stage_native_request.sql'
+      - 'db/verification/test_private_issuer.sh'
+      - 'db/verification/verify_private_issuer.mjs'
+      - 'db/verification/verify_native_issuer.mjs'
+      - 'server/scripts/restore-foundry648-login.mjs'
+      - 'server/scripts/foundry648-scram.mjs'
       - '.github/workflows/foundry648-test-authority-guard.yml'
   workflow_dispatch:
 permissions:
@@ -75,3 +82,31 @@ jobs:
             END IF;
           END $$;
           SQL
+
+  isolated-native-issuer:
+    if: github.repository == 'jlhogarth/CoMind' && github.event_name == 'pull_request' && github.event.number == 649 && github.head_ref == 'foundry/648-operator-control'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: d7f01473586b2b842135e70536a14a9c835d1bb5
+          path: broker
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.6.0
+      - name: Rehearse legacy and new native-only scopes on separate disposable PostgreSQL 17 clusters
+        run: |
+          set -euo pipefail
+          for native in 0 1; do
+            docker run --rm --user postgres --entrypoint bash \
+              -e HOME=/tmp -e DENO_DIR=/tmp/deno-cache -e TEST_NATIVE_ISSUER="$native" \
+              -v "$GITHUB_WORKSPACE:/source:ro" \
+              -v "$(realpath "$(command -v deno)"):/usr/local/bin/deno:ro" \
+              postgres:17 -c 'bash /source/db/verification/test_private_issuer.sh /source/broker'
+          done

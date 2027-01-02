@@ -23,15 +23,15 @@ export function credentialDeadline(value) {
 
 export const credentialRoleIsolationSQL = `
     select not exists(select from pg_namespace n where n.nspname not in ('pg_catalog','information_schema')
-      and n.nspname not like 'pg_%' and (has_schema_privilege(r.oid,n.oid,'CREATE')
+      and not starts_with(n.nspname::text,'pg_') and (has_schema_privilege(r.oid,n.oid,'CREATE')
         or (has_schema_privilege(r.oid,n.oid,'USAGE') and n.nspname<>'public'
           and not ($3::boolean and n.nspname='foundry648'))))
     and not exists(select from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-      where n.nspname not in ('pg_catalog','information_schema') and n.nspname not like 'pg_%'
+      where n.nspname not in ('pg_catalog','information_schema') and not starts_with(n.nspname::text,'pg_')
         and has_schema_privilege(r.oid,n.oid,'USAGE') and has_function_privilege(r.oid,p.oid,'EXECUTE')
         and not ($3::boolean and p.oid=to_regprocedure($2)))
     and not exists(select from pg_class c join pg_namespace n on n.oid=c.relnamespace
-      where n.nspname not in ('pg_catalog','information_schema') and n.nspname not like 'pg_%'
+      where n.nspname not in ('pg_catalog','information_schema') and not starts_with(n.nspname::text,'pg_')
         and has_schema_privilege(r.oid,n.oid,'USAGE') and case
           when c.relkind in ('r','p','v','m','f') then has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
             or has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')

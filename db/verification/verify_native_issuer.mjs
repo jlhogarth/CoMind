@@ -72,6 +72,11 @@ try {
  await db.unsafe('create function foundry648.synthetic_acl_leak() returns integer language sql as $$ select 1 $$; grant execute on function foundry648.synthetic_acl_leak() to public')
  for(const [role,allowed] of rolePairs)assert.equal((await db.unsafe(credentialRoleIsolationSQL,[role,allowed,true]))[0].ok,false)
  await db.unsafe('drop function foundry648.synthetic_acl_leak()')
+ // A user-created name starting with pg but not the reserved pg_ prefix must not be skipped.
+ await db.unsafe('create schema pgx_custom; grant usage on schema pgx_custom to cm_wf643_issuer')
+ assert.equal((await db.unsafe(credentialRoleIsolationSQL, [...rolePairs[0],true]))[0].ok,false)
+ await db.unsafe('drop schema pgx_custom')
+
  console.log('PASS exact effective role ACL before/after restoration and PUBLIC function leak denial')
  // Create the held predecessor fixture, then use the real staging operation.
  const [historical]=await db`select task_id,project_id from comind.cm_task where title like 'WF643-REAL-001%'`

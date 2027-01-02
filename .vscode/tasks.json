@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "AED: Check CBE Test readiness",
+      "type": "process",
+      "command": "/bin/sh",
+      "args": ["${workspaceFolder}/scripts/cbe-check"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "runOptions": { "runOn": "default", "instanceLimit": 1 }
+    }
+  ]
+}

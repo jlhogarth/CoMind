@@ -1,0 +1,55 @@
+#!/bin/sh
+# Codespaces only. Read metadata without starting a worker, opening a port or posting a turn.
+set -eu
+if test "${CODESPACES:-}" != true || test "${GITHUB_REPOSITORY:-}" != jlhogarth/CoMind; then
+  echo CBE_WRONG_WORKSPACE
+  exit 2
+fi
+cd /workspaces/CoMind/server
+test "$(pwd -P)" = /workspaces/CoMind/server || exit 2
+echo CBE_DIAGNOSTIC_ONLY
+git rev-parse --short HEAD
+if test -f dist/browser-executor/dispatch-worker-cli.js; then echo WORKER_BUILT; else echo WORKER_MISSING; fi
+if test -f dist/browser-executor/capture-origin.js; then echo CAPTURE_BUILT; else echo CAPTURE_MISSING; fi
+node --input-type=module <<'JS'
+const s=process.env.CBE_TEST_DATABASE_URL;
+if(!s){console.log('TEST_DB_NOT_CONFIGURED');process.exit()}
+try {
+  const u=new URL(s);
+  if(!['postgres:','postgresql:'].includes(u.protocol)||!['localhost','127.0.0.1','[::1]'].includes(u.hostname)
+    ||u.pathname!=='/comind_cbe_test'||u.search||u.hash){
+    console.log('NOT_LOCAL_CBE_DATABASE');process.exit();
+  }
+  const {Client}=await import('pg');
+  const c=new Client({connectionString:s,connectionTimeoutMillis:5000,statement_timeout:5000});
+  try {
+    await c.connect();
+    const r=await c.query(`select current_database()='comind_cbe_test' as target,
+      current_setting('server_version_num')::integer/10000 as major,
+      to_regclass('comind_pm.v_runbook_timeline') is not null as timeline,
+      to_regclass('comind_pm.v_runbook_authority') is not null as authority,
+      to_regprocedure('comind.cm_cbe_claim_return_work(uuid,text,integer)') is not null as claim`);
+    console.log('TEST_DB',JSON.stringify(r.rows[0]));
+  } finally {await c.end()}
+} catch(e){console.log('DB_ERROR',/^[A-Z0-9_]{3,30}$/.test(e.code)?e.code:'unavailable')}
+JS
+xvfb-run -a node --input-type=module <<'JS'
+import {realpath} from 'node:fs/promises';
+let lock,context;
+try {
+  const {chromium}=await import('playwright');
+  const {acquireChatgptProfileLock}=await import('./dist/browser-executor/chatgpt-profile-lock.js');
+  const {verifyChatgptAuthentication}=await import('./scripts/cbe-chatgpt-auth-check.mjs');
+  const dir=await realpath(process.env.CBE_PROFILE_DIR||'/workspaces/.comind-chatgpt-profile');
+  if(dir.startsWith('/workspaces/CoMind') || dir==='/') throw Error();
+  lock=await acquireChatgptProfileLock(dir);
+  if(!lock.acquired) {console.log('PROFILE_BUSY');process.exit()}
+  context=await chromium.launchPersistentContext(dir,{headless:false,timeout:20000});
+  const page=await context.newPage();
+  const response=await page.goto('https://chatgpt.com/',{waitUntil:'domcontentloaded',timeout:25000});
+  await page.waitForTimeout(5000);
+  console.log('CBE_AUTH',response?.status(),Boolean(response?.ok() && await verifyChatgptAuthentication(page)));
+} catch(e){console.log('AUTH_UNAVAILABLE',/^[A-Z0-9_]{3,30}$/.test(e.code)?e.code:'unverified')}
+finally {try {await context?.close()} finally {if(lock?.acquired) await lock.handle.release()}}
+JS
+echo CBE_CHECK_FINISHED

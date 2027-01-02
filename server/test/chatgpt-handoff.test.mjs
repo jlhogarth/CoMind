@@ -10,6 +10,7 @@ import {
 } from '../dist/browser-executor/chatgpt-handoff.js';
 
 const conversationUrl = 'https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc';
+const projectConversationUrl = conversationUrl.replace('/c/', `/g/g-p-${'a'.repeat(32)}-test-project/c/`);
 const policy = { maxTimeoutMs: 60_000, maxMessageChars: 8_000 };
 
 test('response evidence belongs to the recovery turn, including retries', () => {
@@ -19,13 +20,19 @@ test('response evidence belongs to the recovery turn, including retries', () => 
     globalThis.document = { querySelectorAll: () => rows.map(([role, text]) => ({
       getAttribute: () => role, textContent: text,
     })) };
-    return handoffResponseObserved(marker);
+    return handoffResponseObserved({ recoveryMarker: marker, message: marker });
   };
   try {
     assert.equal(observed([['assistant', 'Earlier response'], ['user', marker]]), false);
     assert.equal(observed([['user', marker], ['assistant', '   ']]), false);
     assert.equal(observed([['user', marker], ['user', 'Other request'], ['assistant', 'Unrelated response']]), false);
     assert.equal(observed([['user', marker], ['assistant', 'Resuming now']]), true);
+    assert.equal(observed([['user', marker + '0'], ['assistant', 'Different recovery']]), false);
+    assert.equal(observed([['user', marker + '\nWrong payload'], ['assistant', 'Different handoff']]), false);
+    assert.equal(observed([
+      ['user', marker], ['assistant', 'First response'],
+      ['user', marker], ['assistant', 'Duplicate response'],
+    ]), false);
     assert.equal(observed([['user', 'Different recovery'], ['assistant', 'Response']]), false);
   } finally {
     if (original === undefined) delete globalThis.document;
@@ -73,8 +80,13 @@ test('normalizes only stable chatgpt.com conversation URLs', () => {
     normalizeChatgptConversationUrl(`${conversationUrl}?utm_source=test#fragment`),
     conversationUrl
   );
+  assert.equal(normalizeChatgptConversationUrl(projectConversationUrl), conversationUrl);
   assert.equal(normalizeChatgptConversationUrl('https://openai.com/c/123'), null);
   assert.equal(normalizeChatgptConversationUrl('http://chatgpt.com/c/123'), null);
+  assert.equal(normalizeChatgptConversationUrl('https://chatgpt.com:8443/c/123'), null);
+  assert.equal(normalizeChatgptConversationUrl('https://user@chatgpt.com/c/123'), null);
+  assert.equal(normalizeChatgptConversationUrl(projectConversationUrl.replace('g-p-', 'g-')), null);
+  assert.equal(normalizeChatgptConversationUrl(projectConversationUrl.replace(/\/c\/.+$/, '/c/private-id')), null);
   assert.equal(normalizeChatgptConversationUrl('https://chatgpt.com/'), null);
 });
 
@@ -128,7 +140,7 @@ test('rejects a stale canonical lease before constructing the browser driver', a
   assert.equal(factoryCalls, 0);
 });
 
-test('executes a verified bounded handoff without exposing URL or lease token in evidence', async () => {
+test('accepts exact project-route readback without exposing URL or lease token in evidence', async () => {
   const currentJob = job();
   const result = await executeChatgptHandoffJob(currentJob, policy, {
     leaseVerifier: async () => ({ valid: true }),
@@ -137,10 +149,11 @@ test('executes a verified bounded handoff without exposing URL or lease token in
         assert.equal(input.targetUrl, conversationUrl);
         assert.match(input.message, /Recovery ID: recovery-001/);
         return {
-          finalUrl: conversationUrl,
+          finalUrl: projectConversationUrl,
           posted: true,
           alreadyPresent: false,
           responseStarted: true,
+          persistentReadbackObserved: true,
         };
       },
       async close() {},
@@ -154,6 +167,7 @@ test('executes a verified bounded handoff without exposing URL or lease token in
   assert.equal(serialized.includes(currentJob.lease.leaseToken), false);
   assert.equal(serialized.includes('messageSha256'), true);
   assert.equal(serialized.includes('responseStarted'), true);
+  assert.equal(result.evidence.persistentReadbackObserved, true);
 });
 
 test('treats an already-present recovery ID as an idempotent success', async () => {
@@ -166,6 +180,7 @@ test('treats an already-present recovery ID as an idempotent success', async () 
           posted: false,
           alreadyPresent: true,
           responseStarted: true,
+          persistentReadbackObserved: true,
         };
       },
       async close() {},
@@ -187,6 +202,7 @@ test('fails closed when final browser identity does not match the registered con
           posted: true,
           alreadyPresent: false,
           responseStarted: true,
+          persistentReadbackObserved: true,
         };
       },
       async close() {},
@@ -208,6 +224,7 @@ test('does not report success until response start is observed', async () => {
           posted: true,
           alreadyPresent: false,
           responseStarted: false,
+          persistentReadbackObserved: false,
         };
       },
       async close() {},
@@ -217,5 +234,27 @@ test('does not report success until response start is observed', async () => {
   assert.equal(result.status, 'failed');
   assert.equal(result.reason, 'handoff_verification_failed');
   assert.equal(result.recoverable, true);
+});
+
+test('holds an observed send for reconciliation when persistent readback is missing', async () => {
+  const result = await executeChatgptHandoffJob(job(), policy, {
+    leaseVerifier: async () => ({ valid: true }),
+    driverFactory: () => ({
+      async deliver() {
+        return {
+          finalUrl: conversationUrl,
+          posted: true,
+          alreadyPresent: false,
+          responseStarted: true,
+          persistentReadbackObserved: false,
+        };
+      },
+      async close() {},
+    }),
+  });
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'handoff_readback_unverified');
+  assert.equal(result.recoverable, false);
 });
 

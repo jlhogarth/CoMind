@@ -1,0 +1,46 @@
+name: DRB RunBook Write Failure Contract
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/drb-667-write-failure.yml'
+      - 'server/src/runbook/write-*.ts'
+      - 'server/src/continuous-excellence/approval-interruption.ts'
+      - 'server/test/runbook-write-trigger.test.mjs'
+      - 'server/package-lock.json'
+      - 'db/migrations/*drb_write_failure_trigger.sql'
+
+permissions:
+  contents: read
+
+jobs:
+  write-failure-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: drb_write_test
+          POSTGRES_PASSWORD: drb_isolated_ci_only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d drb_write_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: node --test test/runbook-write-trigger.test.mjs
+        env:
+          DRB_WRITE_TEST_ADMIN_URL: postgres://postgres:drb_isolated_ci_only@127.0.0.1:5432/drb_write_test

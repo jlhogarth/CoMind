@@ -39,6 +39,7 @@ export default function AgentWorkPage() {
         <a href="/">Overview</a><a href="/activity">Activity HUD</a>
         <a href="/management-plane">L4A Management</a>
         <a className="active" href="/agent-work" aria-current="page">Agent work</a>
+        <a href="/agent-work/memory-review">Memory review</a>
         <a href="https://approvals.comindinc.com">Approvals</a>
       </nav>
       <div className="hud-side-note">Durable Test evidence is the source. This view does not grant approval or restart work.</div>

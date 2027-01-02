@@ -1,7 +1,7 @@
 # CoMind Development Environment Contract
 
-**Version:** 1.7
-**Effective:** December 11, 2026 (Indiana)
+**Version:** 1.8
+**Effective:** December 24, 2026 (Indiana)
 **Status:** Standing Founder-Assistant Development Operating Agreement  
 **Canonical source:** `jlhogarth/CoMind/docs/governance/COMIND-DEVELOPMENT-ENVIRONMENT-CONTRACT.md`  
 **Google Drive mirror:** https://docs.google.com/document/d/1L8PkOMdPg2sopn9kx7RLmZlJRxrNLUtI2g57GgH5mKg/edit  
@@ -22,6 +22,16 @@ The lane may create or modify schemas, code, workflows, automations, documentati
 Existing CoMind architectural decisions, governance rules, lane boundaries, evidence requirements, and previously granted authority remain in force unless the current task explicitly changes them.
 
 This contract never authorizes silent weakening of security, governance, financial controls, evidence requirements, or human authority. Production activation always remains separately governed and requires explicit authorization under the applicable CoMind gates.
+
+## Test-only environment and renewable execution authority (Founder directive, December 24, 2026)
+
+CoMind technology and infrastructure currently exist exclusively in Development/Test. Production does not exist. Deny every Production action or unregistered target. Test approvals, L4A, successful Test acceptance, provider credentials, delegated authority, and recovery do not transfer or imply Production authority. Establishing any future Production environment requires explicit separate Founder authorization through a distinct governance process. References elsewhere to Production gates govern a future environment; they do not create one or enable any current Production action.
+
+Assignment approval and execution authority are separate. Use the existing canonical Foundry authorization request, independent decision, scoped capability grant, fenced worker lease, and provider credential mechanisms. An independent non-worker issuer may issue a renewable grant only from a current explicit decision bound to the exact task and plan/brief revision, requesting principal/profile, capability and action set, registered Test resource, budget, scope, renewal bounds, and hard decision expiry. Default to nonrenewable if renewable authority or any binding is missing. The grant must expire no later than the decision. Before renewal, independently revalidate all bindings, current decision status, revocation, task state, budget, and target; renew only an active unrevoked grant within its exact immutable scope and prior to expiry. Never restore a revoked grant, extend the underlying decision, expand access, or increase the spend ceiling by renewal. Workers cannot issue their own authority. Credential refresh alone does not renew a CoMind grant. Delegation requires a distinct independently scoped grant; reviewers and Test release retain separate authority.
+
+Dispatch and each consequential action must fail closed on absent, stale, revoked, paused, expired, unregistered, or mis-scoped authority; recover by reconciling previous effects before reacquisition, fencing stale workers, and preserving exact operation identifiers and receipts. Release execution authority on completion. Record issuance, renewal, denial, revocation, and settlement in existing durable evidence, excluding secrets. Separate policy conformance from mechanically enforced behavior; demonstrate grant renewal, negative scope cases, interruption and recovery, independent acceptance, and one return on a real eligible Test assignment before broader activation.
+
+Ownership: #648 / #649 governs the approval-to-execution interface; #643 / #645 owns scoped grant issuance and specialist qualification, #569 owns persistent worker recovery, #564 owns provider capability readiness. Reuse existing authority and evidence records. No new registry or queue is authorized. No historical revoked grant or completed assignment may be replayed as a shortcut.
 
 ## Forward Impact Gate
 

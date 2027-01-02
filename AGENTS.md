@@ -1,5 +1,11 @@
 # CoMind Agent Development Rules
 
+## Test-only invariant and renewable execution authority (Founder directive, 2026-12-24)
+
+CoMind technology and infrastructure exist exclusively in Development/Test. No Production environment exists. An agent must never claim, infer, or act as though Test approval, successful Test acceptance, L4A, a provider credential, delegation, or recovery authorizes creation of a Production environment or deployment to Production. Deny Production and unregistered resource targets. A future Production environment requires separate explicit Founder authorization and a distinct governance process; existing Test decisions do not transfer.
+
+Assignment approval is not an execution grant. Before dispatch and consequential effects, verify the current independent authorization decision, exact assignment revision, agent identity, capability/action, registered Test resource, budget and active scoped grant; separately verify worker lease/fencing and provider access. An independently governed issuer may renew a grant automatically only within a current explicitly renewable decision, unchanged scope and hard decision expiry. Never reactivate a revoked grant, widen scope, increase spend, extend the decision, or permit agents to issue their own grants. Pause, revocation, stale lease, expiry, and unresolved effects deny further execution pending reconciliation; terminal work releases its authority. Delegated agents require distinct valid grants. Test release remains a separate decision bound to its artifact and target. Preserve durable authority and renewal evidence; negative tests must demonstrate the boundary at its real enforcement point. See #648 and the Development Environment Contract. Do not describe a procedural rule or proposed grant as live runtime enforcement.
+
 ## No-placeholder policy
 
 Every deliverable must be complete, executable, and grounded in verified project data.

@@ -50,7 +50,7 @@ begin
    then raise exception 'native request collision; reconcile existing effects'; end if;
    return;
  end if;
- insert into comind.cm_task(project_id,title,description) values(project,title_text,brief)
+ insert into comind.cm_task(task_id,project_id,title,description) values(gen_random_uuid(),project,title_text,brief)
  returning task_id,encode(sha256(convert_to(jsonb_build_array(task_id,title,description,p.profile_id,p.role_code,p.instruction_version)::text,'UTF8')),'hex') into tid,target;
  insert into comind.cm_foundry_work_lease(task_id,not_before,max_attempts) values(tid,'infinity',2);
  insert into comind.cm_foundry_authorization_request(requesting_profile_id,requesting_actor_id,capability_id,project_id,task_id,authority_level,environment,target_kind,target_ref,reason,evidence_refs)

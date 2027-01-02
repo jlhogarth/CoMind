@@ -1,9 +1,13 @@
 #!/bin/sh
 # Codespaces only. Read metadata without starting a worker, opening a port or posting a turn.
 set -eu
-test "${CODESPACES:-}" = true
-test "${GITHUB_REPOSITORY:-}" = jlhogarth/CoMind
+if test "${CODESPACES:-}" != true || test "${GITHUB_REPOSITORY:-}" != jlhogarth/CoMind; then
+  echo CBE_WRONG_WORKSPACE
+  exit 2
+fi
 cd /workspaces/CoMind/server
+test "$(pwd -P)" = /workspaces/CoMind/server || exit 2
+echo CBE_DIAGNOSTIC_ONLY
 git rev-parse --short HEAD
 if test -f dist/browser-executor/dispatch-worker-cli.js; then echo WORKER_BUILT; else echo WORKER_MISSING; fi
 if test -f dist/browser-executor/capture-origin.js; then echo CAPTURE_BUILT; else echo CAPTURE_MISSING; fi
@@ -37,7 +41,7 @@ try {
   const {acquireChatgptProfileLock}=await import('./dist/browser-executor/chatgpt-profile-lock.js');
   const {verifyChatgptAuthentication}=await import('./scripts/cbe-chatgpt-auth-check.mjs');
   const dir=await realpath(process.env.CBE_PROFILE_DIR||'/workspaces/.comind-chatgpt-profile');
-  if(dir.startsWith('/workspaces/CoMind')) throw Error();
+  if(dir.startsWith('/workspaces/CoMind') || dir==='/') throw Error();
   lock=await acquireChatgptProfileLock(dir);
   if(!lock.acquired) {console.log('PROFILE_BUSY');process.exit()}
   context=await chromium.launchPersistentContext(dir,{headless:false,timeout:20000});

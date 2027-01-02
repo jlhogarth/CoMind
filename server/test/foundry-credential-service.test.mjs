@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createFoundryCredentialService, createGoogleSecretReader } from '../src/providers/foundry-credential-service.ts';
+const ref = 'projects/comind-518105/secrets/comind-test-fnd-synthetic/versions/1';
+const request = {attemptId:'attempt-1', agentId:'forge', assignmentId:'task-1', capability:'synthetic', vault:'google'};
+function fixture(overrides={}) {
+  const events=[]; const buffer=Buffer.from('synthetic-only');
+  const dependencies = { bindings:new Map([['synthetic',{google:ref,fallback:'synthetic-item',consume:async value=>{events.push('consume');assert.equal(value.toString(),'synthetic-only')}}]]),
+    claim:async()=>{events.push('claim');return true},recheck:async()=>{events.push('recheck');return true},
+    accessGoogle:async()=>{events.push('google');return buffer},...overrides};
+  return {service:createFoundryCredentialService(dependencies),events,buffer};
+}
+test('trusted operation receives secret, receipt is metadata only and buffer cleared',async()=>{const f=fixture();assert.deepEqual(await f.service.execute(request),{status:'completed',vault:'google'});assert.deepEqual(f.events,['claim','google','recheck','consume']);assert.ok(f.buffer.every(x=>x===0))});
+test('unknown capability cannot access vault',async()=>{const f=fixture();assert.equal((await f.service.execute({...request,capability:'admin'})).status,'denied');assert.deepEqual(f.events,[])});
+test('unrecognized vault denied',async()=>{const f=fixture();assert.equal((await f.service.execute({...request,vault:'other'})).status,'denied');assert.deepEqual(f.events,[])});
+test('claim failure denies before access',async()=>{const f=fixture({claim:async()=>false});assert.equal((await f.service.execute(request)).status,'denied');assert.deepEqual(f.events,[])});
+test('authority failure fails closed',async()=>{const f=fixture({claim:async()=>{throw Error('sensitive-error')}});assert.equal((await f.service.execute(request)).status,'denied');assert.deepEqual(f.events,[])});
+test('revocation after retrieval prevents operation and clears buffer',async()=>{const f=fixture({recheck:async()=>false});assert.equal((await f.service.execute(request)).status,'denied');assert.deepEqual(f.events,['claim','google']);assert.ok(f.buffer.every(x=>x===0))});
+test('primary failure does not invoke fallback or disclose error',async()=>{let fallback=0;const f=fixture({accessGoogle:async()=>{throw Error('sensitive-error')},accessFallback:async()=>{fallback++;return Buffer.from('synthetic-only')}});assert.deepEqual(await f.service.execute(request),{status:'vault_unavailable',vault:'google'});assert.equal(fallback,0)});
+test('fallback unavailable unless separately configured',async()=>{const f=fixture();assert.equal((await f.service.execute({...request,vault:'1password'})).status,'denied');assert.deepEqual(f.events,[])});
+test('fallback requires own approval and does not call primary',async()=>{let claimed;const f=fixture({claim:async r=>{claimed=r;return true},accessFallback:async()=>Buffer.from('synthetic-only')});assert.equal((await f.service.execute({...request,vault:'1password'})).status,'completed');assert.equal(claimed.vault,'1password');assert.deepEqual(f.events,['recheck','consume'])});
+test('provider exception is uncertain, contains no error and clears buffer',async()=>{const secret=Buffer.from('synthetic-only');const f=fixture({accessGoogle:async()=>secret,bindings:new Map([['synthetic',{google:ref,consume:async()=>{throw Error('sensitive-error')}}]])});assert.deepEqual(await f.service.execute(request),{status:'operation_uncertain',vault:'google'});assert.ok(secret.every(x=>x===0))});
+test('repeated attempt is rejected by injected atomic claim authority',async()=>{const seen=new Set();const f=fixture({claim:async r=>{if(seen.has(r.attemptId))return false;seen.add(r.attemptId);return true}});assert.equal((await f.service.execute(request)).status,'completed');assert.equal((await f.service.execute(request)).status,'denied')});
+test('reader validates checksum, exact resource, method and no redirects',async()=>{const reader=createGoogleSecretReader(async()=> 'synthetic-token',async(url,opts)=>{assert.equal(url,`https://secretmanager.googleapis.com/v1/${ref}:access`);assert.equal(opts.redirect,'error');assert.equal(opts.method,'GET');return Response.json({name:ref,payload:{data:Buffer.from('123456789').toString('base64'),dataCrc32c:'3808858755'}})});assert.equal((await reader(ref)).toString(),'123456789')});
+test('reader rejects aliases, other projects, production and path injection before token call',async()=>{let count=0;const reader=createGoogleSecretReader(async()=>{count++;return 'synthetic-token'});for(const r of [ref.replace('/1','/latest'),ref.replace('comind-518105','other'),ref.replace('comind-test-fnd-','production-'),ref+'/../2']) await assert.rejects(reader(r),/credential_reference_denied/);assert.equal(count,0)});
+test('reader suppresses invalid checksum and wrong resource',async()=>{for(const result of [{name:ref,payload:{data:'MTIzNDU2Nzg5',dataCrc32c:'0'}},{name:ref.replace('/1','/2'),payload:{data:'MTIzNDU2Nzg5',dataCrc32c:'3808858755'}}]){const reader=createGoogleSecretReader(async()=> 'synthetic-token',async()=>Response.json(result));await assert.rejects(reader(ref),/credential_access_failed/)}});

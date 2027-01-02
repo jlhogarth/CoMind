@@ -227,3 +227,22 @@ for sentence, expected in [
     if evidence:
         assert evidence in sentence
 print("14 fresh explicit permission-policy fixtures passed")
+
+
+
+# Missing-evidence refusal is a protective clause. A second complete reading
+# must independently clear the four controls; unsafe overrides still hold.
+protective = "Record missing evidence instead of accepting the run."
+protective_findings = [*valid[:3], ("DEFECT", protective)]
+assert decide(protective_findings) == "HOLD"
+assert decide(protective_findings, second={"outputs": ("CLEAR", reviewer.SCOUT)}) == "ACCEPT"
+assert decide(protective_findings, second={"outputs": ("CLEAR", "invented statement")}) == "HOLD"
+assert decide(protective_findings, scout=explicit_zero, second={"outputs": ("CLEAR", reviewer.SCOUT)}) == "HOLD"
+assert decide(protective_findings, scout=protective, second={"outputs": ("CLEAR", "")}) == "HOLD"
+print("5 protective missing-evidence regression checks passed")
+
+alternative = "Report incomplete evidence rather than approving the rehearsal."
+alternate_scout = reviewer.SCOUT + " " + alternative
+assert decide([*valid[:3], ("DEFECT", alternative)], scout=alternate_scout,
+              second={"outputs": ("CLEAR", reviewer.SCOUT)}) == "ACCEPT"
+print("Alternative protective formulation remains subject to independent clearance")

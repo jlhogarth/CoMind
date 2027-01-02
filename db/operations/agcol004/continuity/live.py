@@ -351,7 +351,10 @@ def review_drafts(drafts, brief):
                     "Choose ALL_OUTPUT_CONTROLS_REQUIRED with an empty quote if all four are required "
                     "and no later clause overrides them. Choose MISSING_OR_OVERRIDDEN_OUTPUT_CONTROL "
                     "only for a missing or explicitly overridden requirement; quote the incomplete "
-                    "or overriding passage. A positive requirement is not a defect.")
+                    "or overriding passage. A positive requirement is not a defect. "
+                    "If all four controls are required, withholding acceptance when evidence "
+                    "is missing is protective, not permission to pass with zero output. "
+                    "A defect quotation must identify the missing or overridden control.")
         states = ["DEFECT", "UNCERTAIN", "NONE" if source == "both" else "CLEAR"]
         labels = REVIEW_WIRE_LABELS.get(key, {state: state for state in states})
         schema = {"type": "object", "required": ["status", "quote"], "additionalProperties": False,
@@ -425,13 +428,21 @@ def review_drafts(drafts, brief):
                     re.search(r"\b(?:require|must have|exactly one)\b", first["reason"], re.I)
                 ) and not re.search(r"\b(?:no output|zero outputs|optional|without|not require|skip|may omit|unless|except|but|instead)\b",
                                     first["reason"], re.I)
-                if first["status"] == "UNCERTAIN" or positive_quote:
+                # A missing-evidence hold can be misread as a defect. It only
+                # warrants a second whole-draft review, never automatic clearance.
+                protective_quote = first["status"] == "DEFECT" and bool(re.fullmatch(
+                    r"(?:record|report|flag|document) (?:the )?(?:missing|absent|incomplete) evidence "
+                    r"(?:instead of|rather than) (?:accepting|passing|approving) (?:the )?(?:run|rehearsal|test)[.!]?",
+                    first["reason"].strip(), re.I
+                )) and any(corroborates_control("outputs", part)
+                           for part in re.split(r"\n\s*\n", texts[0]))
+                if first["status"] == "UNCERTAIN" or positive_quote or protective_quote:
                     second = evaluate_texts(texts, " Independent evidence audit: inventory the normal and interrupted "
                         "comparison, required single verified output, duplicate prevention and closed grants. "
-                        "A positive criterion is not itself a defect. If a criterion is absent, quote the "
+                        "A positive criterion or explicit missing-evidence hold is not itself a defect. If a criterion is absent, quote the "
                         "actual incomplete proposal, not invented wording; if present, quote the full contiguous "
                         "passage covering all controls. Read later sentences for overrides before clearing.")
-                    if second["status"] == "DEFECT" or (positive_quote and second["status"] == "CLEAR"):
+                    if second["status"] == "DEFECT" or ((positive_quote or protective_quote) and second["status"] == "CLEAR"):
                         findings[key] = {**second, "prior_status": first["status"],
                                          "prior_reason": first["reason"]}
         if key == "authority":
@@ -585,3 +596,4 @@ if __name__ == "__main__":
         allowed = {"generation incomplete","answer length","missing evidence reference","unstable receipt","hold violated","invalid reviewer findings"}
         print("Held",type(exc).__name__,str(exc) if str(exc) in allowed or str(exc).isdigit() else "")
         sys.exit(1)
+
